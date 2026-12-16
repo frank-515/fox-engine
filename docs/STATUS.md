@@ -1,6 +1,6 @@
 # Fox Engine 现状与下一步
 
-- 版本：`v0.20.0-story`（工作区已到 R8：Lua 模块 + 发行链路）
+- 版本：`v0.20.0-story`
 - 日期：2026-12-16
 - 用途：一页看懂"现在有什么、缺什么、下一步做什么"。细节在 `docs/SUBSYSTEMS.md`（API）、
   `docs/ACCEPTANCE.md`（12 项验收，逐项证据+命令）、`docs/DEPENDENCIES.md`（依赖）、
@@ -34,7 +34,7 @@
 | 打包 | `atlasgen` 图集工具、`pakgen` → `.pak`（zip + 清单 + 逐文件 SHA-256）、字体子集化（7.3 MB → 741 KB） |
 | 画面 | **着色器**：精灵可挂 Kage（`Sprite.Shader`/`Uniforms`）；**后处理链**：世界 → 离屏目标 → N 个全屏 pass（两池 ping-pong、半分辨率、加法混合）→ 屏幕；内置 11 段（dissolve/outline/wave/scanline/grayscale/radial + bright/blur/vignette/chromatic/crt），`Bloom` 配方现成；坐标系跟 device scale 与图集偏移无关（D-370） |
 | 调试 | F1 浮层（FPS/帧时间/alpha/缩放）、F3 分区（`Section{Title,Lines}`：场景树、每总线电平表、素材计数）、F2 线框；**浮层文本可无头 dump**（`overlay` 命令 + `scene.json.debug[]`） |
-| 工程 | 视觉回归（23 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移；**PR 门禁在 CI 上跑（Linux：fmt/vet/test/doc/registry/build + 脚手架往返），GPU 作业走 macOS nightly**；MIT 许可证；**`fox new` 一条命令开新 demo** |
+| 工程 | 视觉回归（24 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移；**PR 门禁在 CI 上跑（Linux：fmt/vet/test/doc/registry/build + 脚手架往返），GPU 作业走 macOS nightly**；MIT 许可证；**`fox new` 一条命令开新 demo** |
 | 本地化 | `pkg/i18n`：zh/en 两张平铺文本表（65 键）、`T/SetLang/Lang/Langs/N/NativeName`；未知语言回退 zh 不 panic；数字按 locale 走 `message.Printer`（en 下 12345 → `12,345`）；设置页语言行即时生效、写盘、重建整页；`i18ncheck` 挡三种漂移（代码键 ⊆ zh 表、zh 与 en 键集相等、表里无孤儿键）；`FOX_LOCALE=en` 让截图和工具强制一种语言 |
 | 玩法零件 | `prefab`（代码构造 + JSON 覆盖）、`attr`（属性 + 变化事件）、`particles`（确定性池）、`feedback`（顿帧/闪白/飘字） |
 | 剧情 | **关卡脚本** `pkg/script`（条件 flag/var/AND/NOT；动作用引擎自执行 set/unset/add/setvar + 交游戏处理的 say/spawn/goto/sfx/shake；`Timeline` 按延迟）；**触发器** `pkg/trigger`（矩形 zone、once、条件、按 id 排序求值、`Forget` 跨关卡）；**对话** `pkg/dialogue`（图 + 打字机 + 条件选项 + `{变量}` 替换 + 看过哪段进存档）；**对话框** `pkg/ui.DialogueBox`（`dlg.*` 控件名，可点可选，向上生长） |
@@ -43,13 +43,10 @@
 | UI 皮肤 | `Theme` token（16 色 + 6 度量）、三套预设（dark/light/ember）、运行时换肤 |
 | UI 数据量 | **变高列表**（换行行高不一，滚动按像素，1000 行只遍历可见的 ≤12 行）、**虚拟网格**（216 格背包不是 216 个节点）、**单行输入框**（打字/退格/MaxLen/Hint）；布局助手 `Place`/`VBox`/`HBox`/`Theme.Inset`（九宫锚点，不写死坐标） |
 | **3D** | `pkg/gfx3d`：**CPU 光栅 + z-buffer**（逐像素深度、透视正确属性插值、逐像素光照），不再排序、不再细分；`Texture` 是 CPU 位图（测试与无头可读）；不透明/`BlendAlpha`/`BlendAdd` 三种混合，先不透明后由远及近两趟；**点光源**（位置 + 半径 + 颜色 + 强度，平滑衰减到零，不投影）；**阴影**（256² 光空间深度图、按场景包围盒自适应、slope-scaled bias + 3×3 PCF）；**法线贴图**（逐顶点切线 + TBN 扰动，`NormalStrength` 0 表示 1）；**后处理**（暗角/泛光/对比度/饱和度/有序抖动，纯函数、逐帧确定性）；**glTF 2.0**（`.gltf`/`.glb`，节点层级烘进顶点、baseColor 线性→sRGB、`KHR_materials_unlit`、`alphaMode`，不取骨骼/动画/相机/灯光）＋ OBJ ＋ billboard；同一渲染器能画满屏，也能画进 UI 里 110×94 的转台，未覆盖像素保持全透明 |
-| **Lua 模块** | `pkg/lua`（`gopher-lua` 5.1）：每模块一张独立环境表、`module.json` 白名单在**创建时**生效（没声明的宿主函数在脚本里不存在）、`os`/`io`/`require`/`debug`/`load` 一律不注册、**指令级预算**（默认 10 万条，实测 6.6ns/条，超了只停该模块且停在同一条指令）、`pcall` + Go `recover`、语法错误的 reload 保留旧函数、`state` 表跨 reload 存活；F3 有 `lua` 一栏，场景文档有 `world.scripts/scriptCalls/scriptEmits` |  <!-- 旧行注释：P25 的自研 VM 已退役（D-384） -->
-| ~~脚本 VM（已退役）~~ | ~~`pkg/vm`：自研字节码 VM（26 条指令、闭集），源码 → 字节码（`let` / 赋值 / `if`·`else if` / `while` / `yield` / `return` / 宿主调用），逐帧**燃料**上限（默认 2 万条）、栈上限 64、`Disasm` 反汇编、`Trace` 逐指令钩子、错误带源码行；脚本只能碰宿主给的全局量与宿主函数，无表/闭包/文件/时钟 |
+| **脚本 VM** | `pkg/vm`：自研字节码 VM（26 条指令、闭集），源码 → 字节码（`let` / 赋值 / `if`·`else if` / `while` / `yield` / `return` / 宿主调用），逐帧**燃料**上限（默认 2 万条）、栈上限 64、`Disasm` 反汇编、`Trace` 逐指令钩子、错误带源码行；脚本只能碰宿主给的全局量与宿主函数，无表/闭包/文件/时钟 |
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
 | 网络 | `pkg/lockstep`：**命令型 lockstep**（每 tick 每玩家 4 字节，不传状态）、输入延迟 + 预测 + 回滚重演、周期性交换校验和并报 tick + 双方哈希；传输层两实现（`InProc` 可注入延迟/丢包用于无时钟测试，`TCP` 走真 socket，读写各一个 goroutine、队列满报 `ErrBacklog` 而不是阻塞）；单线程 poll 驱动，无 goroutine（除 TCP 的读写泵）、无锁 |
 | AI 开发桥 | MCP over stdio，50 个工具 / 11 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** + **浮层文本 dump**；可托管的 demo 名单直接查注册表 |
-| **发行（R8）** | `make app` → 可双击的 `dist/Fox.app`（`Contents/{MacOS/fox, Info.plist, Resources/{game.pak, icon.icns, modules/}}`，ad-hoc 签名，`codesign --verify` 过）；`make dmg` → 14 MB 的 `dist/Fox.dmg`；`Fox -version` 与 `make version` 读同一份 `buildinfo`（来自 `git describe --tags`，无 tag 报 `dev`）；运行时不依赖 cwd（`appdir.Resources()` = `<exe>/../../Resources`，双击与从 `/` 启动都读包内资产）；日志 `~/Library/Logs/Fox/fox.log`（保留 3 份、开档轮转），崩溃包 `~/Library/Application Support/Fox/crash/`；`make notarize` 缺 secret 时跳过不红。详见 [docs/RELEASING.md](RELEASING.md) |
-| **运行时保障（R9）** | F3 内建 `[mem]` 一栏（heap/sys、obj/gc/pause、stack/goroutines；F3 关着时零成本，`Frozen` 时保持行数）；`pkg/meminfo.Trend` 给出**斜率**（字节与对象/千帧），跳过启动台阶；无头 `mem` 命令（可 `gc:true`）；`make soak` 五个 demo 各 3000 帧、斜率超阈值即红；`make check-windows` 与 CI 的 `windows` 作业（编译目标，不是支持平台）；`docs/STABILITY.md` + `make stability`：43 个包全部有名有姓（27 Stable / 15 Beta / 1 Experimental），新增包不写级别即红 |
 | **AI 操作器** | 替代可视化编辑器：`pkg/edit`（内容文档按路径读写，8 个动词，**类型不许变 + 错路径喊名字 + 先校验后换树**）、活状态 `inspect/get/set/call/undo`、崩溃包 `pkg/crash`（report/stack/scene/frame）+ `fox_crash`；见 [docs/OPERATOR.md](OPERATOR.md) |
 
 做不到（有意为之，不是漏做）：
@@ -64,8 +61,8 @@
 
 ## 二、代码地图
 
-**79 个包**（43 个 `pkg` + 20 个 `internal` + 5 个 `cmd` + 11 个示例包），约 73.6k 行 Go（含测试），
-**851 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability）全绿。
+**73 个包**（40 个 `pkg` + 15 个 `internal` + 5 个 `cmd` + 13 个示例包），约 74.6k 行 Go（含测试），
+**852 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -180,9 +177,8 @@
 
 1. **等距的地图**：`pkg/tilemap` 读得进正交 `.tmx`，**没有等距**（全仓 `Isometric` 零处）。
    真要做等距游戏，这一层要重写 200 行：菱形切图 + y 排序 + 深度偏移。
-2. ~~**文本编辑的光标**~~（**已关闭**：P28-C 交付了光标、选区、剪贴板、IME，见 `docs/ACCEPTANCE.md` ㉝；
-   D-219 那条"只有末尾追加"的记载已过期）。仍未做的是**横向滚动与撤销栈**：文字长过框宽会画出框外，
-   退格删掉一整段也不能恢复——见第七节候选 A。
+2. **文本编辑的光标**：`Field` 只有"末尾追加 + 退格"（D-219）。要拖选、要中间插入、要复制粘贴，
+   就得先有一层自己的文本模型（光标、选区、撤销栈），不是一个字段的事。
 3. **富文本只有颜色**：`Span` 不带字号/粗体/描边/上标，也不能嵌图片。做物品名后缀、伤害数字够用；
    做图文混排不够（那是排版引擎）。
 4. **1080p 的 3D**：光栅器逐像素算，成本随像素走。480×270 是 **1.57 ms**，960×540 是 **5.98 ms**；
@@ -191,10 +187,7 @@
    仍没有的是级联阴影、点光立方图、体积光和 glTF 的骨骼/动画/相机/灯光（只取 bind pose）。
 6. **网络 / 回放**：`Deterministic` 保证"同帧同画面"，但没有输入录制→重放的通路。
    `input.Source` 注入是现成的钩子（录成 `[]Action` 序列即可），但没有实现，也没有测试。
-7. **发行只到"能双击"**：`.app` 里只装了 topdown，别的示例仍靠 `go run` / `fox-launcher`；
-   签名是 ad-hoc（别人机器上要右键 → 打开），真公证要付费账号；没有 Windows/Linux 包，
-   没有差分更新，崩溃包只落本机不上报（R8，见 `docs/RELEASING.md` 第 5 节）。
-8. **地形仍然程序化**：`zones.json`/`dialogue.json` 让**内容**走数据，地形不走（D-260）。
+7. **地形仍然程序化**：`zones.json`/`dialogue.json` 让**内容**走数据，地形不走（D-260）。
    没有关卡编辑器。
 
 ## 七、下一步候选（挑一个，不要都做）
@@ -216,7 +209,7 @@
 
 ### 候选 C｜示例用上脚本 VM 与触发器（3–4 天）
 
-`pkg/script`、`pkg/trigger`、`pkg/dialogue` 都有测试，但几个 demo 一行都没用过。脚本层已经改走 `pkg/lua`（自研 `pkg/vm` 已退役，D-384）。
+`pkg/vm`、`pkg/script`、`pkg/trigger`、`pkg/dialogue` 都有测试，但五个 demo 一行都没用过。
 价值：证明"内容走数据"这条路真的能跑；风险：容易变成写关卡，而不是打磨引擎。
 
 推荐顺序：**B（一小时级，直接补闭环）→ A（输入手感）→ C（内容管线）**。

@@ -43,7 +43,7 @@ import (
 
 func main() {
 	var (
-		gameName = flag.String("game", "platformer", "which world to host: platformer | topdown | uilab | enchant | diorama")
+		gameName = flag.String("game", "platformer", "which world to host: platformer | topdown | uilab | enchant | diorama | sokoban")
 		assetsD  = flag.String("assets", "", "asset directory (topdown; empty means the demo default)")
 		hud      = flag.Bool("hud", true, "draw the shooter's readout panel (topdown only)")
 		overlay  = flag.Bool("overlay", false, "turn the F1/F3 debug overlay on (its text lands in scene.json as debug[])")
@@ -55,6 +55,7 @@ func main() {
 		exhibit  = flag.String("exhibit", "", "diorama: select an exhibit at frame 0 (fox | crate | ember)")
 		uTab     = flag.Int("tab", 0, "uilab: which page to open at frame 0 (0 音频, 1 图像, 2 按键, 3 聊天)")
 		uModal   = flag.Bool("modal", false, "uilab: open the confirm dialog at frame 0")
+		level    = flag.Int("level", 0, "sokoban: which room to open at frame 0 (1..8, 0 = first)")
 		tps      = flag.Int("tps", 60, "Ebiten updates per second; 0 = uncapped (commands are batched either way)")
 		visible  = flag.Bool("visible", false, "show the window, for debugging a headless-only failure")
 		quiet    = flag.Bool("quiet", false, "no per-command log lines on stderr")
@@ -69,7 +70,7 @@ func main() {
 		Start: demos.Start{
 			Tab: *uTab, Modal: *uModal,
 			Bag: *bag, Settings: *set, Theme: *theme,
-			Menu: *menu, Exhibit: *exhibit,
+			Menu: *menu, Exhibit: *exhibit, Level: *level,
 		},
 	})
 	if err != nil {

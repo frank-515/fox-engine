@@ -21,6 +21,7 @@ import (
 	"github.com/frank-515/fox-engine/examples/diorama/game"
 	enchant "github.com/frank-515/fox-engine/examples/enchant/game"
 	platformer "github.com/frank-515/fox-engine/examples/platformer/game"
+	sokoban "github.com/frank-515/fox-engine/examples/sokoban/game"
 	topdown "github.com/frank-515/fox-engine/examples/topdown/game"
 	uilab "github.com/frank-515/fox-engine/examples/uilab/game"
 	// fox-new:imports — generated demos import here; keep both markers
@@ -42,6 +43,7 @@ type Start struct {
 	Theme    string // opening skin name ("" = the demo's first preset)
 	Menu     bool   // diorama title screen
 	Exhibit  string // diorama exhibit (fox | crate | ember)
+	Level    int    // sokoban opening room, 1-based (0 = first room)
 }
 
 // Options is what a host can ask of any demo.
@@ -160,6 +162,24 @@ var registry = []Demo{
 				Deterministic: true,
 				StartMenu:     o.Start.Menu,
 				StartItem:     o.Start.Exhibit,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return demohost.New(w), nil
+		},
+	},
+	{
+		Name:    "sokoban",
+		Dir:     "./examples/sokoban",
+		Summary: "cozy Sokoban: eight hand-made rooms, a fox, crates and rugs",
+		Build: func(o Options) (headless.World, error) {
+			w, err := sokoban.NewWorld(sokoban.Options{
+				FontPath:      FontPixel,
+				StartLevel:    o.Start.Level,
+				Deterministic: true,
+				NoSave:        true,
+				NoAudio:       true,
 			})
 			if err != nil {
 				return nil, err
@@ -288,6 +308,11 @@ var shots = []Shot{
 	{Name: "platformer-dissolve", Dir: "./examples/platformer", Frame: 200,
 		Env: []string{"FOX_AUTO=run", "FOX_DISSOLVE=0.55"}},
 	{Name: "diorama-bloom", Dir: "./examples/diorama", Frame: 20, Args: []string{"-exhibit", "crate", "-bloom"}, Env: Deterministic},
+	// The cozy Sokoban's first room: the fox, one crate, one rug, the hint line.
+	// FOX_NO_SAVE/FOX_NO_AUDIO keep a developer's progress file and sound card out
+	// of the picture; FOX_LEVEL pins the room rather than continuing from disk.
+	{Name: "sokoban", Dir: "./examples/sokoban", Frame: 30,
+		Env: append(append([]string{}, Deterministic...), "FOX_LEVEL=1", "FOX_NO_SAVE=1", "FOX_NO_AUDIO=1")},
 }
 
 // Shots returns the baseline table.

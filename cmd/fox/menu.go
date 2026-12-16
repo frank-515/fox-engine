@@ -29,11 +29,11 @@ import (
 	"github.com/frank-515/fox-engine/pkg/ui"
 )
 
-// menuSize is the window's logical canvas. It fits five demo rows with room for
+// menuSize is the window's logical canvas. It fits six demo rows with room for
 // a title and a line of help, which is the whole content.
 const (
 	menuW = 660
-	menuH = 420
+	menuH = 480
 )
 
 // menuModel is the picker with no pixels in it: rows in, one row index out.
@@ -51,7 +51,7 @@ type menuModel struct {
 
 func newMenuModel(rows []demos.Demo) *menuModel { return &menuModel{rows: rows} }
 
-// Move walks the cursor, wrapping. With five rows, wrapping is two lines and it
+// Move walks the cursor, wrapping. With a handful of rows, wrapping is two lines and it
 // means ↑ from the first row lands on the last, which is what every menu does.
 func (m *menuModel) Move(d int) {
 	if len(m.rows) == 0 {
