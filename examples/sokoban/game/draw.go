@@ -16,15 +16,17 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 
+	"github.com/frank-515/fox-engine/pkg/render"
 	"github.com/frank-515/fox-engine/pkg/text"
 )
 
 // overlayAt is when the clear card starts to appear after the winning move.
 const overlayAt = 0.24
 
-// background paints the warm vertical gradient every frame starts from.
+// background paints the warm vertical gradient every frame starts from. The
+// gradient is built in a plain slice and uploaded once.
 func background() *ebiten.Image {
-	img := ebiten.NewImage(viewW, viewH)
+	px := make([]color.RGBA, viewW*viewH)
 	for y := 0; y < viewH; y++ {
 		t := float64(y) / float64(viewH-1)
 		c := color.RGBA{
@@ -34,10 +36,10 @@ func background() *ebiten.Image {
 			A: 255,
 		}
 		for x := 0; x < viewW; x++ {
-			img.Set(x, y, c)
+			px[y*viewW+x] = c
 		}
 	}
-	return img
+	return render.ImageFromPixels(viewW, viewH, px)
 }
 
 func lerp8(a, b uint8, t float64) uint8 {
@@ -53,27 +55,6 @@ func easeOut(t float64) float64 {
 		return 1
 	}
 	return 1 - (1-t)*(1-t)
-}
-
-// roundRect fills a rounded rectangle out of two plain rects and four corner
-// circles. Ebiten's vector package has no rounded-rect primitive; this is the
-// smallest honest version of one and it antialiases cleanly.
-func roundRect(dst *ebiten.Image, x, y, w, h, r float32, c color.Color) {
-	if w <= 0 || h <= 0 {
-		return
-	}
-	if r > w/2 {
-		r = w / 2
-	}
-	if r > h/2 {
-		r = h / 2
-	}
-	vector.DrawFilledRect(dst, x+r, y, w-2*r, h, c, true)
-	vector.DrawFilledRect(dst, x, y+r, w, h-2*r, c, true)
-	vector.DrawFilledCircle(dst, x+r, y+r, r, c, true)
-	vector.DrawFilledCircle(dst, x+w-r, y+r, r, c, true)
-	vector.DrawFilledCircle(dst, x+r, y+h-r, r, c, true)
-	vector.DrawFilledCircle(dst, x+w-r, y+h-r, r, c, true)
 }
 
 // draw paints one whole frame.
@@ -140,9 +121,9 @@ func (w *World) drawBoard(dst *ebiten.Image) {
 	fx, fy := float32(ox), float32(oy)
 
 	// Card: a soft drop shadow, a border, the cream face.
-	roundRect(dst, fx-6, fy-4, bw+12, bh+12, 9, colPanelShad)
-	roundRect(dst, fx-7, fy-7, bw+14, bh+14, 9, colPanelLine)
-	roundRect(dst, fx-6, fy-6, bw+12, bh+12, 8, colPanel)
+	render.FillRoundRect(dst, fx-6, fy-4, bw+12, bh+12, 9, colPanelShad)
+	render.FillRoundRect(dst, fx-7, fy-7, bw+14, bh+14, 9, colPanelLine)
+	render.FillRoundRect(dst, fx-6, fy-6, bw+12, bh+12, 8, colPanel)
 
 	// Static tiles: floor (with a rug where one lies) or wall.
 	for y := 0; y < b.H; y++ {
@@ -242,9 +223,9 @@ func (w *World) drawParticles(dst *ebiten.Image) {
 // drawTopBar paints the header card: game name, room number and name, steps
 // and the best count on record.
 func (w *World) drawTopBar(dst *ebiten.Image) {
-	roundRect(dst, 6, 6, viewW-12, 22, 7, colPanelShad)
-	roundRect(dst, 6, 4, viewW-12, 22, 7, colPanelLine)
-	roundRect(dst, 7, 5, viewW-14, 20, 6, colPanel)
+	render.FillRoundRect(dst, 6, 6, viewW-12, 22, 7, colPanelShad)
+	render.FillRoundRect(dst, 6, 4, viewW-12, 22, 7, colPanelLine)
+	render.FillRoundRect(dst, 7, 5, viewW-14, 20, 6, colPanel)
 
 	w.font.Draw(dst, "小狐狸推箱子", 16, 8, colAccent)
 	title := fmt.Sprintf("第 %d 关 · %s", w.cur+1, w.board().Name)
@@ -280,9 +261,9 @@ func (w *World) drawClearCard(dst *ebiten.Image) {
 	y := float32(136) - cardH/2 + float32((1-a)*8)
 	x := cx - cardW/2
 
-	roundRect(dst, x, y+3, cardW, cardH, 11, colPanelShad)
-	roundRect(dst, x-1, y-1, cardW+2, cardH+2, 11, colAccent)
-	roundRect(dst, x, y, cardW, cardH, 10, colPanel)
+	render.FillRoundRect(dst, x, y+3, cardW, cardH, 11, colPanelShad)
+	render.FillRoundRect(dst, x-1, y-1, cardW+2, cardH+2, 11, colAccent)
+	render.FillRoundRect(dst, x, y, cardW, cardH, 10, colPanel)
 
 	title := "过关啦！"
 	if w.cur == len(w.boards)-1 {

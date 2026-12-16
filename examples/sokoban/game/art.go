@@ -6,12 +6,12 @@ package game
 // generated here at boot from a warm little palette. That keeps the demo
 // runnable from a bare checkout and makes the whole look one file to tweak.
 //
-// The sprites are plain ebiten images: tiles are painted by pixel loops (so a
-// rounded corner or a scalloped rug is exact), and the fox is a 24x24 character
-// map written out as text so its silhouette can be read and edited like ASCII
-// art. A preview sheet can be written for eyeballing:
-//
-//	FOX_SOKOBAN_SHEET=dist/sheet.png go test ./examples/sokoban/game -run TestSpriteSheet
+// The sprites are painted into a plain Go pixel buffer (pix) and only uploaded
+// as ebiten images at the end (render.ImageFromPixels): an ebiten.Image can be
+// written before the loop starts but never read back, while a Go buffer can be
+// inspected and mirrored freely. Tiles are painted by pixel loops (so a rounded
+// corner or a scalloped rug is exact), and the fox is a 24x24 character map
+// written out as text so its silhouette can be read and edited like ASCII art.
 
 import (
 	"image/color"
@@ -19,6 +19,8 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
+
+	"github.com/frank-515/fox-engine/pkg/render"
 )
 
 // palette is the whole mood: cream paper, honey wood, terracotta brick and a
@@ -86,7 +88,7 @@ func (m foxMap) image() *ebiten.Image { return m.draw(false) }
 func (m foxMap) mirrored() *ebiten.Image { return m.draw(true) }
 
 func (m foxMap) draw(flip bool) *ebiten.Image {
-	img := ebiten.NewImage(tile, tile)
+	p := newPix(tile, tile)
 	for y, row := range m {
 		for x, ch := range []byte(row) {
 			if c, ok := foxPalette[ch]; ok {
@@ -94,11 +96,11 @@ func (m foxMap) draw(flip bool) *ebiten.Image {
 				if flip {
 					px = tile - 1 - x
 				}
-				img.Set(px, y, c)
+				p.set(px, y, c)
 			}
 		}
 	}
-	return img
+	return p.image()
 }
 
 // The fox facing the camera (down). 24 columns, 24 rows.
@@ -232,45 +234,58 @@ func newArt() *art {
 	return a
 }
 
-// fill paints a rectangle of pixels, clipped to the image.
-func fill(img *ebiten.Image, x, y, w, h int, c color.RGBA) {
-	b := img.Bounds()
+// pix is a plain Go pixel buffer. Sprites are painted here and uploaded as one
+// ebiten image at the end: the buffer is readable and writable at any time,
+// including before the game loop starts, which an ebiten.Image is not.
+type pix struct {
+	w, h int
+	px   []color.RGBA
+}
+
+func newPix(w, h int) *pix { return &pix{w: w, h: h, px: make([]color.RGBA, w*h)} }
+
+// set paints one pixel, ignoring points outside the buffer.
+func (p *pix) set(x, y int, c color.RGBA) {
+	if x < 0 || y < 0 || x >= p.w || y >= p.h {
+		return
+	}
+	p.px[y*p.w+x] = c
+}
+
+// fill paints a rectangle of pixels, clipped to the buffer.
+func (p *pix) fill(x, y, w, h int, c color.RGBA) {
 	for yy := y; yy < y+h; yy++ {
-		if yy < b.Min.Y || yy >= b.Max.Y {
-			continue
-		}
 		for xx := x; xx < x+w; xx++ {
-			if xx < b.Min.X || xx >= b.Max.X {
-				continue
-			}
-			img.Set(xx, yy, c)
+			p.set(xx, yy, c)
 		}
 	}
 }
+
+func (p *pix) image() *ebiten.Image { return render.ImageFromPixels(p.w, p.h, p.px) }
 
 // floorTile paints one 24x24 honey-coloured plank tile. The four variants share
 // a palette and differ only in where the seams and the odd little flower fall,
 // which is enough that a floor does not read as a repeating stamp.
 func floorTile(variant int) *ebiten.Image {
-	img := ebiten.NewImage(tile, tile)
+	p := newPix(tile, tile)
 	base := colFloorA
 	if variant%2 == 1 {
 		base = colFloorB
 	}
-	fill(img, 0, 0, tile, tile, base)
+	p.fill(0, 0, tile, tile, base)
 	// Two plank seams per tile, offset per variant so neighbours stagger.
 	seams := []int{7, 15}
 	if variant == 1 || variant == 3 {
 		seams = []int{11, 19}
 	}
 	for _, y := range seams {
-		fill(img, 0, y, tile, 1, colPlank)
+		p.fill(0, y, tile, 1, colPlank)
 	}
 	// One vertical butt joint per plank row, also staggered.
 	jx := []int{6, 17, 11, 3}[variant%4]
-	fill(img, jx, 0, 1, seams[0], colPlank)
-	fill(img, (jx+9)%tile, seams[0]+1, 1, seams[1]-seams[0]-1, colPlank)
-	fill(img, (jx+17)%tile, seams[1]+1, 1, tile-seams[1]-1, colPlank)
+	p.fill(jx, 0, 1, seams[0], colPlank)
+	p.fill((jx+9)%tile, seams[0]+1, 1, seams[1]-seams[0]-1, colPlank)
+	p.fill((jx+17)%tile, seams[1]+1, 1, tile-seams[1]-1, colPlank)
 	if variant == 2 || variant == 3 {
 		// A tiny daisy in the corner: five cream petals around a gold heart.
 		cx, cy := 18, 4
@@ -278,24 +293,24 @@ func floorTile(variant int) *ebiten.Image {
 			cx, cy = 4, 19
 		}
 		petals := [][2]int{{0, -1}, {1, 0}, {0, 1}, {-1, 0}, {1, -1}}
-		for _, p := range petals {
-			img.Set(cx+p[0], cy+p[1], colPetal)
+		for _, pt := range petals {
+			p.set(cx+pt[0], cy+pt[1], colPetal)
 		}
-		img.Set(cx, cy, colGold)
+		p.set(cx, cy, colGold)
 	}
 	// A one-pixel warm sheen along the top-left gives the wood some softness.
-	img.Set(0, 0, color.RGBA{base.R + 6, base.G + 6, base.B + 6, 255})
-	return img
+	p.set(0, 0, color.RGBA{base.R + 6, base.G + 6, base.B + 6, 255})
+	return p.image()
 }
 
 // wallTile paints a warm crumbly biscuit-brick wall: three courses of bricks,
 // running bond, with a lit top edge and a shaded bottom edge.
 func wallTile(variant int) *ebiten.Image {
-	img := ebiten.NewImage(tile, tile)
-	fill(img, 0, 0, tile, tile, colWall)
+	p := newPix(tile, tile)
+	p.fill(0, 0, tile, tile, colWall)
 	// Horizontal mortar every 8 px.
 	for _, y := range []int{7, 15, 23} {
-		fill(img, 0, y, tile, 1, colMortar)
+		p.fill(0, y, tile, 1, colMortar)
 	}
 	// Vertical joints, offset by half a brick on alternate courses.
 	for course := 0; course < 3; course++ {
@@ -305,25 +320,25 @@ func wallTile(variant int) *ebiten.Image {
 			joints = []int{5, 17}
 		}
 		for _, x := range joints {
-			fill(img, x, y0, 1, 7, colMortar)
+			p.fill(x, y0, 1, 7, colMortar)
 		}
 		// Top highlight and bottom shade give each course a little roundness.
-		fill(img, 0, y0, tile, 1, colWallLight)
-		fill(img, 0, y0+6, tile, 1, colWallDark)
+		p.fill(0, y0, tile, 1, colWallLight)
+		p.fill(0, y0+6, tile, 1, colWallDark)
 	}
 	// A few light catch pixels, one per brick, deterministic per variant.
 	for i := 0; i < 3; i++ {
 		x := (variant*7 + i*11) % (tile - 4)
-		img.Set(x+2, i*8+2, colWallLight)
+		p.set(x+2, i*8+2, colWallLight)
 	}
-	return img
+	return p.image()
 }
 
 // rugTile paints the target: a round scalloped rug in coral and cream, with a
 // gold button in the middle. A box on a rug is the goal, so the rug has to read
 // as "this is a happy place for a crate" from across the room.
 func rugTile() *ebiten.Image {
-	img := ebiten.NewImage(tile, tile)
+	p := newPix(tile, tile)
 	cx, cy := 11.5, 11.5
 	for y := 0; y < tile; y++ {
 		for x := 0; x < tile; x++ {
@@ -336,33 +351,33 @@ func rugTile() *ebiten.Image {
 				ang := math.Atan2(dy, dx)
 				seg := int((ang + 3.14159265) / (3.14159265 / 8))
 				if d2 > 8.4*8.4 && d2 <= 11.2*11.2 && seg%2 == 0 {
-					img.Set(x, y, colRugDot)
+					p.set(x, y, colRugDot)
 				} else {
-					img.Set(x, y, colRugOuter)
+					p.set(x, y, colRugOuter)
 				}
 			case d2 <= 8.4*8.4:
-				img.Set(x, y, colRugMid)
+				p.set(x, y, colRugMid)
 			case d2 <= 3.2*3.2:
-				img.Set(x, y, colGold)
+				p.set(x, y, colGold)
 			}
 		}
 	}
 	// A tiny highlight on the gold button.
-	img.Set(11, 10, color.RGBA{0xFF, 0xE2, 0x9C, 255})
-	return img
+	p.set(11, 10, color.RGBA{0xFF, 0xE2, 0x9C, 255})
+	return p.image()
 }
 
 // crateTile paints the wooden crate. The plain version is a little box with
 // planks and corner nails; the done version gets a pink bow on top and a pale
 // glow rim, because a crate that reached its rug deserves a small celebration.
 func crateTile(done bool) *ebiten.Image {
-	img := ebiten.NewImage(tile, tile)
+	p := newPix(tile, tile)
 	base := colCrate
 	if done {
 		base = color.RGBA{0xD4, 0x9C, 0x66, 255}
 	}
 	// Soft drop shadow under the box.
-	fill(img, 4, 21, 16, 2, colShadow0)
+	p.fill(4, 21, 16, 2, colShadow0)
 	// Body 16x16 with clipped corners, so the crate reads as soft rather than
 	// pixel-sharp.
 	for y := 4; y < 20; y++ {
@@ -378,23 +393,24 @@ func crateTile(done bool) *ebiten.Image {
 			case y == 19 || x == 19:
 				c = colCrateDark // shaded bottom-right edge
 			}
-			img.Set(x, y, c)
+			p.set(x, y, c)
 		}
 	}
 	// Horizontal plank lines and a lit centre board.
 	for _, y := range []int{9, 14} {
-		fill(img, 5, y, 14, 1, colCrateLine)
+		p.fill(5, y, 14, 1, colCrateLine)
 	}
-	fill(img, 5, 5, 14, 1, colCrateLite)
+	p.fill(5, 5, 14, 1, colCrateLite)
 	// Corner nails.
-	for _, p := range [][2]int{{6, 6}, {17, 6}, {6, 17}, {17, 17}} {
-		img.Set(p[0], p[1], colCrateDark)
+	for _, pt := range [][2]int{{6, 6}, {17, 6}, {6, 17}, {17, 17}} {
+		p.set(pt[0], pt[1], colCrateDark)
 	}
 	// A little heart stamped on the front plank.
 	heart := [][2]int{{0, 0}, {1, 0}, {3, 0}, {4, 0}, {0, 1}, {1, 1}, {2, 1}, {3, 1}, {4, 1}, {1, 2}, {2, 2}, {3, 2}, {2, 3}}
-	for _, p := range heart {
-		img.Set(9+p[0], 9+p[1], colHeart)
+	for _, pt := range heart {
+		p.set(9+pt[0], 9+pt[1], colHeart)
 	}
+	img := p.image()
 	if done {
 		// Glow rim around the crate: one pale ring outside the shadow.
 		ring := color.RGBA{0xFF, 0xE6, 0xA6, 0xCC}
@@ -405,11 +421,11 @@ func crateTile(done bool) *ebiten.Image {
 				if x+y < 2 || (5-x)+y < 2 {
 					continue
 				}
-				img.Set(5+x, 1+y, colBow)
-				img.Set(13+x, 1+y, colBow)
+				p.set(5+x, 1+y, colBow)
+				p.set(13+x, 1+y, colBow)
 			}
 		}
-		fill(img, 11, 2, 2, 3, colBowDark)
+		p.fill(11, 2, 2, 3, colBowDark)
 	}
 	return img
 }
@@ -417,7 +433,7 @@ func crateTile(done bool) *ebiten.Image {
 // shadowSprite is the soft oval under the fox: a 16x6 ellipse of translucent
 // warm brown, so the fox looks planted on the floor instead of pasted on it.
 func shadowSprite() *ebiten.Image {
-	img := ebiten.NewImage(16, 6)
+	p := newPix(16, 6)
 	for y := 0; y < 6; y++ {
 		for x := 0; x < 16; x++ {
 			dx := (float64(x) + 0.5 - 8) / 8
@@ -426,36 +442,36 @@ func shadowSprite() *ebiten.Image {
 			if d >= 1 {
 				continue
 			}
-			img.Set(x, y, color.RGBA{0x5C, 0x3E, 0x2E, uint8(70 * (1 - d))})
+			p.set(x, y, color.RGBA{0x5C, 0x3E, 0x2E, uint8(70 * (1 - d))})
 		}
 	}
-	return img
+	return p.image()
 }
 
 // heartSprite is a tiny 7x6 heart for the clear celebration.
 func heartSprite() *ebiten.Image {
-	img := ebiten.NewImage(7, 6)
+	p := newPix(7, 6)
 	shape := [][2]int{{1, 0}, {2, 0}, {4, 0}, {5, 0}, {0, 1}, {1, 1}, {2, 1}, {3, 1}, {4, 1}, {5, 1}, {6, 1},
 		{0, 2}, {1, 2}, {2, 2}, {3, 2}, {4, 2}, {5, 2}, {6, 2}, {1, 3}, {2, 3}, {3, 3}, {4, 3}, {5, 3}, {2, 4}, {3, 4}, {4, 4}, {3, 5}}
-	for _, p := range shape {
-		img.Set(p[0], p[1], colHeart)
+	for _, pt := range shape {
+		p.set(pt[0], pt[1], colHeart)
 	}
-	img.Set(1, 1, color.RGBA{0xFF, 0xD6, 0xD6, 255})
-	return img
+	p.set(1, 1, color.RGBA{0xFF, 0xD6, 0xD6, 255})
+	return p.image()
 }
 
 // sparkSprite is a four-point sparkle for dust puffs and rug dings.
 func sparkSprite() *ebiten.Image {
-	img := ebiten.NewImage(7, 7)
+	p := newPix(7, 7)
 	c := color.RGBA{0xFF, 0xF1, 0xC9, 255}
 	for i := 0; i < 7; i++ {
-		img.Set(3, i, c)
-		img.Set(i, 3, c)
+		p.set(3, i, c)
+		p.set(i, 3, c)
 	}
-	img.Set(3, 3, color.RGBA{0xFF, 0xFF, 0xFF, 255})
-	img.Set(2, 3, c)
-	img.Set(4, 3, c)
-	img.Set(3, 2, c)
-	img.Set(3, 4, c)
-	return img
+	p.set(3, 3, color.RGBA{0xFF, 0xFF, 0xFF, 255})
+	p.set(2, 3, c)
+	p.set(4, 3, c)
+	p.set(3, 2, c)
+	p.set(3, 4, c)
+	return p.image()
 }

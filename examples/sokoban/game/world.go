@@ -153,11 +153,10 @@ type World struct {
 	rng       uint32
 
 	// Keys: the scripted source is what SetAction drives; when Devices is on the
-	// real keyboard is OR-ed on top, so a headless harness and a player share
-	// every line below the key sampling.
+	// real keyboard is OR-ed on top by keySource, so a headless harness and a
+	// player go through the same input.Map — bindings, edges and hold-repeat.
 	keys    *input.Scripted
-	prev    map[string]bool
-	hold    map[string]float64
+	im      *input.Map
 	actions []string
 	fired   []string
 
@@ -214,12 +213,16 @@ func NewWorld(opts Options) (*World, error) {
 		boxFrom: -1,
 		boxTo:   -1,
 		keys:    input.NewScripted(),
-		prev:    map[string]bool{},
-		hold:    map[string]float64{},
 		rng:     0x9E3779B9,
 		audioOn: !opts.NoAudio,
 	}
+	w.im = input.NewWithSource(keySource{keys: w.keys, devices: opts.Devices})
 	for _, b := range bindings {
+		a := input.Action(b.action)
+		w.im.Bind(a, b.keys...)
+		if b.repeat {
+			w.im.SetRepeat(a, repeatDelay, repeatRate)
+		}
 		w.actions = append(w.actions, b.action)
 	}
 
@@ -545,35 +548,34 @@ func (w *World) tick(dt float64) {
 	}
 }
 
-// poll reads the bound keys and returns the actions that fired this frame.
+// poll steps the input map and returns the actions that fired this frame: a
+// fresh press, or a repeat tick for a held direction.
 func (w *World) poll(dt float64) []string {
+	w.im.UpdateAfter(dt)
 	fired := w.fired[:0]
-	for _, b := range bindings {
-		down := false
-		for _, k := range b.keys {
-			if w.keys.Down(k) || (w.opts.Devices && ebiten.IsKeyPressed(k)) {
-				down = true
-				break
-			}
-		}
-		was := w.prev[b.action]
-		w.prev[b.action] = down
-		switch {
-		case down && !was:
-			fired = append(fired, b.action)
-			w.hold[b.action] = 0
-		case !down:
-			w.hold[b.action] = 0
-		case b.repeat:
-			w.hold[b.action] += dt
-			if w.hold[b.action] >= repeatDelay {
-				w.hold[b.action] -= repeatRate
-				fired = append(fired, b.action)
-			}
+	for _, name := range w.actions {
+		if w.im.JustPressed(input.Action(name)) {
+			fired = append(fired, name)
 		}
 	}
 	return fired
 }
+
+// keySource feeds input.Map from two places: the scripted keys SetAction
+// drives, and (when Devices is on) the real keyboard. A headless harness and a
+// player therefore share every binding decision made below the source.
+type keySource struct {
+	keys    *input.Scripted
+	devices bool
+}
+
+func (s keySource) KeyPressed(k ebiten.Key) bool {
+	return s.keys.Down(k) || (s.devices && ebiten.IsKeyPressed(k))
+}
+
+func (keySource) ButtonPressed(ebiten.GamepadID, ebiten.GamepadButton) bool { return false }
+func (keySource) Axis(ebiten.GamepadID, int) float64                        { return 0 }
+func (keySource) Gamepads() []ebiten.GamepadID                              { return nil }
 
 // apply performs one action. While the clear card is up the only things that
 // work are "next" and "replay", and only after a short beat so a key mashed at
@@ -747,8 +749,7 @@ func (w *World) Advance(dt float64) (int, error) {
 // Reset returns the world to the room the run started in.
 func (w *World) Reset() error {
 	w.keys.Clear()
-	w.prev = map[string]bool{}
-	w.hold = map[string]float64{}
+	w.im.Reset()
 	w.enterLevel(w.startCur, false)
 	return nil
 }
