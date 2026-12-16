@@ -1272,3 +1272,55 @@ go test ./pkg/vm -run TestEndlessLoopGivesTheFrameBack -count=1 -v   # 无限循
 | --- | --- | --- |
 | `&&` / `||` 的代码生成一开始是"先算两边再合并" | 那样 `false && boom()` 会 boom，短路在语言里不存在 | 改成跳转式短路，并加 `TestShortCircuit` 数宿主调用次数（D-307） |
 | `-7 % 3` 得到 `-1` | 用 `int64` 截断实现取余，负数符号跟着被除数走 | 改用 `math.Mod` 再按除数符号校正，负数也符合直觉 |
+
+## ㉛ P26：网络游戏层（`pkg/netgame`）
+
+`pkg/lockstep` 回答的是"两个（或多个）peer 怎么同意同一个 tick 发生了什么"。这一期补的是它下面那层和上面那层：
+一个玩家的一帧意图怎么变成 4 个字节、一个帧循环怎么把真实时间换成 tick、一个房间怎么把人凑齐并分配座位、
+三个人怎么在一条星形链路上互相听见。
+
+### 它保证什么
+
+- `Input.Encode` / `DecodeInput`：轴误差不超过 1/127，按钮无损，满行程解回来正好是 1、-1，越界夹紧不环绕，NaN 变 0。
+- `Clock.Advance`：一帧的 dt 换成"该跑几个 tick"，`MaxCatchUp=5` 封顶，负数与 NaN 不产生 tick，`Alpha` 永远在 `[0,1)`。
+- `Arena`：同一串命令在两个新世界里逐 tick 校验和相同（240 tick）；`Snapshot`/`Restore` 之后的世界不仅哈希相同，
+  再跑 10 tick 也逐 tick 相同；截断、版本不符、玩家数为 0 的快照被拒绝。
+- `Match`：600 帧之后两个 peer 没有 desync、tick 差不超过 8、stats 有数；"等对面"的 tick 记在 `Owed()` 里，不丢。
+- `Room` / `Client`：错码与满员都被**答复**（不是超时），座位号 1..n-1 唯一、按加入顺序，ready 屏障之后再开赛。
+- 三人真 socket：房主 + 两个 guest，400 帧输入跑完之后没有任何 peer 报 desync，且三个 peer 在**同一个已确认 tick** 上的哈希一致。
+
+### 它不保证什么（写在这里，免得下次当 bug 修）
+
+- 没有匹配服务（房间码靠人说）、没有 NAT 穿透、没有中继服务器（房主就是中继）、没有加密、没有运行中重连。
+- 没有服务端权威模拟：三个人都是"客户端"，房主只转发不裁决，作弊者可以改自己的输入。
+- 超过 16 个按钮、比一字节更细的轴、摇杆速度，都不支持。
+- guest↔guest 延迟是直连的两倍（星形）；房主掉线整局结束。
+- `Room` 不是并发安全的：一个 goroutine 拥有它（监听在内部 goroutine，但 accept/ready/start 是顺序步骤）。
+- 没有任何示例联网：`examples/` 仍是单机。
+
+### 复跑
+
+```sh
+cd /Users/frank515/Desktop/fox-engine
+export CGO_ENABLED=0
+go test ./pkg/netgame -count=1 -v        # 8 个测试
+go test ./pkg/netgame -count=5 -race     # 真 socket 与大厅，重复跑，带竞态检测
+go test -count=1 ./internal/archtest     # netgame -> lockstep 这条边必须被声明
+```
+
+对着输出看四件事：
+
+1. `TestInputRoundTripsThroughFourBytes`：0.37/-0.62 这类"不是键盘整数"的值也能原样回来，2/-3 夹到 1/-1。
+2. `TestArenaSnapshotRestoresExactly`：两个从同一份快照恢复的世界再跑 10 tick 仍然哈希相同。
+3. `TestTwoMatchesStayInSync`：600 帧、单帧延迟的链路上零 desync。
+4. `TestThreePlayerMatchOverTCP`：真 socket + 大厅握手 + 房主转发，三个 peer 在同一个已确认 tick 上哈希一致。
+
+### 这一期被自己的测试抓到的错
+
+| 现象 | 真因 | 修法 |
+| --- | --- | --- |
+| 三人 socket 测试在第 271 帧报 `send queue full, peer is not reading` | 测试用 for 循环把 400 帧（真实时间 6.6 秒）在 30 毫秒里跑完，灌进 socket 的帧数远超任何链路能承载；同时中继把这个 `ErrBacklog` 当成致命错误 | 中继对 `ErrBacklog` 改为丢这一份（输入帧自带冗余，下一条就补回来），测试按 300µs/帧走真实时间（D-313） |
+| 测试里顺序调用两个 `Client.Ready` 卡死 5 秒 | `Ready` 是"发送 ready 再等 start"，房主要收齐所有 ready 才发 start；顺序调用是一个自我死锁 | 测试并发调用；这条也写进 `Ready` 的注释 |
+| `-race` 报 `Room.started` 数据竞争 | 测试在 goroutine 里跑 `WaitReady`，主 goroutine 同时调 `Session`；房间本身也没有锁 | `Room` 内部加锁、监听器常驻 goroutine、`Session` 在锁内读 `started`；并明确"一个 goroutine 拥有房间" |
+| 第三个 peer 加入已满的房间只能等到自己超时 | `Accept` 满员就返回，之后再没人读 listener，"房间满了"被翻译成"网络卡了" | 监听器常驻、满员也回 `deny`（D-312） |
+| 快照恢复后的"续跑"对不上 | 测试拿已经跑过 10 tick 的 a 和刚恢复的 b 比——比的是两个不同的时刻 | 换成两份都从快照恢复的世界再比（测试写错，不是引擎错） |

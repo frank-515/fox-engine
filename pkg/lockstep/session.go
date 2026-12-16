@@ -574,6 +574,12 @@ func (s *Session) HashAt(tick uint64) (uint64, bool) {
 	return h, ok
 }
 
+// Confirmed reports whether every player's command for tick is real, which is the
+// same as saying that tick's result can never change again. A HUD or a test that
+// wants to compare two peers has to ask this first: the newest few ticks are still
+// predictions and are allowed to disagree.
+func (s *Session) Confirmed(tick uint64) bool { return s.confirmed(tick) }
+
 // Stats returns the counters.
 func (s *Session) Stats() Stats { return s.stats }
 

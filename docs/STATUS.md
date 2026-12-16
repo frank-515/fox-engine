@@ -53,14 +53,14 @@
 - 触屏 / 虚拟摇杆（用户已否决）
 - 多平台发行（只保证 macOS 本机 `CGO_ENABLED=0` 构建）
 - **可视化编辑器**（拖拽、面板、属性检查器窗口）：替代品是 AI 操作器（`fox_inspect` / `fox_edit` / `fox_crash`，见 `docs/OPERATOR.md`）；地图仍用 Tiled 或代码，UI 仍是代码，素材仍用脚本
-- 网络同步**只到会话层**：`pkg/lockstep` 有命令型 lockstep、预测、回滚与校验和交换，但没有大厅、匹配、断线重连、NAT 穿透，也没有任何一个 demo 联网（`Deterministic` 保证的是"同帧同画面"）
+- 网络同步**到大厅为止**：`pkg/lockstep` 有命令型 lockstep、预测、回滚、校验和交换；`pkg/netgame` 有 60 Hz 逻辑时钟、四字节输入编码、参考世界（`Arena`，定长快照 + 1/256 精度校验和）、每帧门面（`Match`）、房间码大厅（`Room`/`Client`）和 N 人星形中继（`relay`）。**没有**匹配服务、NAT 穿透、中继服务器、加密、运行中重连、服务端权威模拟；**没有任何示例联网**，`examples/` 仍是单机
 - 回放录制：没有录制/回放文件格式，`lockstep` 的帧日志可以为它将来的落点
 - 脚本 VM **没有**函数、闭包、数组/表、`break`/`continue`、字符串库；`yield` 是唯一的并发原语；本期没有任何示例使用它（示例本期删除）
 
 ## 二、代码地图
 
-**64 个包**（35 个 `pkg` + 14 个 `internal` + 4 个 `cmd` + 11 个示例包），约 56.9k 行 Go（含测试），
-**678 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck）全绿。
+**65 个包**（36 个 `pkg` + 14 个 `internal` + 4 个 `cmd` + 11 个示例包），约 58.5k 行 Go（含测试），
+**686 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -70,6 +70,7 @@
 | `camera` | 正交 + 等距 + 自由旋转相机（跟随/缩放/边界/震屏/像素对齐） | core |
 | `anim` / `scene` / `save` | 帧动画（含事件帧）+ 混合器、关卡切换编排、存档（版本 + 迁移） | image / 无 / 标准库 |
 | `vm` | 关卡脚本字节码 VM：编译、燃料、反汇编、trace | 标准库 |
+| `lockstep` / `netgame` | 命令型 lockstep（预测/回滚/校验和）+ 游戏面向层（时钟、四字节输入、参考世界、`Match`、房间码大厅、N 人星形中继） | 标准库（`netgame` 另需 `lockstep`） |
 | `script` / `trigger` / `dialogue` | 关卡脚本（条件 + 动作 + 时间线）、触发器（矩形 zone/once/条件）、对话图（打字机/条件选项/变量替换）；**三个都只依赖 `script.Env`，互不 import** | 标准库（`dialogue` 另需 `script`） |
 | `parallax` | 多层视差背景 | core、ebiten |
 | `playtest` | 机器人报告 + 阈值判定 | 标准库 |

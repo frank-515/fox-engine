@@ -24,6 +24,11 @@ type Frame struct {
 	Cmds    []Cmd  `json:"c,omitempty"` // commands, in "input"
 	Players int    `json:"n,omitempty"` // how many peers, in "hello"
 	Version int    `json:"v,omitempty"` // protocol version, in "hello"
+	// The lobby borrows this framing rather than inventing a second one: a room
+	// code is one more field, and a second length-prefixed JSON codec would be
+	// the kind of copy this repository keeps deleting.
+	Room string `json:"r,omitempty"` // room code, in "join"
+	Why  string `json:"y,omitempty"` // refusal reason, in "deny"
 }
 
 // Cmd is one player's input for one tick: the four bytes a lockstep game spends

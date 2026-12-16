@@ -4,6 +4,26 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第二十七期：**能开发网络游戏的那层**。`pkg/netgame`：60 Hz 逻辑时钟、四字节输入编码、参考世界
+（定长快照 + 1/256 精度校验和）、每帧门面 `Match`、房间码大厅 `Room`/`Client`、N 人星形中继。
+8 个测试，含"三人真 socket 互相听见且同一个 tick 哈希一致"。示例仍然全部单机，这一期只给底座。
+
+### Added
+- `pkg/netgame`（新包）：`Clock.Advance`（`TickRate=60`、`MaxCatchUp=5`、防死亡螺旋）、
+  `Input.Encode`/`DecodeInput`（X/Y 各一字节 + 16 位按钮，越界夹紧）、`Arena`（确定性参考世界，
+  定长数组、零 map、`Snapshot`/`Restore` 带版本号）、`Match`（`Update(dt)` 跑 tick，等对面时记 `Owed()`）、
+  `Room`/`Client`（六位房间码、锁内分配座位、ready 屏障）、`relay`（房主星形转发，队列满丢帧不报错）。
+- `pkg/lockstep` 新增 `Session.Confirmed(tick)`：哪一 tick 已经不可能再改。比较两个 peer 必须先问它，
+  否则比的是预测。
+- `internal/archtest` 声明 `pkg/netgame -> pkg/lockstep` 这条边（带理由、参与环检测）。
+
+### Fixed
+- 中继把 `ErrBacklog` 当致命错误：一个 guest 短暂慢于线路就会让整局断开。改为丢这一份，
+  由输入帧自带的冗余在下一 tick 补回来（D-313）。
+- `Room` 满员后没人 accept，第三个 peer 只能等到自己超时。改成监听器常驻、满员也回 `deny`（D-312）。
+- `Room` 在 `WaitReady` 与 `Session` 之间没有同步，`-race` 直接报数据竞争。内部加锁，
+  并写明"一个 goroutine 拥有房间"。
+
 第二十六期：**脚本 VM**。`pkg/vm` 从零：源码 → 字节码（26 条指令的闭集）、逐帧燃料上限、
 反汇编、逐指令 trace、带源码行的错误。17 个测试，含"无限循环只花一帧"与"短路不执行右侧"。
 

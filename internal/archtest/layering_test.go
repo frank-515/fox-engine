@@ -108,6 +108,8 @@ var declaredEdges = map[string]string{
 	modulePath + "/pkg/headless->" + modulePath + "/pkg/edit":    "headless is the host: the `edit` command is one of its verbs, and pkg/edit is the implementation (D-264).",
 	modulePath + "/pkg/headless->" + modulePath + "/pkg/inspect": "same host role: `inspect` is a command the session offers, and pkg/inspect owns the registry it reads.",
 
+	modulePath + "/pkg/netgame->" + modulePath + "/pkg/lockstep": "netgame is the game-facing layer over this protocol: it owns the clock, the input encoding and the lobby, and lockstep owns the tick loop. Splitting them the other way would put matchmaking inside the session.",
+
 	modulePath + "/pkg/dialogue->" + modulePath + "/pkg/script": "a dialogue choice is gated by script.Cond; script is a leaf evaluator with no imports of its own.",
 	modulePath + "/pkg/trigger->" + modulePath + "/pkg/script":  "a zone fires on script.Cond for the same reason.",
 }
