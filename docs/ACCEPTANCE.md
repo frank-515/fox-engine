@@ -1400,3 +1400,59 @@ cat "$HOME/Library/Application Support/fox-engine/settings.json"   # 真机上�
 | 现象 | 真因 | 修法 |
 | --- | --- | --- |
 | 测试要求"五个字段各有一条 note"，实际只有四条 | 空 `theme`/`locale` 被默默改成了默认值，没有报告：修了不说，等于让玩家怀疑自己的文件 | `Validate` 补上这两条 note，测试保持严格（D-316） |
+
+## ㉝ P28：能走完的界面、能编辑的文本、能闭环的设置
+
+上一期把设置的**数据**做完了，界面上却连一个开关都没有：全屏、垂直同步、分辨率在全仓没有一处实现，
+UI 只有 Enter/Space 激活，文本框只能"末尾追加 + 退格"。这一期把这三块补到"一个真人能自己走完"的水准。
+
+### 它保证什么
+
+- **键盘/手柄能走完任何一个界面**：Tab 正向遍历、Shift+Tab 反向、两端回绕；禁用的、隐藏的、被 modal 挡住的
+  控件都会被跳过；`Input.Tab` 是方向不是布尔；十字键 = 方向键、A = Enter、B = Esc、肩键 = Tab。
+- **焦点看得见**：键盘/手柄移动过焦点后，焦点控件外圈画 2px 强调色环；鼠标一按下环即消失（`FocusRing()` 可测）。
+- **Esc 是"返回"而不是"什么都不做"**：先退 modal，再关最前窗口，都没有才交给 `OnCancel`；关窗同时清掉
+  指向隐藏控件的焦点（否则下一次回车点到一个看不见的东西上）。
+- **文本框是真文本框**：光标按 rune 走、Home/End、Shift+方向选、Delete 向前删、Ctrl/Cmd+A 全选、
+  C/V/X 复制粘贴（系统剪贴板可挂钩子）、`MaxLen` 对粘贴同样生效；中文输入法提交的文本与 ASCII 走同一条路。
+- **设置闭环**：`fox menu` 里 F10 打开设置页，7 行（窗口模式/分辨率/垂直同步/音量/静音/主题/语言 + 恢复默认 + 关闭），
+  **改一项就生效、就落盘**；重开进程读回来还是那一份。F11 在任何 demo 里都能全屏，且会写回设置文件。
+- **标题栏不再切字**：窗口标题栏高度跟随字体行高（13px 字体 → 22px 条），五个 demo 的窗口标题都完整。
+
+### 它不保证什么
+
+- 左摇杆不做导航（只接十字键），理由见 D-321；重复导航要等 UI 层有钟表。
+- 剪贴板默认只在进程内；`GetClip`/`SetClip` 钩子留给了宿主，示例里还没接系统剪贴板。
+- 语言码只存不用：界面上明写了"语言"这一行会存，但引擎没有本地化。
+- 设置页只在 `cmd/fox` 的选单里有入口；`cmd/fox-arena` 与五个 demo 直跑还没有入口（F11 有）。
+- 主题切换只重画设置页自己；其它界面要重建 scene 才换肤。
+- 文本框不横向滚动：文字长过框宽会画到框外（要裁剪/滚动是下一步）。
+
+### 复跑
+
+```sh
+cd /Users/frank515/Desktop/fox-engine
+export CGO_ENABLED=0
+go test ./pkg/ui -count=1 -run 'Tab|Cancel|Ring|Horizontal' -v   # 导航 7 条
+go test ./pkg/ui -count=1 -run 'Caret|Home|Shift|Delete|Copy|Paste|Changed' -v  # 文本 11 条
+go test ./internal/demohost -count=1 -run 'Page|Mode|Theme' -v    # 设置页 8 条
+make check
+go run ./cmd/fox menu     # F10 设置 · F11 全屏 · Tab/方向键能走完
+```
+
+对着输出看四件事：
+
+1. `TestPageIsFinishableWithTabOnly`：只用 Tab 能把 7 行 + 2 个按钮全走一遍并回绕——这是"手柄玩家能走完界面"的可测版本。
+2. `TestPageSavesOnEveryChange`：点一下静音，磁盘上立刻有 `settings.json`，读回来 `muted: true`。
+3. `TestShiftArrowSelectsAndTypingReplaces`：Shift 选中 `abc` 后打一个字，整段被替换成 `Xdef`。
+4. `TestTabSkipsDisabledHiddenAndModalShadowed`：禁用/隐藏/被 modal 挡住的控件不会被 Tab 停住。
+
+### 被自己的测试抓到
+
+| 现象 | 真因 | 修法 |
+| --- | --- | --- |
+| 往 `"狐狸"` 后面打字，结果整段变成 `"abcde"`（`TestFieldEditsAtTheEnd` 红） | `Anchor` 的零值是 `0`，被当成"选区从 0 开始"，于是光标在 2 时读出一个 `[0,2)` 选区并被新输入替换 | 用 `Anchor = -1` 表示无选区，`clampCaret` 不把负数夹成 0，`editSel` 先判负（D-322） |
+| 已有文字的输入框第一次聚焦后打字，字插到了最前面 | `FocusOn` 直接写 `s.focus`，绕过了 `focusOn` 里的"光标落到末尾" | 三条聚焦路径（`focusOn`/`FocusOn`/`Focused` 默认）统一 `seedCaret`，且只种一次 |
+| 设置页按 Esc，窗口没了但页面还在，看起来像卡死 | `Scene.Cancel` 关窗走 `closeWindow` 调窗口的 `Press`，而设置页把"我该退出了"只挂在 `OnCancel` 上，永远轮不到 | 窗口的 `Press` 也置 `closeen = true`，✕ 与 Esc 走同一条路（D-320） |
+| 窗口标题被切掉一半 | 主题写死 `TitleHeight = 14`，13px 字体行高 16 | `titleHeight()` = `max(主题, 行高+6)`（D-326） |
+| 设置页底部提示里 `↑↓` 画成两个空框 | 字体子集里没有箭头字形 | 提示改用汉字"方向键/左右"，不在 UI 里赌字形存在 |

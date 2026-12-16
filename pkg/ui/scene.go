@@ -59,6 +59,25 @@ type Scene struct {
 	win     *winDrag
 	armed   *Node
 	closeAt *Node
+
+	// ring says the focus was moved by the keyboard, so the focused control draws
+	// a visible ring. A mouse user does not need one — they can see the pointer —
+	// and drawing it for them makes every screen look like a form. Any click,
+	// press or pad confirm puts it back to false: the ring follows the hand that
+	// is actually driving.
+	ring bool
+
+	// Clip is the scene's clipboard: what Copy and Cut wrote, what Paste inserts.
+	// In-process by design — pkg/ui does not reach the operating system. A host
+	// that wants the real clipboard sets GetClip and SetClip, and the scene prefers
+	// them, so Cmd+C in a game can land in the player's notes app.
+	Clip    string
+	GetClip func() string
+	SetClip func(string)
+
+	// OnCancel, when set, is consulted by Cancel after the scene has nothing left
+	// to close: it is the hook where a host puts "leave this screen" or "quit".
+	OnCancel func() bool
 }
 
 // dragState is an item in flight: where it came from, what it is.
@@ -81,6 +100,21 @@ func NewScene(width, height int, th Theme, face text.Face, line float64) *Scene 
 		line = 12
 	}
 	return &Scene{Theme: th.Normalize(), Face: face, Line: line, w: width, h: height}
+}
+
+// titleHeight is a window's title bar, tall enough for the loaded font.
+//
+// The theme carries a number (14) because a theme is data, but the bar has to hold
+// the text the scene actually draws: at a 13px face the line height is 16 and a
+// 14-pixel bar clips the title in half. Measuring here means a skin can set a
+// minimum and every font still fits — a window whose title is cut is the kind of
+// thing a player notices before anything else in the frame.
+func (s *Scene) titleHeight() int {
+	h := s.Theme.TitleHeight
+	if need := int(s.Line) + 6; need > h {
+		h = need
+	}
+	return h
 }
 
 // SetFont gives the scene the wrapping text layer and returns it, so a caller can
@@ -141,6 +175,7 @@ func (s *Scene) Focused() *Node {
 		return nil
 	}
 	s.focus = list[0]
+	s.focus.seedCaret()
 	return s.focus
 }
 
@@ -224,41 +259,6 @@ func (s *Scene) live(n *Node) bool {
 	return false
 }
 
-// editFocused applies this frame's typing to the focused field. It is the only
-// place text is inserted, so the rule "typing goes where the focus is" holds for
-// the window, the headless host and a test alike.
-func (s *Scene) editFocused(in Input) {
-	if len(in.Typed) == 0 && !in.Backspace {
-		return
-	}
-	n := s.Focused()
-	if n == nil || n.Kind != Field || n.Disabled {
-		return
-	}
-	before := n.Text
-	if in.Backspace {
-		if r := []rune(n.Text); len(r) > 0 {
-			n.Text = string(r[:len(r)-1])
-		}
-	}
-	if len(in.Typed) > 0 {
-		text := []rune(n.Text)
-		for _, r := range in.Typed {
-			if r < ' ' {
-				continue // control keys are not text
-			}
-			if n.MaxLen > 0 && len(text) >= n.MaxLen {
-				break
-			}
-			text = append(text, r)
-		}
-		n.Text = string(text)
-	}
-	if n.Text != before && n.Changed != nil {
-		n.Changed(n)
-	}
-}
-
 // pickable is the set of kinds a click can land on. Panels and labels are
 // containers and decoration: both are big enough to cover the controls a caller
 // actually means.
@@ -333,10 +333,63 @@ func (s *Scene) Click(x, y float64) *Node {
 func (s *Scene) FocusOn(name string) bool {
 	if n := s.Find(name); n != nil && n.Focusable() && s.live(n) {
 		s.focus = n
+		if n.Kind == Field && !n.caretSeeded {
+			n.seedCaret()
+		}
 		return true
 	}
 	return false
 }
+
+// Cancel is "go back" for a screen that is one layer deep: it dismisses a modal
+// dialog, then closes the front window, and hands an empty scene to OnCancel.
+//
+// The order is the layering order a player can see, top-down, and it is why the
+// dialog is dismissed rather than closed through its own Press hook: a dialog that
+// said no to Escape would be the one dialog holding the whole game. It returns the
+// node it dismissed, or nil when there was nothing to dismiss.
+func (s *Scene) Cancel() *Node {
+	if s.modal != nil {
+		m := s.modal
+		s.modal = nil
+		m.Hidden = true
+		if s.focus != nil && !s.live(s.focus) {
+			s.focus = nil
+		}
+		return m
+	}
+	for i := len(s.nodes) - 1; i >= 0; i-- {
+		w := s.nodes[i]
+		if w.Kind == Window && !w.Hidden {
+			s.closeWindow(w)
+			s.raiseNext()
+			return w
+		}
+	}
+	if s.OnCancel != nil {
+		s.OnCancel()
+	}
+	return nil
+}
+
+// raiseNext brings the frontmost window that is still open to the front after a
+// close, so the next click lands where the player can see it.
+func (s *Scene) raiseNext() {
+	for i := len(s.nodes) - 1; i >= 0; i-- {
+		if s.nodes[i].Kind == Window && !s.nodes[i].Hidden {
+			s.raise(s.nodes[i])
+			return
+		}
+	}
+}
+
+// FocusRing reports whether the focused control should draw a focus ring: it is
+// only true after the keyboard or a pad moved the focus.
+func (s *Scene) FocusRing() bool { return s.ring }
+
+// SetFocus raises the ring state by hand. A host that opens a screen on a pad
+// ("press A to start") wants the ring visible before the first keypress.
+func (s *Scene) SetFocusRing(on bool) { s.ring = on }
 
 // Activate runs the focused node the way Enter does.
 func (s *Scene) Activate() *Node {
@@ -357,10 +410,24 @@ func (s *Scene) Update(in Input) *Node {
 	s.physics()
 	s.editFocused(in)
 
+	// Traversal first: Tab outranks the arrows, because Tab is the promise that
+	// every focusable control can be reached without a mouse, and a field that
+	// swallowed it would break that promise on the one screen that needs it most.
+	if in.Tab != 0 {
+		s.moveFocus(in.Tab)
+		s.ring = true
+	}
+	if in.Cancel {
+		s.Cancel()
+	}
+
 	hover := s.Pick(float64(in.Mouse.X), float64(in.Mouse.Y))
 	s.hover = hover
 
 	if in.Pressed {
+		// A press means a hand on the pointer: the ring goes away so the two
+		// focuses (pointer and keyboard) never both claim the eye.
+		s.ring = false
 		s.armed = nil
 		s.closeAt = nil
 		s.drag, s.win = nil, nil
@@ -482,6 +549,7 @@ func (s *Scene) Update(in Input) *Node {
 		if n == nil {
 			return nil
 		}
+		s.ring = true
 		switch {
 		case in.KeyDown, in.KeyUp:
 			// On a list the up/down pair belongs to the rows, not to the focus:
@@ -496,10 +564,19 @@ func (s *Scene) Update(in Input) *Node {
 			} else {
 				s.moveFocus(d)
 			}
-		case in.KeyLeft:
-			n.Nudge(-1)
-		case in.KeyRight:
-			n.Nudge(1)
+		case in.KeyLeft, in.KeyRight:
+			// In a text field the horizontal pair belongs to the caret, which
+			// editFocused has already moved. Nudging a field has no meaning, and
+			// walking the focus out of it on every left arrow would make editing
+			// impossible.
+			if n.Kind == Field {
+				break
+			}
+			d := 1
+			if in.KeyLeft {
+				d = -1
+			}
+			n.Nudge(d)
 		case in.Activate:
 			return s.Activate()
 		}
@@ -572,6 +649,9 @@ func (s *Scene) focusOn(n *Node) {
 	for p := n; p != nil; p = p.Parent {
 		if p.Focusable() && s.live(p) {
 			s.focus = p
+			if p.Kind == Field && !p.caretSeeded {
+				p.seedCaret()
+			}
 			return
 		}
 	}

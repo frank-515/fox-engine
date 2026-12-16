@@ -4,6 +4,31 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第二十九期：**能走完的界面**。三件事一起补：设置页（改一项就生效就落盘 + F11 全屏）、
+键盘/手柄导航（Tab 环、Shift+Tab、Esc 三层返回、手柄十键映射、只给键盘画焦点环）、
+文本框（光标/选区/Home/End/Delete/Cmd+A/C/V/X，按 rune 计）。顺手修了窗口标题被切一半。
+
+### Added
+- `pkg/ui`：`Input.Tab`(+1/-1)、`Input.Cancel`、`Shift`/`Home`/`End`/`Delete`/`SelectAll`/`Copy`/`Cut`/`Paste`；
+  `Scene.Cancel()`（modal → 窗口 → `OnCancel`）、`Scene.FocusRing()`/`SetFocusRing`、`Scene.Clip` 与 `GetClip`/`SetClip`；
+  `pkg/ui/edit.go`：`editSel`/`seedCaret`/`moveCaret`/`caretTo`/`insert`/`backspace`/`deleteForward`/`cutSelection`。
+- `pkg/ui/input.go`：Tab/Shift+Tab、Esc、Home/End、Delete、Cmd/Ctrl+A/C/X/V；手柄十字键、A/B、肩键。
+- `internal/demohost/settings_page.go`：设置页（窗口模式/分辨率/垂直同步/音量/静音/主题/语言 + 恢复默认 + 关闭 + 状态行 + 键位提示）。
+- `internal/demohost`：`Live`/`SaveSettings`/`SettingsPath`/`ToggleFullscreen`，`init` 里把 `engine.FullscreenToggle` 接上。
+- `pkg/engine`：F11 全屏（hook 可换），`FullscreenToggle` 包级变量。
+- `cmd/fox`：F10 打开设置页、F11 全屏，底部提示更新。
+
+### Changed
+- 文本框从"末尾追加重做"成"光标 + 选区"：`Node.Caret` / `Node.Anchor`（-1 = 无选区）。
+- `Delete` 不再是 `Backspace` 的别名：向前删。
+- 窗口标题栏高度跟随字体行高（`Scene.titleHeight()`）。
+
+### Fixed
+- `FocusOn` 绕过了光标种子，已有文字的输入框首次打字会插到最前面。
+- `Anchor` 零值被当成"选区从 0 开始"，导致输入把整段文字替换掉（自己的测试抓到）。
+- 设置页 Esc 只藏窗口、页面对象还活着，看起来像卡死。
+- `docs/STATUS.md` 测试数/行数普查更新为 726 / 约 60.9k。
+
 第二十八期：**玩家设置**。`pkg/settings`：窗口模式/分辨率/垂直同步/主音量/主题/语言，读旧文件会升级、
 不可信的值会被修好并逐条报告、写入是临时文件 + rename。10 个测试，不需要显示器。
 

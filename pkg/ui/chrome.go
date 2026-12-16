@@ -74,7 +74,7 @@ func (PixelChrome) Window(dst *ebiten.Image, s *Scene, n *Node, front bool) {
 	fillRect(dst, r.Add(image.Pt(2, 2)), th.Shadow)
 	fillRect(dst, r, th.Panel)
 
-	bar := image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+th.TitleHeight)
+	bar := image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+s.titleHeight())
 	barColour := th.WindowBarIdle
 	if front {
 		barColour = th.WindowBar
@@ -83,7 +83,7 @@ func (PixelChrome) Window(dst *ebiten.Image, s *Scene, n *Node, front bool) {
 	strokeRect(dst, r, th.PanelBorder)
 
 	if n.Text != "" {
-		s.text(dst, n.Text, r.Min.X+5, r.Min.Y+(th.TitleHeight-int(s.Line))/2, th.Text)
+		s.text(dst, n.Text, r.Min.X+5, r.Min.Y+(s.titleHeight()-int(s.Line))/2, th.Text)
 	}
 
 	// Close box: a 10x10 frame with an X drawn as two lines. A glyph would be one
@@ -160,7 +160,7 @@ func (PixelChrome) Ghost(dst *ebiten.Image, s *Scene, it Item, at image.Point) {
 
 // inTitle reports whether a point is on a window's draggable bar.
 func (s *Scene) inTitle(n *Node, pt image.Point) bool {
-	return pt.In(n.abs) && pt.Y < n.abs.Min.Y+s.Theme.TitleHeight
+	return pt.In(n.abs) && pt.Y < n.abs.Min.Y+s.titleHeight()
 }
 
 // inCloseBox reports whether a point is on a window's close box.
@@ -174,7 +174,7 @@ func (s *Scene) inCloseBox(n *Node, pt image.Point) bool {
 // closeBox is the hit-tested and drawn rectangle of a window's close control.
 func (s *Scene) closeBox(n *Node) image.Rectangle {
 	s.layout()
-	h := s.Theme.TitleHeight
+	h := s.titleHeight()
 	box := image.Rect(n.abs.Max.X-h-2, n.abs.Min.Y+2, n.abs.Max.X-2, n.abs.Min.Y+h-2)
 	if box.Dx() < 6 {
 		box = image.Rect(n.abs.Max.X-8, n.abs.Min.Y+2, n.abs.Max.X-2, n.abs.Min.Y+8)

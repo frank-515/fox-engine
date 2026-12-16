@@ -6,6 +6,7 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
+	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/settings"
 )
 
@@ -28,6 +29,7 @@ func LoadSettings() settings.Settings {
 	for _, n := range notes {
 		fmt.Fprintf(os.Stderr, "settings: %s\n", n)
 	}
+	current = s
 	return s
 }
 
@@ -37,10 +39,68 @@ func LoadSettings() settings.Settings {
 // picture on every machine, and "the player runs fullscreen at 4K" is exactly the
 // kind of thing that would make frame 200 differ between two runs.
 func ApplySettings(s settings.Settings) {
-	if os.Getenv("FOX_CAPTURE") != "" || os.Getenv("FOX_HIDDEN") == "1" || os.Getenv("FOX_DET") == "1" {
+	current = s
+	if captureMode() {
 		return
 	}
 	s.Apply(window{})
+}
+
+// current is the settings this process is running with: loaded once at startup,
+// updated by the settings page and by F11. It exists so that a flip can save the
+// whole file without the caller having to thread a struct through every layer.
+var current = settings.Default()
+
+// Live is the settings in force right now.
+func Live() settings.Settings { return current }
+
+// SettingsPath is where this machine keeps the player's settings, or "" when there
+// is no config directory (a locked-down container, a test).
+func SettingsPath() string {
+	if p, err := settings.DefaultPath(); err == nil {
+		return p
+	}
+	return ""
+}
+
+// SaveSettings writes s to the default path and makes it current.
+func SaveSettings(s settings.Settings) error {
+	current = s
+	if path, err := settings.DefaultPath(); err == nil {
+		return settings.Save(path, s)
+	}
+	return nil
+}
+
+// ToggleFullscreen is what F11 does everywhere: flip between windowed and
+// fullscreen, apply it now, and write it down so the next run starts there.
+//
+// A capture refuses. A baseline that changed because someone's finger found F11
+// while a tool was running would look like a rendering regression, and the whole
+// point of the capture path is that it is the same picture on every machine.
+func ToggleFullscreen() {
+	if captureMode() {
+		return
+	}
+	s := current
+	switch s.Mode {
+	case settings.Windowed:
+		s.Mode = settings.Fullscreen
+	default:
+		s.Mode = settings.Windowed
+	}
+	s.Apply(window{})
+	current = s
+	_ = SaveSettings(s)
+}
+
+// init makes F11 save. pkg/engine only knows how to flip a window; this is the
+// layer that knows where the player's preference lives.
+func init() { engine.FullscreenToggle = ToggleFullscreen }
+
+// captureMode is the one predicate every "do the real thing" path asks.
+func captureMode() bool {
+	return os.Getenv("FOX_CAPTURE") != "" || os.Getenv("FOX_HIDDEN") == "1" || os.Getenv("FOX_DET") == "1"
 }
 
 // window adapts ebiten's package-level functions to settings.Window.

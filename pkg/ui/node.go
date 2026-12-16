@@ -193,6 +193,13 @@ type Node struct {
 
 	// MaxLen caps what a Field accepts, in runes. 0 means no cap.
 	MaxLen int
+	// Caret is a Field's insertion point, in runes from the start of Text. Anchor
+	// is the fixed end of the selection: -1 means no selection, otherwise the
+	// selected runes are the ones between Anchor and Caret, either way round. The
+	// zero value (Caret 0, Anchor 0) is read as "no selection" so a field built
+	// with a literal keeps appending at the end until it is first focused.
+	Caret  int
+	Anchor int
 	// Src is the image a Sprite draws.
 	Src *ebiten.Image
 	// OnDraw paints a Custom node. The rectangle is absolute, in canvas pixels,
@@ -211,12 +218,13 @@ type Node struct {
 	Parent *Node
 
 	// Runtime state, owned by the scene.
-	abs      image.Rectangle // absolute rect, recomputed by every layout pass
-	vel      float64         // list: rows per frame of inertial scroll
-	pressPt  image.Point
-	pressSet bool
-	pressRow float64
-	moved    float64
+	abs         image.Rectangle // absolute rect, recomputed by every layout pass
+	vel         float64         // list: rows per frame of inertial scroll
+	pressPt     image.Point
+	pressSet    bool
+	pressRow    float64
+	moved       float64
+	caretSeeded bool // a Field's caret has been placed at least once
 }
 
 // Add appends children and returns the parent, so a tree can be built in one
@@ -316,9 +324,32 @@ type Input struct {
 	// is the mouse button; Go has one namespace per struct.
 	KeyUp, KeyDown, KeyLeft, KeyRight, Activate bool
 
+	// Tab is the traversal of one Tab press: +1 forwards, -1 backwards (Shift+Tab),
+	// 0 for none. A direction rather than a bool, because a menu needs both ways
+	// and a caller reading Tab once should not have to look at another field.
+	Tab int
+	// Cancel is "go back": Escape in a window, B on a pad. It leaves a modal, then
+	// closes the front window, then reports that there was nothing to leave — the
+	// host decides what an unhandled Cancel means (usually "quit").
+	Cancel bool
+
 	// Typed is the text entered this frame, as runes: IME composition, dead keys and
-	// the keyboard layout are already resolved by the host. Backspace deletes one
-	// rune from the focused field. Both are ignored unless a Field has the focus.
+	// the keyboard layout are already resolved by the host, so a Chinese input
+	// method's committed text arrives here exactly like an ASCII keypress does.
 	Typed     []rune
 	Backspace bool
+	// Delete removes forward. It used to be folded into Backspace, which made
+	// Delete-at-caret impossible; with a caret the two are different keys.
+	Delete bool
+
+	// Cursor motion and selection for the focused field. Home and End are edges, not
+	// holds: a field is one line, so "to the start" is a jump, not a repeat.
+	Home, End bool
+	// Shift turns the next cursor motion into a selection, the way every text box
+	// works. It is a level, not an edge: it is read in the same frame as a motion.
+	Shift bool
+	// SelectAll, Copy, Cut, Paste are the clipboard edges, already resolved from
+	// Cmd/Ctrl combinations by the host. Copy and Cut on an empty selection do
+	// nothing; Paste on an empty clipboard does nothing.
+	SelectAll, Copy, Cut, Paste bool
 }

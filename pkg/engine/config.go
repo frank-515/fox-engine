@@ -41,6 +41,16 @@ type Config struct {
 	NoQuitKey bool
 }
 
+// FullscreenToggle is what F11 does. The engine always has an answer (flip the
+// window), but only the host knows where the player's preference is written down,
+// so a host that owns a settings file replaces this with a version that flips and
+// saves. internal/demohost does exactly that for every demo, which is why no demo
+// carries an F11 handler of its own.
+//
+// A nil hook is not an error: a bare engine flips the window and forgets, which is
+// the right behaviour for a test, a capture or a tool.
+var FullscreenToggle func()
+
 // withDefaults fills in every zero value with a sane one.
 func (c Config) withDefaults() Config {
 	if c.Title == "" {

@@ -59,8 +59,8 @@
 
 ## 二、代码地图
 
-**67 个包**（37 个 `pkg` + 14 个 `internal` + 5 个 `cmd` + 11 个示例包），约 59.4k 行 Go（含测试），
-**696 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck）全绿。
+**67 个包**（37 个 `pkg` + 14 个 `internal` + 5 个 `cmd` + 11 个示例包），约 60.9k 行 Go（含测试），
+**726 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -86,7 +86,7 @@
 | `prefab` / `attr` | 实体模板、属性与变化订阅 | 无（纯逻辑） |
 | `particles` / `feedback` | 粒子池、顿帧/闪白/飘字 | 无（纯逻辑） |
 | `audio` | 解码 + 混音器，后端由使用方实现 | go-mp3 / oggvorbis |
-| `ui` | 单 API 控件层（含 `Custom` 节点：`OnDraw(dst, rect)` 把任意绘制挂进布局树）：`kind.go`（**Kind 行为表**：可拾取/可聚焦/按下/激活/摘要/步进六个问题查一张表，不再六处 switch）、`node.go`（树/控件语义）、`scene.go`（拾取/输入/拖放/物理/焦点）、`control.go`（控件）、`chrome.go`（包装）、`draw.go`（绘制）、`menu.go`、`theme.go`、`input.go` | ebiten text/v2 |
+| `ui` | 单 API 控件层（含 `Custom` 节点：`OnDraw(dst, rect)` 把任意绘制挂进布局树）：`kind.go`（**Kind 行为表**）、`node.go`（树/控件语义）、`scene.go`（拾取/输入/拖放/物理/焦点/Tab 环/`Cancel`）、`edit.go`（文本框：光标/选区/剪贴板，按 rune）、`control.go`、`chrome.go`、`draw.go`、`theme.go`、`input.go`（键鼠 + 手柄十键映射） | ebiten text/v2 |
 | `gfx3d` | 3D：数学/相机/网格/基本体/**CPU 光栅 + z-buffer**/点光源/glTF 2.0/OBJ | ebiten |
 | `headless` | 无头协议（27 命令、`As[T]` 能力链）、会话、客户端、控件拾取/拖放/滚动；**只依赖 ebiten + 标准库** | ebiten |
 | `tilemap` | Tiled 加载 + 剔除渲染 | go-tiled / core |
@@ -94,7 +94,7 @@
 | `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、48 个工具（10 个 provider） | 标准库 |
 | `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空；五个 demo 都只调 `demohost.New` | `pkg/headless`、`internal/demohost` |
 | `internal/headlesscheck` | 无头验收（155 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、**对话与选择**、**文档编辑 11 条与活状态 7 条**、与窗口逐字节对比） | 标准库 + `pkg/headless` |
-| `internal/demohost` | **示例胶水**：一套 `Host`/`UIHost` 顶替 5 份 `capture.go` + 3 份 UI 适配器；抓帧文档 `scene.json` 只有一个形状 | `pkg/headless`、`pkg/ui` |
+| `internal/demohost` | **示例胶水**：一套 `Host`/`UIHost` 顶替 5 份 `capture.go` + 3 份 UI 适配器；设置读写与 F11 落盘；`settings_page.go` 是唯一的设置界面 | `pkg/headless`、`pkg/ui`、`pkg/settings`、`pkg/engine` |
 | `cmd/fox-new` | **脚手架**：`-name` 生成两个文件（`main.go` + `game/game.go`）并往注册表插一行（`go/format` 后写入），`-remove` 原路拆掉，`-dry` 只看 | 标准库 |
 | `internal/archtest` | 分层规则（`go list` 真实 import 图）：core 是叶子、engine 只依赖 core、子系统互不依赖（**明列两条允许边**：`ui→text`、`internal/demos→examples`） | 标准库 |
 | `internal/visreg` / `playtest` | 逐像素回归比对、机器人报告判定 | 标准库 |
@@ -180,8 +180,8 @@
    做图文混排不够（那是排版引擎）。
 4. **1080p 的 3D**：光栅器逐像素算，成本随像素走。480×270 是 **1.57 ms**，960×540 是 **5.98 ms**；
    1920×1080 没测，按像素推算是 **≈24 ms/帧**——那是"24 fps 封顶"，不是"够用"。
-5. **3D 的视觉项**：没有阴影、没有法线贴图，glTF 只取 bind pose（骨骼/动画/相机/灯光都不读）。
-   这三条是明确的"不做"，理由在 D-282/D-283，不是没做完。
+5. **3D 的视觉项**：阴影（一盏主光的静态深度图）、法线贴图、后处理已经在 P25 交付（见代码地图里 `gfx3d` 一行）；
+   仍没有的是级联阴影、点光立方图、体积光和 glTF 的骨骼/动画/相机/灯光（只取 bind pose）。
 6. **网络 / 回放**：`Deterministic` 保证"同帧同画面"，但没有输入录制→重放的通路。
    `input.Source` 注入是现成的钩子（录成 `[]Action` 序列即可），但没有实现，也没有测试。
 7. **地形仍然程序化**：`zones.json`/`dialogue.json` 让**内容**走数据，地形不走（D-260）。
@@ -189,35 +189,24 @@
 
 ## 七、下一步候选（挑一个，不要都做）
 
-### 候选 A｜把"等距"做成真的（2–3 天）
+设置页、键盘/手柄导航、文本光标三件已经在 P28 交付（见 `docs/ACCEPTANCE.md` ㉝、D-318..D-326）。
+剩下这三个是"打磨"里最明显的下一层：
 
-`pkg/tilemap` 加等距绘制，`examples/crates` 或新开一个等距小场景。风险：等距下精灵遮挡排序
-（"西班牙式立牌 vs 平铺精灵"）会暴露 `render` 的排序键不够用。价值：`camera` 的等距投影现在
-只有单测，没有画面证据。
+### 候选 A｜文本框的横向滚动与撤销栈（2 天）
 
-### 候选 B｜文本的光标与选区（2 天）
+现在光标、选区、剪贴板都有，但文字长过框宽会画到框外，也没有撤销：退格删了一整段就回不去了。
+做法是给 `Field` 一个水平偏移（`Scroll` 复用）、一个 `Undo` 栈（按编辑事务记，不按帧）。
+风险：这是唯一"改坏了会丢用户输入"的子系统，测试要比别的多。
 
-`Cursor`/`Selection`/`Insert/Delete/Split`，字段只负责画；连带 Home/End、双击选词、剪贴板。
-价值：对话框、控制台、存档命名都用得上；风险：这是唯一"改坏了会丢用户输入"的子系统，测试要比别的多。
+### 候选 B｜设置页接进剩下三个入口（1 天）
 
-### 候选 C｜3D 的视觉下一层：阴影 / 法线贴图（4–6 天）
+现在只有 `cmd/fox` 的选单有 F10；`cmd/fox-arena`、五个 demo 直跑都没有（F11 是全局的，因为 hook 在 engine）。
+做法是把 `demohost.Page` 包一层 `Host` 能力，让 arena 与 demo 的 `World` 都能挂同一个覆盖层。
+价值：设置才能真正叫"闭环"——玩家在哪个入口都能改。
 
-点光的影子需要 shadow map 或逐灯体积投影，法线贴图需要切线空间与逐像素采样。
-代价远超这一期，且对 480×270 的陈列室收益不明显——只在"真做 3D 游戏"时才值得。
+### 候选 C｜示例用上脚本 VM 与触发器（3–4 天）
 
-### 候选 D｜第三个示例：等距或物理解谜（3–4 天）
+`pkg/vm`、`pkg/script`、`pkg/trigger`、`pkg/dialogue` 都有测试，但五个 demo 一行都没用过。
+价值：证明"内容走数据"这条路真的能跑；风险：容易变成写关卡，而不是打磨引擎。
 
-用 `box2d` + `camera` 等距 + `tilemap` 等距，做一个"推箱子/堆叠"小品。
-价值：一次性验证三个还没被真实用过的能力，但成本最高、最容易变成"做游戏"而不是"做引擎"。
-
-推荐顺序：**B（输入手感）→ A（等距）→ D（第三个示例）→ C（3D 阴影）**。
-B 一两天见效，直接决定"聊天框能不能用"；A 是唯一还没有画面证据的相机能力；
-C 是明确的高价项，没到"要做 3D 游戏"之前不该付。
-
-## 八、需要你拍板
-
-1. 下一轮做 A / B / C / D 哪个（或组合）。推荐 B。
-2. `box2d` 要不要进示例：现在只有 `examples/crates` 验证台，没有"玩法"用它。要不要给它一个真场景？
-3. 3D 要不要往 1080p 走：那需要 GPU 路径（`ebiten` 的 `DrawTriangles` + 自己的深度排序）。
-   按现在的 CPU 光栅，1080p 是 ~24 ms/帧——做"全屏 3D 游戏"不够，做"3D 嵌在 UI 里"够。
-4. 狐狸雕像还是代码用 12 个棱台拼的。glTF 已经能吃了，要不要换成一个真 `.glb`（美术做的）？
+推荐顺序：**B（一小时级，直接补闭环）→ A（输入手感）→ C（内容管线）**。

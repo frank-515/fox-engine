@@ -165,13 +165,22 @@ func (s *Scene) drawNode(dst *ebiten.Image, n *Node, front bool) {
 			// A window clips to its body, not to its title bar: a child placed at
 			// y=0 means "top of the content", under the bar.
 			if n.Kind == Window {
-				clip = image.Rect(n.abs.Min.X, n.abs.Min.Y+s.Theme.TitleHeight, n.abs.Max.X, n.abs.Max.Y)
+				clip = image.Rect(n.abs.Min.X, n.abs.Min.Y+s.titleHeight(), n.abs.Max.X, n.abs.Max.Y)
 			}
 			if sub, ok := dst.SubImage(clip).(*ebiten.Image); ok {
 				child = sub
 			}
 		}
 		s.drawNode(child, c, false)
+	}
+
+	// The keyboard focus ring goes on last, over the children: it is the one mark
+	// that has to survive whatever the control painted inside, and it is drawn
+	// outside the control's own rectangle so it never hides text.
+	if s.ring && n == s.focus && n.Focusable() {
+		r := n.abs.Inset(-2)
+		vector.StrokeRect(dst, float32(r.Min.X)+0.5, float32(r.Min.Y)+0.5,
+			float32(r.Dx())-1, float32(r.Dy())-1, 2, s.Theme.Accent, false)
 	}
 }
 
@@ -388,9 +397,13 @@ func (s *Scene) drawWrappedList(dst *ebiten.Image, n *Node) {
 	}
 }
 
-// drawField paints a text input: frame, text, caret. The caret is a solid block at
-// the end of the text, drawn only while the field has the focus — a caret in every
-// field at once would say nothing about where typing goes.
+// drawField paints a text input: frame, text, selection, caret.
+//
+// The caret is drawn at the caret index, not at the end of the string (D-219 had
+// only the end), and only while the field has the focus — a caret in every field
+// at once would say nothing about where typing goes. The selection is a translucent
+// accent between the anchor and the caret, measured on the same face the text is
+// drawn with, so the two can never disagree by a pixel.
 func (s *Scene) drawField(dst *ebiten.Image, n *Node) {
 	th := s.Theme
 	fillRect(dst, n.abs, th.Panel)
@@ -401,13 +414,43 @@ func (s *Scene) drawField(dst *ebiten.Image, n *Node) {
 	strokeRect(dst, n.abs, edge)
 	x := n.abs.Min.X + 4
 	y := s.textTop(n)
-	s.text(dst, n.Text, x, y, s.labelColor(n))
+
 	if n == s.Focused() {
-		w, _ := text.Measure(n.Text, s.Face, s.Line)
-		cx := x + int(w)
+		if lo, hi, ok := n.editSel(); ok {
+			r := []rune(n.Text)
+			x0 := x + s.measure(string(r[:lo]))
+			x1 := x + s.measure(string(r[:hi]))
+			vector.DrawFilledRect(dst, float32(x0), float32(n.abs.Min.Y)+2,
+				float32(x1-x0), float32(n.abs.Dy())-4, withAlpha(th.Accent, 0x55), false)
+		}
+	}
+
+	s.text(dst, n.Text, x, y, s.labelColor(n))
+
+	if n == s.Focused() {
+		n.clampCaret()
+		r := []rune(n.Text)
+		cx := x + s.measure(string(r[:n.Caret]))
 		vector.DrawFilledRect(dst, float32(cx)+0.5, float32(n.abs.Min.Y)+3, 1, float32(n.abs.Dy())-6, th.Accent, false)
 	}
 	if n.Text == "" && n.Hint != "" && n != s.Focused() {
 		s.text(dst, n.Hint, x, y, th.TextDim)
 	}
+}
+
+// measure is the width of a run of text in logical pixels, zero when the scene has
+// no face (a headless scene that only checks behaviour).
+func (s *Scene) measure(str string) int {
+	if str == "" || s.Face == nil {
+		return 0
+	}
+	w, _ := text.Measure(str, s.Face, s.Line)
+	return int(w)
+}
+
+// withAlpha re-tints a theme colour with a new alpha, so a selection is the accent
+// of whatever skin is loaded instead of one hard-coded blue.
+func withAlpha(c color.Color, a uint8) color.Color {
+	r, g, b, _ := c.RGBA()
+	return color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: a}
 }

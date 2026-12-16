@@ -282,6 +282,17 @@ func (l *gameLoop) Update() error {
 	if _, err := e.Step(raw); err != nil {
 		return err
 	}
+	// F11 is the one key every desktop player presses without being told: it is in
+	// every game, it means "fullscreen", and a windowed first run that ignores it
+	// reads as broken. It is checked before the quit key so a player hammering
+	// keys does not close the game while trying to fill the screen.
+	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
+		if FullscreenToggle != nil {
+			FullscreenToggle()
+		} else {
+			ebiten.SetFullscreen(!ebiten.IsFullscreen())
+		}
+	}
 	if !e.cfg.NoQuitKey && inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
 		return ebiten.Termination
 	}

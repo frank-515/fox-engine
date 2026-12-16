@@ -93,10 +93,34 @@ type menuGame struct {
 	theme ui.Theme
 	small *text.Font
 	big   *text.Font
+	// page is the settings screen while it is open. The picker underneath stays
+	// as it was: closing the page returns to the same list, same cursor.
+	page *demohost.Page
 }
 
 func (g *menuGame) Update() error {
 	in := ui.ReadInput(image.Pt(ebiten.CursorPosition()))
+
+	if g.page != nil {
+		g.page.Scene.Update(in)
+		if g.page.Closed() {
+			g.page = nil
+		}
+		return nil
+	}
+	// F10 is the settings screen, F11 the fullscreen flip every player tries
+	// first. Both are one key, both work from the very first window, and neither
+	// needs the list to be on a particular row.
+	if inpututil.IsKeyJustPressed(ebiten.KeyF10) {
+		g.page = demohost.NewPage(menuW, menuH, g.small, demohost.Live(), nil)
+		g.page.Path = demohost.SettingsPath()
+		return nil
+	}
+	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
+		demohost.ToggleFullscreen()
+		return nil
+	}
+
 	switch {
 	case in.KeyUp:
 		g.model.Move(-1)
@@ -133,6 +157,11 @@ func (g *menuGame) Update() error {
 
 func (g *menuGame) Draw(screen *ebiten.Image) {
 	t := g.theme
+	if g.page != nil {
+		vector.DrawFilledRect(screen, 0, 0, menuW, menuH, t.Panel, false)
+		g.page.Scene.Draw(screen)
+		return
+	}
 	vector.DrawFilledRect(screen, 0, 0, menuW, menuH, t.Panel, false)
 	g.big.Draw(screen, "FOX ENGINE", 26, 34, t.Accent)
 	g.big.Draw(screen, "选一个 demo", 26, 58, t.Text)
@@ -155,7 +184,7 @@ func (g *menuGame) Draw(screen *ebiten.Image) {
 		g.small.Draw(screen, d.Name, float64(r.Min.X+12), float64(r.Min.Y+14), t.Accent)
 		g.small.Draw(screen, d.Summary, float64(r.Min.X+150), float64(r.Min.Y+14), t.TextDim)
 	}
-	g.small.Draw(screen, "上下键 选择 · Enter 进入 · 1-5 直选 · Esc 退出", 26, menuH-28, t.TextDim)
+	g.small.Draw(screen, "上下键 选择 · Enter 进入 · 1-5 直选 · F10 设置 · F11 全屏 · Esc 退出", 26, menuH-28, t.TextDim)
 }
 
 func (g *menuGame) Layout(_, _ int) (int, int) { return menuW, menuH }
