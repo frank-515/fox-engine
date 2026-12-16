@@ -145,10 +145,15 @@ func run(s demos.Shot, out string, quiet bool, limit time.Duration) error {
 	}
 	args := append([]string{"run", s.Dir}, s.Args...)
 	cmd := exec.Command("go", args...)
+	// Silence is not a preference here: `make visreg` runs the real windowed
+	// game twenty-three times, and the shooter has a looping music track. A
+	// capture run has no player, so it must not open the sound card at all —
+	// set once, for every shot, rather than trusting each row to remember.
 	cmd.Env = append(os.Environ(),
 		append(append([]string{}, s.Env...),
 			fmt.Sprintf("FOX_CAPTURE=%s", dir),
 			fmt.Sprintf("FOX_CAPTURE_FRAME=%d", s.Frame),
+			"FOX_NO_AUDIO=1",
 		)...)
 	// `go run` reports the child's exit status as 1; the capture hook exits 0.
 	if !quiet {

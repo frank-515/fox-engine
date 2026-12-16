@@ -173,7 +173,7 @@ bench: ## Time the rigid body backend at the engine's performance target
 .PHONY: playtest
 playtest: ## Let the top-down demo play itself, then judge the report
 	rm -rf dist/playtest
-	FOX_PLAYTEST=dist/playtest FOX_PLAYTEST_FRAMES=300 $(GO) run $(EXAMPLE)
+	FOX_PLAYTEST=dist/playtest FOX_PLAYTEST_FRAMES=300 FOX_NO_AUDIO=1 $(GO) run $(EXAMPLE)
 	$(GO) run ./internal/playtest -in dist/playtest/playtest.json
 
 .PHONY: baseline

@@ -1224,6 +1224,9 @@ func checkParity(game string, frames int, env map[string]string, demoFlags []str
 		"FOX_CAPTURE="+dir,
 		fmt.Sprintf("FOX_CAPTURE_FRAME=%d", frames),
 		"CGO_ENABLED=0",
+		// The parity run is a photograph, not a session: the shooter would
+		// otherwise play its music while nobody is watching.
+		"FOX_NO_AUDIO=1",
 	)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
