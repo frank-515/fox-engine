@@ -103,6 +103,20 @@ func EnvBool(key string, def bool) bool {
 	return def
 }
 
+// EnvFloat reads a decimal environment variable, or def. Same rule as EnvInt: a
+// malformed value counts as absent, so a typo cannot turn an effect on at 0.
+func EnvFloat(key string, def float64) float64 {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return def
+	}
+	return f
+}
+
 // EnvInt reads an integer environment variable, or def. A malformed value is
 // treated as absent rather than as zero: FOX_CAPTURE_FRAME=7o should not silently
 // capture frame 0.

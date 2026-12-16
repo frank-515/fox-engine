@@ -111,6 +111,8 @@ var declaredEdges = map[string]string{
 
 	modulePath + "/pkg/netgame->" + modulePath + "/pkg/lockstep": "netgame is the game-facing layer over this protocol: it owns the clock, the input encoding and the lobby, and lockstep owns the tick loop. Splitting them the other way would put matchmaking inside the session.",
 
+	modulePath + "/pkg/render->" + modulePath + "/pkg/shader": "the renderer is what hands a program to the device: Sprite.Shader is a name and DrawTrianglesShader needs the compiled program. pkg/shader imports only ebiten, so taking it drags nothing in (D-366).",
+
 	modulePath + "/pkg/dialogue->" + modulePath + "/pkg/script": "a dialogue choice is gated by script.Cond; script is a leaf evaluator with no imports of its own.",
 	modulePath + "/pkg/trigger->" + modulePath + "/pkg/script":  "a zone fires on script.Cond for the same reason.",
 }

@@ -204,6 +204,9 @@ type game struct {
 	// so the F3 sections can read the live game and so scene.json can carry what
 	// the panel is showing.
 	dbg *debug.Overlay
+	// post is the offscreen chain the world goes through, nil when the demo runs
+	// straight to the screen. The renderer's Target points at the same image.
+	post *postModule
 
 	player *donburi.Entry
 
@@ -619,7 +622,15 @@ func (g *game) Draw(c *engine.Ctx, dst *ebiten.Image) {
 	if dst == nil || !g.seeded {
 		return
 	}
-	g.drawGround(dst)
+	// With a post chain the world is drawn into its target and composited later;
+	// without one this is the old direct-to-screen path, unchanged.
+	out := dst
+	if g.post != nil {
+		if img := g.post.Image(); img != nil {
+			out = img
+		}
+	}
+	g.drawGround(out)
 
 	// One walk over the ECS feeds the renderer. The fox is the only entity that
 	// needs interpolation, because it is the only one moved by hand every step;

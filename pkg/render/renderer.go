@@ -1,12 +1,14 @@
 package render
 
 import (
+	"errors"
 	"math"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"github.com/frank-515/fox-engine/pkg/core"
 	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/shader"
 )
 
 // Priority places the renderer after gameplay pushes (which run at low
@@ -17,6 +19,9 @@ const Priority = 500
 // of slack absorb screen shake and sub-pixel sprite sizes without letting a
 // real pop-in through.
 const CullPadding = 4.0
+
+// errNoShader is the unknown-name case of the shader lookup.
+var errNoShader = errors.New("render: shader not registered")
 
 // Renderer is the sprite renderer module.
 //
@@ -44,6 +49,12 @@ type Renderer struct {
 	// allocation per frame and no game needs it at runtime.
 	TrackLastFrame bool
 
+	// Target, when set, receives the frame instead of dst. It is how a game runs
+	// the world through a post-process chain: draw the world into a Target, then
+	// composite that target to the screen with render.Chain. Nil means "draw
+	// straight to the screen", the path every demo used before R5 took it.
+	Target *ebiten.Image
+
 	last []SpriteInfo
 
 	// Queued, Drawn and Culled describe the last frame. They feed the HUD, the
@@ -51,6 +62,12 @@ type Renderer struct {
 	// against. Queued is kept because the queue itself is empty again by the
 	// time any later module asks.
 	Queued, Drawn, Culled int
+
+	// Shaded counts the sprites that went through a shader this frame, and
+	// ShaderFallback the ones that asked for one but were drawn plain. A nonzero
+	// fallback is the number that turns "my effect does nothing" into a bug report
+	// with a name in it.
+	Shaded, ShaderFallback int
 }
 
 // New creates a renderer that draws through cam. cam may be nil, in which case
@@ -83,8 +100,11 @@ func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 	if dst == nil {
 		return
 	}
+	if r.Target != nil {
+		dst = r.Target
+	}
 	items := r.q.Sorted()
-	r.Queued, r.Drawn, r.Culled = len(items), 0, 0
+	r.Queued, r.Drawn, r.Culled, r.Shaded, r.ShaderFallback = len(items), 0, 0, 0, 0
 	if r.TrackLastFrame {
 		r.last = r.last[:0]
 	}
@@ -157,6 +177,21 @@ func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 			// Recorded before the blit, from the very matrix the blit will use.
 			r.record(s, screenRectOfTexture(op.GeoM, tex.Bounds()), false)
 		}
+		if s.Shader != "" {
+			if prog, err := compiled(s.Shader); err == nil {
+				// The shader path samples the whole texture by absolute
+				// coordinates, so it must be handed the whole texture rather than
+				// the sub-image the plain path draws.
+				if r.drawShader(dst, s, s.Image, &op.GeoM, prog) {
+					r.Shaded++
+					r.Drawn++
+					continue
+				}
+			}
+			// Unknown name, compile error, or a source rect outside the texture:
+			// draw it plain and let the counter tell the story.
+			r.ShaderFallback++
+		}
 		dst.DrawImage(tex, op)
 		r.Drawn++
 	}
@@ -208,4 +243,15 @@ func (r *Renderer) Snapshot() []SpriteInfo {
 	out := make([]SpriteInfo, len(r.last))
 	copy(out, r.last)
 	return out
+}
+
+// compiled resolves a shader name to a program. A name nobody registered and a
+// program that failed to build are the same answer here — draw it plain — which
+// is why the renderer only needs "did this work".
+func compiled(name string) (*ebiten.Shader, error) {
+	sh, ok := shader.Get(name)
+	if !ok {
+		return nil, errNoShader
+	}
+	return sh.Program()
 }

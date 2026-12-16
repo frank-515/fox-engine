@@ -221,6 +221,13 @@ type game struct {
 	// when they arrive.
 	dust []dust
 
+	// dissolve drives the fox's death effect: seconds left of the burn-away, and
+	// the length of the whole effect. forceDissolve pins the amount on every frame
+	// so a capture can photograph the middle of it (see WorldOptions.Dissolve).
+	dissolve      float64
+	dissolveDur   float64
+	forceDissolve float64
+
 	cur     levelDef
 	bodies  []physics.BodyID
 	facing  float64
@@ -761,14 +768,41 @@ func (g *game) updateDust(dt float64) {
 }
 
 // die respawns the fox at the level's spawn point.
+// die starts the death effect. The teleport happens when the burn-away finishes:
+// a fox that snaps back to the spawn point in the same frame it touches a spike
+// reads as a bug, and the 0.35s also hides the camera jump.
 func (g *game) die() {
+	body := g.space.Body(g.player)
+	if body == nil || g.dissolve > 0 {
+		return
+	}
+	g.dissolve = dissolveDur
+	g.dissolveDur = dissolveDur
+	g.persist()
+}
+
+// dissolveDur is how long the fox takes to burn away on death, in seconds.
+const dissolveDur = 0.35
+
+// respawnNow is the teleport half of die.
+func (g *game) respawnNow() {
 	body := g.space.Body(g.player)
 	if body == nil {
 		return
 	}
 	body.X, body.Y = g.cur.spawn.X, g.cur.spawn.Y
 	body.Vel = core.Vec2{}
-	g.persist()
+}
+
+// dissolveAmount is what the sprite shader gets: 0 untouched, 1 gone.
+func (g *game) dissolveAmount() float64 {
+	if g.forceDissolve > 0 {
+		return g.forceDissolve
+	}
+	if g.dissolve <= 0 || g.dissolveDur <= 0 {
+		return 0
+	}
+	return 1 - g.dissolve/g.dissolveDur
 }
 
 // Update pushes this frame's sprites and follows the player with the camera.
@@ -776,6 +810,15 @@ func (g *game) Update(c *engine.Ctx) {
 	body := g.space.Body(g.player)
 	if body == nil {
 		return
+	}
+	// The death timer runs before physics so the frame the burn-away ends the fox
+	// is already at the spawn point instead of falling one more step.
+	if g.dissolve > 0 {
+		g.dissolve -= c.Clock.DeltaTime
+		if g.dissolve <= 0 {
+			g.dissolve = 0
+			g.respawnNow()
+		}
 	}
 	cam := g.rd.Camera().(*camera.Camera)
 	cam.Bounds = core.R(0, 0, worldW, worldH)
@@ -854,6 +897,13 @@ func (g *game) Update(c *engine.Ctx) {
 			// The flinch reads as a hit, not as a slow frame: red, and only the
 			// body that was hit.
 			sp.Color.Scale(1, 0.55, 0.55, 1)
+		}
+		if amt := g.dissolveAmount(); amt > 0 {
+			// The shader replaces the plain blit for this sprite only. Every other
+			// sprite in the demo still takes the pre-R5 path, which is why the old
+			// baselines do not move.
+			sp.Shader = "dissolve"
+			sp.Uniforms = map[string]any{"Amount": float32(amt)}
 		}
 		g.rd.Push(sp)
 	}

@@ -616,3 +616,28 @@ R1 把设置里的音量接到了 `SetMaster`，那是**一个**旋钮。可玩�
 - **没有 1D 之外的连续混合**：2D 只有 simple（三角形重心），没有 freeform directional / Cartesian。
 - **热重载只重载 FSM**：换片段（`player.anim.json`）还得改代码；也不重载图集。
 - **混合树权重没有"钳制归一化"以外的手感调节**：没有曲线、没有阈值、没有时间缩放混合。
+
+## 四十、R5：着色器，和一条真的能跑的后处理链
+
+前四轮解决的是"引擎自己有没有闭环"。这一轮加的是**画面**：一个 `Sprite` 能挂一段 Kage 程序，
+一帧能先画进离屏目标、再过 N 个全屏 pass、最后贴回屏幕。难点不在 API——Ebiten 早就给了
+`DrawTrianglesShader`——难点在**坐标系**：`dst`/`src` 是纹理 texel，不是画布像素，
+中间隔着一个 device scale 和一个图集偏移。这一节记的就是这条路上每一步踩实的石头。
+
+| # | 决定 | 为什么 | 代价 |
+| --- | --- | --- | --- |
+| D-366 | 新增依赖边 `pkg/render -> pkg/shader`（archtest 里显式声明）；`Sprite.Shader` 走**整张纹理 + 绝对源坐标**，不复用 `SubImage` | 一个 `Sprite` 常常是图集里的一块：如果传 `SubImage` 进去，`src` 的零点就变成子图左上角，同一段 shader 在两张不同大小的图上给出两种结果。传整张图、顶点写绝对像素、四角由同一个 `GeoM` 对 `(0,0),(w,0),(0,h),(w,h)` 求得，shader 里写的坐标就永远等于"这张图上的第几个像素" | 每个带 shader 的 sprite 多一次四角变换；图集外的大图也一样走这条路，没有快路径 |
+| D-367 | `Renderer.Target *ebiten.Image`：非 nil 时整个批次画进它 | 后处理要的源图就是"这一帧的世界"，而世界是 renderer 画的。让游戏自己再画一遍是不可能的，让 renderer 暴露一个"我现在往哪画"的开关是唯一诚实的做法——**一行字段，零拷贝**，而且无头抓帧与真实窗口走同一条路 | renderer 多一个可写字段；调用方必须在 `Draw` 之前设、之后还原（示例都在 `NewWorld` 里设一次） |
+| D-368 | `Target.Resize` 同尺寸**不重分配**并计数（`Allocs()`）；`Chain` 某 pass 失败只 `Fails++` 并**保留上一张好图**；三个 demo 的后处理**默认全关**（`FOX_VISION` / `FOX_DISSOLVE` / `-bloom`） | ① 每帧重分配一张 480×270 的离屏图是"看起来能跑"的泄漏，计数器是唯一能在 profiler 之前发现它的断言。② 一个 pass 编译失败时贴一张全黑，画面会变成"夜晚降临"，而真因在 stderr 里；保留上一张好图，坏的那一帧只是"没变"，`Fails` 在 F3 上。③ 18 张基线是前四轮的血，后处理默认开会把它们全部漂移——**新效果必须由开关请出来**，旧基线一个字节都不动 | 老的 `topdown/diorama/platformer` 三张基线全部继续有效（R5 只**新增**三张）；代价是默认跑 demo 看不到任何 shader，得读文档才知道有这个开关 |
+| D-369 | 内置库**懒编译**：`Compile` 只登记源码（同名同源返回同一指针），`(*Shader).Program()` 第一次 Draw 时才 `ebiten.NewShader`；`TestBuiltins` 把 11 个程序全部真编译一遍，作为门禁 | 11 段 Kage 在 `init` 里全编一遍是启动时的 200ms，而一局游戏通常只用得到两个；但"懒"会掩盖错误——一段从来不用的 shader 写错了，半年后有人在游戏里用上才发现。所以懒编译 + **一条把所有程序都编一遍的测试**：运行时零浪费，CI 里零遗漏 | 第一次用到某个 shader 的那一帧多一次编译（~20ms）；`CompileCount` 变成可观测数字，测试靠它断言缓存真的命中 |
+| D-370 | **几何一律用 `dst` + `imageDstOrigin()`/`imageDstSize()`**；采样一律用 `src` + `imageSrc0At(src)`；**绝不手传 Canvas 尺寸** | 这是本轮唯一的"烧了一天"的坑。Ebiten 2.10 在 device scale = 2 的窗口里，shader 的 `dst`/`src` 是**纹理 texel**：`dst` 是 0..960、还带着图集偏移；而 `SrcX/SrcY` 顶点写的是 0..480。于是 `(src - Canvas*0.5)/max(Canvas)` 算出来的 `p` 在整屏上几乎不变 —— 一个径向遮罩退化成一整屏均匀压暗，"狐狸不见了"。诊断过程是：先 dump 离屏目标（图是对的）→ 再 dump 每个 pass 的中间图（调试期间临时给 `Chain` 加了个 pool 访问器，图也是对的）→ 最后让 shader 输出 `vec4(dst.x/480, dst.y/270, src.x/480, 1)` 才看清**两个坐标系差 2 倍**。同一次调试里还有一条：`engine.Updater` 是 `Update(*Ctx)`，**没有 error 返回值**，写成带 error 的版本时引擎会静默地不调它——生产代码里没有报错，只有"这个函数好像从来没跑过" | 每个全屏 shader 多两次内建调用；好处是它跟 device scale 和图集布局都无关，`diorama` 的 bloom 与 `topdown` 的遮罩共用同一套算术 |
+| D-371 | **后处理 pass 一律输出不透明 alpha**（`vec4(rgb*f, cc.a)`，不是 `vec4(rgb, alpha*f)`） | `Chain` 的最后一步是 `dst.DrawImage(cur, nil)`，即 source-over。一个"外圈更暗"的遮罩如果同时把 alpha 降到 0.55，它不会**变暗**，而是**和屏幕上半透明混合**——整屏亮度掉一半、对比度也被压平，看上去像显示器坏了。这一条和 D-370 是同一个症状的两个成因，写在这里是因为它们的修法完全不同：一个是坐标，一个是 alpha 语义 | 遮罩不能"透出后面的层"（本来也不该：它是一个 pass，不是一个 overlay）；`bright` 反过来**故意**让 alpha 携带阈值，因为 bloom 的第一跳就是要一个只留亮部的图层 |
+
+### 不保证（R5 边界）
+
+- **没有 shader 热重载**：改一段 Kage 要重新启动（`shader.Set` 能改 uniform，改不了源码）。
+- **没有渲染图自动排序**：`Chain` 的 pass 顺序是 `Add` 的顺序，没有依赖图、没有自动插入 ping-pong。
+- **没有 3D 后处理**：`diorama` 的 bloom 作用在**已经软光栅好的 2D 画面**上，不是 HDR 缓冲。
+- **`blur` 是 5 tap 单方向**：两次（横竖）才是高斯，一次只是一个方向糊；`Bloom` 里做了四次（两轮），不是 mip 链。
+- **没有 depth of field / SSAO / 体积光**：这一轮只到"能把画面变好看"，不到"能把画面变真"。
+- **内置 11 段都不带循环**：Kage 的循环要常量上界，大半径模糊只能多 tap，不能 for。

@@ -65,6 +65,10 @@ type WorldOptions struct {
 	Debug bool
 	// Auto is "", "walk" or "run": the demo's own pilot.
 	Auto string
+	// Vision runs the world through the post chain: a radial field-of-view mask
+	// on the fox plus a light vignette. Off by default so the old baseline is
+	// the old picture to the pixel (D-368).
+	Vision bool
 	// TrackSprites keeps each frame's draw list for tools.
 	TrackSprites bool
 	// Deterministic feeds the clock a fixed delta: frame N is always the same
@@ -192,6 +196,19 @@ func NewWorld(opts WorldOptions) (*World, error) {
 		dbg.AddSection(debug.Section{Title: "assets", Lines: func() []string {
 			return []string{fmt.Sprintf("loaded %d, reloads %d", loader.Count(), loader.Reloads)}
 		}})
+	}
+
+	if opts.Vision {
+		p := newPost(g, viewW, viewH, true)
+		g.post = p
+		// The renderer writes into the same target the ground fills, so one
+		// composite covers both. Setting Target also means the sprite counts in
+		// the F3 panel keep describing the world layer only.
+		rd.Target = p.Image()
+		eng.Add(p)
+		if dbg != nil {
+			dbg.AddSection(debug.Section{Title: "post", Lines: p.Lines})
+		}
 	}
 
 	return &World{

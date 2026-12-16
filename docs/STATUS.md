@@ -32,8 +32,9 @@
 | ECS | donburi 薄包装：延迟销毁、`Position`/`Velocity`/`Name` 三个约定组件 |
 | 素材 | 单一 `manifest.json`、按场景加载/卸载（引用计数）、fsnotify 热重载（61ms）+ 轮询退路、F5 强制重载 |
 | 打包 | `atlasgen` 图集工具、`pakgen` → `.pak`（zip + 清单 + 逐文件 SHA-256）、字体子集化（7.3 MB → 741 KB） |
+| 画面 | **着色器**：精灵可挂 Kage（`Sprite.Shader`/`Uniforms`）；**后处理链**：世界 → 离屏目标 → N 个全屏 pass（两池 ping-pong、半分辨率、加法混合）→ 屏幕；内置 11 段（dissolve/outline/wave/scanline/grayscale/radial + bright/blur/vignette/chromatic/crt），`Bloom` 配方现成；坐标系跟 device scale 与图集偏移无关（D-370） |
 | 调试 | F1 浮层（FPS/帧时间/alpha/缩放）、F3 分区（`Section{Title,Lines}`：场景树、每总线电平表、素材计数）、F2 线框；**浮层文本可无头 dump**（`overlay` 命令 + `scene.json.debug[]`） |
-| 工程 | 视觉回归（18 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移；**PR 门禁在 CI 上跑（Linux：fmt/vet/test/doc/registry/build + 脚手架往返），GPU 作业走 macOS nightly**；MIT 许可证；**`fox new` 一条命令开新 demo** |
+| 工程 | 视觉回归（21 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移；**PR 门禁在 CI 上跑（Linux：fmt/vet/test/doc/registry/build + 脚手架往返），GPU 作业走 macOS nightly**；MIT 许可证；**`fox new` 一条命令开新 demo** |
 | 本地化 | `pkg/i18n`：zh/en 两张平铺文本表（65 键）、`T/SetLang/Lang/Langs/N/NativeName`；未知语言回退 zh 不 panic；数字按 locale 走 `message.Printer`（en 下 12345 → `12,345`）；设置页语言行即时生效、写盘、重建整页；`i18ncheck` 挡三种漂移（代码键 ⊆ zh 表、zh 与 en 键集相等、表里无孤儿键）；`FOX_LOCALE=en` 让截图和工具强制一种语言 |
 | 玩法零件 | `prefab`（代码构造 + JSON 覆盖）、`attr`（属性 + 变化事件）、`particles`（确定性池）、`feedback`（顿帧/闪白/飘字） |
 | 剧情 | **关卡脚本** `pkg/script`（条件 flag/var/AND/NOT；动作用引擎自执行 set/unset/add/setvar + 交游戏处理的 say/spawn/goto/sfx/shake；`Timeline` 按延迟）；**触发器** `pkg/trigger`（矩形 zone、once、条件、按 id 排序求值、`Forget` 跨关卡）；**对话** `pkg/dialogue`（图 + 打字机 + 条件选项 + `{变量}` 替换 + 看过哪段进存档）；**对话框** `pkg/ui.DialogueBox`（`dlg.*` 控件名，可点可选，向上生长） |
@@ -45,7 +46,7 @@
 | **脚本 VM** | `pkg/vm`：自研字节码 VM（26 条指令、闭集），源码 → 字节码（`let` / 赋值 / `if`·`else if` / `while` / `yield` / `return` / 宿主调用），逐帧**燃料**上限（默认 2 万条）、栈上限 64、`Disasm` 反汇编、`Trace` 逐指令钩子、错误带源码行；脚本只能碰宿主给的全局量与宿主函数，无表/闭包/文件/时钟 |
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
 | 网络 | `pkg/lockstep`：**命令型 lockstep**（每 tick 每玩家 4 字节，不传状态）、输入延迟 + 预测 + 回滚重演、周期性交换校验和并报 tick + 双方哈希；传输层两实现（`InProc` 可注入延迟/丢包用于无时钟测试，`TCP` 走真 socket，读写各一个 goroutine、队列满报 `ErrBacklog` 而不是阻塞）；单线程 poll 驱动，无 goroutine（除 TCP 的读写泵）、无锁 |
-| AI 开发桥 | MCP over stdio，49 个工具 / 10 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** + **浮层文本 dump**；可托管的 demo 名单直接查注册表 |
+| AI 开发桥 | MCP over stdio，50 个工具 / 11 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** + **浮层文本 dump**；可托管的 demo 名单直接查注册表 |
 | **AI 操作器** | 替代可视化编辑器：`pkg/edit`（内容文档按路径读写，8 个动词，**类型不许变 + 错路径喊名字 + 先校验后换树**）、活状态 `inspect/get/set/call/undo`、崩溃包 `pkg/crash`（report/stack/scene/frame）+ `fox_crash`；见 [docs/OPERATOR.md](OPERATOR.md) |
 
 做不到（有意为之，不是漏做）：
@@ -60,14 +61,15 @@
 
 ## 二、代码地图
 
-**69 个包**（38 个 `pkg` + 15 个 `internal` + 5 个 `cmd` + 11 个示例包），约 69.6k 行 Go（含测试），
-**827 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
+**70 个包**（39 个 `pkg` + 15 个 `internal` + 5 个 `cmd` + 11 个示例包），约 71.3k 行 Go（含测试），
+**835 个测试函数 + 8 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
 | `core` | 数学（`Vec2`/`Rect`）、事件总线、时钟 | 无 |
 | `engine` | 三阶段循环、模块注册、逻辑画布、帧统计 | 仅 `core` |
-| `render` | 绘制队列、排序、剔除、帧快照 | ebiten |
+| `render` | 绘制队列、排序、剔除、帧快照；**离屏目标 + 多 pass 链**（`Target`/`Pass`/`Chain`/`Bloom`）、精灵挂 Kage（`Sprite.Shader`） | ebiten、`shader` |
+| `shader` | Kage 注册表：懒编译、同名同源缓存、11 个内置程序（6 精灵效果 + 5 后处理） | ebiten |
 | `camera` | 正交 + 等距 + 自由旋转相机（跟随/缩放/边界/震屏/像素对齐） | core |
 | `anim` / `scene` / `save` | 帧动画（含事件帧）+ 混合器、关卡切换编排、存档（版本 + 迁移） | image / 无 / 标准库 |
 | `vm` | 关卡脚本字节码 VM：编译、燃料、反汇编、trace | 标准库 |
@@ -92,7 +94,7 @@
 | `headless` | 无头协议（27 命令、`As[T]` 能力链）、会话、客户端、控件拾取/拖放/滚动；**只依赖 ebiten + 标准库** | ebiten |
 | `tilemap` | Tiled 加载 + 剔除渲染 | go-tiled / core |
 | `internal/atlasgen` `pakgen` | 图集打包、`.pak` 生成 | 标准库 |
-| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、49 个工具（10 个 provider） | 标准库 |
+| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、50 个工具（11 个 provider） | 标准库 |
 | `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空；五个 demo 都只调 `demohost.New` | `pkg/headless`、`internal/demohost` |
 | `internal/headlesscheck` | 无头验收（168 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、**对话与选择**、**文档编辑 11 条与活状态 7 条**、与窗口逐字节对比） | 标准库 + `pkg/headless` |
 | `internal/demohost` | **示例胶水**：一套 `Host`/`UIHost` 顶替 5 份 `capture.go` + 3 份 UI 适配器；设置读写与 F11 落盘；`settings_page.go` 是唯一的设置界面 | `pkg/headless`、`pkg/ui`、`pkg/settings`、`pkg/engine` |
@@ -126,11 +128,11 @@
 | 3D 场景 | 11 物体 / 530 三角形 / 剔除 162 / 绘制 361 / 覆盖 80 474 px / 被遮 2 426 px / 合批 1 / 1 个点光源 / 1 个 glTF 网格（480×270，第 40 帧） | `fox_headless_state` |
 | 3D 光栅成本（480×270） | 满屏地面 + 点光源 **1.56–1.61 ms/帧**（≈635 fps 的余量，`Apple M4`，`-benchtime 2s -count 2`） | `go test ./pkg/gfx3d -bench BenchmarkDraw480x270` |
 | 3D 光栅成本（960×540） | 同一场景 **5.82–6.13 ms/帧**（像素 ×4，耗时 ×3.8——三角形装配被摊薄，不是纯线性） | `go test ./pkg/gfx3d -bench BenchmarkDraw960x540` |
-| 视觉回归 | 17 张基线（`topdown`/`topdown-menu`/`platformer`/`platformer-story`/`crates`/`uilab`/`uilab-chat`/`uilab-modal`/`enchant` 四态/`diorama`/`diorama-ember`/`diorama-menu`/`settings-en`/`settings-audio`）逐像素比对 | `make visreg` |
+| 视觉回归 | 21 张基线（`topdown`/`topdown-vision`/`topdown-menu`/`platformer`/`platformer-dissolve`/`platformer-story`/`platformer-anim`/`crates`/`uilab`/`uilab-chat`/`uilab-modal`/`enchant` 四态/`diorama`/`diorama-bloom`/`diorama-ember`/`diorama-menu`/`settings-en`/`settings-audio`）逐像素比对 | `make visreg` |
 | playtest | 300 帧 = 535 单位 / 34 发 / 6 破坏 / 13 伤害 / 209 实体 / 49.5 fps | `make playtest` |
 | 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧、UI 页第 20 帧、附魔台第 20 帧（背包开着）、陈列室第 20 帧（木箱展品）同样相同 | `make headless-check`（**168 条全过**） |
 | 无头吞吐 | `step 600` ≈ 数十毫秒（命令排空，不等 60 次 tick） | `fox_headless_step` 实测 180 帧 6.1 ms |
-| 测试 | 696 个函数 + 5 基准，`make check` 全绿，67 包 | `go test ./...` |
+| 测试 | 835 个函数 + 8 基准，`make check` 全绿，70 包 | `go test ./...` |
 | 数据竞争 | `make race` 31 包全 ok（无 DATA RACE） | `make race` |
 
 ## 四、AI 原生开发桥

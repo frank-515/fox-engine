@@ -37,6 +37,9 @@ func main() {
 
 	w := game.NewWorld(game.WorldOptions{
 		Auto: demohost.EnvString("FOX_AUTO", "") == "run",
+		// FOX_DISSOLVE pins the death dissolve at a fixed amount (0..1) so a
+		// baseline can photograph the middle of it; the real effect lasts 0.35s.
+		Dissolve: demohost.EnvFloat("FOX_DISSOLVE", 0),
 		// A capture (or FOX_NO_SAVE=1) starts from a clean slate, so the same
 		// frame number always shows the same level.
 		NoSave:        cap.Asked() || demohost.EnvBool("FOX_NO_SAVE", false),

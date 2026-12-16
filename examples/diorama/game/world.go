@@ -21,6 +21,7 @@ import (
 	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/gfx3d"
+	"github.com/frank-515/fox-engine/pkg/render"
 	"github.com/frank-515/fox-engine/pkg/text"
 	"github.com/frank-515/fox-engine/pkg/ui"
 )
@@ -67,6 +68,10 @@ type Options struct {
 	// NoEmbers starts with the billboards switched off, so a baseline can show
 	// the room without them and a diff can prove they are what changed.
 	NoEmbers bool
+	// Bloom runs the room through the post chain: bright-pass, a half-resolution
+	// blur, added back on top. The embers and the lantern glass are what it is
+	// for — before R5 the only way to make them glow was to draw them brighter.
+	Bloom bool
 }
 
 // mode is which screen is in front.
@@ -159,6 +164,13 @@ type World struct {
 	previewBox *ui.Node
 
 	actions []string
+
+	// post is the bloom pipeline: the room renders into room, then the chain's
+	// glow is drawn over it. Both are nil unless Options.Bloom asked for them, so
+	// the old path stays the old path (D-368).
+	post  *render.Chain
+	room  *render.Target
+	bloom int
 }
 
 // themeIndex resolves a preset name to its row, falling back to the first.
@@ -225,6 +237,15 @@ func NewWorld(opts Options) (*World, error) {
 	w.buildUI()
 	w.syncVisibility()
 	w.refresh()
+
+	if opts.Bloom {
+		// render.Bloom is bright-pass then two separable blurs at half resolution.
+		// The bright pass keeps its threshold in the alpha channel, so drawing the
+		// result over the room is additive in effect (only lit pixels land) without
+		// needing an additive blend: dark pixels come back fully transparent.
+		w.room = render.NewTarget(viewW, viewH)
+		w.post = render.Bloom(0.5, 3.0)
+	}
 
 	eng := engine.New(engine.Config{
 		Title:         "Fox Engine - Diorama",
@@ -1015,7 +1036,18 @@ func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 	vector.DrawFilledRect(dst, 0, 88, viewW, 2, color.RGBA{R: 122, G: 92, B: 96, A: 255}, false)
 
 	// The room. One world, one camera, the whole canvas.
-	w.stats = w.hall.Draw(dst, image.Rect(0, 0, viewW, viewH), w.camera())
+	if w.room != nil {
+		// Draw into an offscreen image so the glow can be extracted from the
+		// finished room rather than from each triangle: bloom is a property of the
+		// picture, not of the geometry.
+		w.room.Clear()
+		w.stats = w.hall.Draw(w.room.Image(), image.Rect(0, 0, viewW, viewH), w.camera())
+		dst.DrawImage(w.room.Image(), nil)
+		w.post.Apply(dst, w.room.Image(), viewW, viewH)
+		w.bloom++
+	} else {
+		w.stats = w.hall.Draw(dst, image.Rect(0, 0, viewW, viewH), w.camera())
+	}
 
 	if w.mode == modeMenu {
 		// The menu sits over a dimmed room: the backdrop is live, the reading is

@@ -54,6 +54,14 @@ type Sprite struct {
 	// ground, set it to the bottom edge of the feet: a sprite whose feet are
 	// lower on screen is nearer the viewer and draws in front.
 	SortY float64
+	// Shader names a registered pkg/shader program to draw through. Empty means
+	// the ordinary blit, which is also the path taken when the name is unknown or
+	// the program fails to compile — a bad effect must not erase the sprite.
+	Shader string
+	// Uniforms overrides the shader's defaults for this sprite only. Values are
+	// the same types shader.Set accepts (see its doc); the renderer normalises
+	// them for the device.
+	Uniforms map[string]any
 }
 
 // size returns the source rectangle in pixels.

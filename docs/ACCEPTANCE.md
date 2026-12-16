@@ -1692,3 +1692,59 @@ go run ./cmd/fox-headless -game platformer -auto run
 FOX_DET=1 FOX_DEBUG=0 FOX_HUD=0 FOX_AUTO=run FOX_FSM= \
   go run ./examples/platformer -capture dist/cap-anim -capture-frame 150 -f3
 ```
+
+## ㊳ R5：着色器、离屏目标、多 pass 链
+
+### 保证
+
+- **一个精灵能挂一段 Kage**：`Sprite.Shader` 加 `Sprite.Uniforms`，renderer 走
+  `DrawTrianglesShader`（传**整张纹理**、源坐标是**绝对像素**，D-366）。未知名/编译失败不静默：
+  `ShaderFallback` 计数器 +1 后按普通 `DrawImage` 画，画面退化成"没有效果"，而不是消失。
+- **一帧能先画进离屏图**：`Renderer.Target` 非 nil 时整批画进它（D-367）；`render.Target` 负责
+  尺寸、`Allocs()` 计数、`Clear/DrawTo/Release`，`Resize` 同尺寸不重分配（D-368）。
+- **一条链**：`Chain.Add(Pass)` + `Apply(dst, src, w, h)`，两池 ping-pong、`Half` 半分辨率、
+  `Additive` 加法混合（`BlendAdd`）；某 pass 失败只 `Fails++` 并保留上一张好图。
+  现成配方：`Full(name, uniforms)`、`Bloom(threshold, radius)`（bright→4 次 blur）。
+- **11 个内置程序**（`pkg/shader`）：6 个精灵效果 `dissolve/outline/wave/scanline/grayscale/radial`，
+  5 个后处理 `bright/blur/vignette/chromatic/crt`。全部 `//kage:unit pixels`、无循环，
+  `TestBuiltins` 把 11 个**真编译**一遍当门禁（D-369）。懒编译、同名同源缓存（`CompileCount` 可断言）。
+- **坐标系是内建的**：几何用 `dst` + `imageDstOrigin()/imageDstSize()`，采样用 `src` +
+  `imageSrc0At(src)`，跟 device scale（macOS 实测 2）和图集偏移都无关（D-370）。
+  后处理 pass 一律输出**不透明** alpha（D-371）。
+- **三个 demo 各接一种用法，全部默认关**（D-368）：
+  - `topdown`：世界 → 目标 → `radial`（跟着狐狸的视锥遮罩）+ `vignette` → 屏幕，`FOX_VISION=1`；
+    F3 有 `post vision passes 2 frames N fails 0` 一行。
+  - `platformer`：狐狸死亡用 `dissolve` 精灵效果（0.35s 烧掉再重生），`FOX_DISSOLVE=0..1` 可强制。
+  - `diorama`：陈列室 → 目标 → `Bloom(0.5, 3.0)` → 屏幕，`-bloom` / `FOX_BLOOM=1`。
+- **基线**：新增 `docs/img/baselines/topdown-vision.png`（帧 70）、`platformer-dissolve.png`（帧 200）、
+  `diorama-bloom.png`（帧 20），三张都是 480×270。旧 18 张**一个字节没动**。
+  `topdown-vision` 的像素证据：中心 `(26,24,34)` 与基线一致、左上角 `(9,8,11)`，遮罩落在该落的地方。
+- **可观测**：renderer 的 `Shaded`/`ShaderFallback`、`Chain.Fails`、`Target.Allocs()` 都是公开计数；
+  MCP 工具 `fox_shader` 能 `list/get/compile/check`（不需要跑游戏）。
+
+### 不保证
+
+见 `docs/DECISIONS.md` 四十节末尾：没有 shader 热重载、没有渲染图自动排序、没有 3D/HDR 后处理、
+`blur` 是单方向 5 tap、没有 DOF/SSAO/体积光、Kage 内置程序都不带循环。
+
+### 复跑
+
+```sh
+cd /Users/frank515/Desktop/fox-engine
+export CGO_ENABLED=0
+
+go test ./pkg/shader -count=1 -v        # 含 TestBuiltins：11 个程序全部真编译
+go test ./pkg/render -count=1           # Target/Chain 的分配与失败语义
+go test ./pkg/render -run XXX -bench . -benchtime 200x   # 链的基准：1 pass vs bloom
+make check                              # 835 tests / 50 tools / 11 providers / 21 baselines
+make visreg                             # 21/21
+
+# 真人路径（每个都能看到效果）
+FOX_VISION=1 FOX_AUTO=run go run ./examples/topdown      # 狐狸周围亮、边缘暗
+FOX_DISSOLVE=0.55 FOX_AUTO=run go run ./examples/platformer   # 狐狸被烧掉一半
+go run ./examples/diorama -bloom                          # 雕像发光
+
+# 单独重拍一张基线
+go run ./internal/captureall -out dist/capture-visreg -only topdown-vision -quiet
+cp dist/capture-visreg/topdown-vision/frame.png docs/img/baselines/topdown-vision.png
+```

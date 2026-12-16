@@ -50,6 +50,10 @@ func main() {
 		HUD:      demohost.EnvString("FOX_HUD", "1") != "0",
 		Debug:    demohost.EnvBool("FOX_DEBUG", true),
 		Auto:     demohost.EnvString("FOX_AUTO", ""),
+		// FOX_VISION=1 puts the whole world through the post chain (radial
+		// field-of-view on the fox + vignette). Off by default: it changes the
+		// picture, so only the vision baseline turns it on.
+		Vision: demohost.EnvBool("FOX_VISION", false),
 		// FOX_DET=1 makes a captured frame reproducible; it is off by default
 		// because a hitstop capture is more useful when it follows real time.
 		Deterministic: cap.Deterministic(),

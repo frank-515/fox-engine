@@ -266,6 +266,15 @@ var shots = []Shot{
 	{Name: "diorama-ember", Dir: "./examples/diorama", Frame: 20, Args: []string{"-exhibit", "ember"}, Env: Deterministic},
 	{Name: "diorama", Dir: "./examples/diorama", Frame: 20, Args: []string{"-exhibit", "crate"}, Env: Deterministic},
 	{Name: "diorama-menu", Dir: "./examples/diorama", Frame: 20, Args: []string{"-menu"}, Env: Deterministic},
+	// R5's three shader baselines. Each one is the same frame as an older row with
+	// one thing switched on, so the diff between the two pictures is exactly the
+	// effect: a field-of-view mask on the running shooter, a death mid-burn on the
+	// fox, a bloom pass over the room.
+	{Name: "topdown-vision", Dir: "./examples/topdown", Frame: 70,
+		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run", "FOX_VISION=1")},
+	{Name: "platformer-dissolve", Dir: "./examples/platformer", Frame: 200,
+		Env: []string{"FOX_AUTO=run", "FOX_DISSOLVE=0.55"}},
+	{Name: "diorama-bloom", Dir: "./examples/diorama", Frame: 20, Args: []string{"-exhibit", "crate", "-bloom"}, Env: Deterministic},
 }
 
 // Shots returns the baseline table.

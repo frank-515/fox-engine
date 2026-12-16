@@ -92,6 +92,10 @@ type WorldOptions struct {
 	// DebugPanel opens the panel at full detail on the first frame, for the
 	// screenshot that shows what F3 looks like.
 	DebugPanel bool
+	// Dissolve forces the fox's dissolve amount on every frame (0 = off, 1 = fully
+	// gone). A death plays the same effect for a third of a second, which is far
+	// too short to photograph reliably; this is how the shader gets a baseline.
+	Dissolve float64
 }
 
 // World is one running platformer, stepped by hand.
@@ -129,6 +133,7 @@ func NewWorld(opts WorldOptions) *World {
 	g.noSave = opts.NoSave
 	g.devices = opts.Devices
 	g.openStory = opts.OpenStory
+	g.forceDissolve = opts.Dissolve
 
 	eng := engine.New(engine.Config{
 		Title:         "Fox Engine - platformer (headless)",

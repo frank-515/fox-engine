@@ -25,6 +25,7 @@ func main() {
 	theme := flag.String("theme", "", "opening skin: dark, light or ember")
 	exhibit := flag.String("exhibit", "", "select an exhibit at start: fox, crate or ember")
 	noEmber := flag.Bool("no-embers", false, "start with the embers switched off")
+	bloom := flag.Bool("bloom", demohost.EnvBool("FOX_BLOOM", false), "run the room through the bloom chain")
 	flag.Parse()
 
 	w, err := game.NewWorld(game.Options{
@@ -35,6 +36,7 @@ func main() {
 		StartTheme:    *theme,
 		StartItem:     *exhibit,
 		NoEmbers:      *noEmber,
+		Bloom:         *bloom,
 	})
 	if err != nil {
 		log.Fatalf("diorama: %v", err)
