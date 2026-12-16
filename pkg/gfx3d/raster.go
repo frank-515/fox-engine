@@ -80,6 +80,23 @@ type shader struct {
 	ambient float64
 	dir     Vec3
 	lights  []PointLight
+	// shadow is the light-space depth map for the key light, or nil when shadows
+	// are off. It attenuates the directional term only: a lamp in the room is
+	// cheap enough to keep unshadowed and honest about it.
+	shadow *shadowMap
+}
+
+// surf is one triangle's material resolved for the pixel stage: the texture and
+// its tint, the optional tangent-space normal map, and how the result meets the
+// frame buffer. One struct instead of eight positional arguments, because a
+// renderer is exactly where positional booleans turn into silent bugs.
+type surf struct {
+	tex    *Texture
+	tint   color.RGBA
+	normal *Texture
+	nscale float64
+	unlit  bool
+	blend  Blend
 }
 
 // light returns the multiplier for a surface point: the ambient floor, the key
@@ -87,6 +104,10 @@ type shader struct {
 func (s *shader) light(n, p Vec3) (r, g, b float64) {
 	r, g, b = s.ambient, s.ambient, s.ambient
 	if d := n.Dot(s.dir); d > 0 {
+		// Only the key light is shadowed. A point light would need its own map per
+		// lamp, and the honest version of that is a deferred pass, not six cube
+		// maps in a 480x270 scene.
+		d *= s.shadow.lit(p, n, s.dir)
 		r += d
 		g += d
 		b += d
@@ -137,10 +158,13 @@ type rVert struct {
 	x, y float64
 	// invW is 1/viewZ. Interpolating it linearly in screen space is what makes
 	// the depth and the texture coordinates perspective-correct.
-	invW    float64
-	u, v    float64
-	wp      Vec3
-	n       Vec3
+	invW float64
+	u, v float64
+	wp   Vec3
+	n    Vec3
+	// t is the world-space tangent: with n it spans the surface's UV axes, which
+	// is the frame a normal map is authored in.
+	t       Vec3
 	visible bool
 }
 
@@ -159,6 +183,7 @@ func project(v viewVert, proj Mat4, width, height float64) rVert {
 		v:       v.uv.Y,
 		wp:      v.wp,
 		n:       v.n,
+		t:       v.t,
 		visible: true,
 	}
 }
@@ -168,7 +193,14 @@ func project(v viewVert, proj Mat4, width, height float64) rVert {
 // tint is the material colour, tex may be nil (solid colour), unlit skips the
 // light. It returns how many pixels it wrote and how many it lost to the depth
 // test, which is what the stats and the tests read.
-func (f *frame) raster(a, b, c rVert, tex *Texture, tint color.RGBA, sh *shader, unlit bool, blend Blend) (wrote, occluded int) {
+// edgeSlack is the tolerance on the barycentric edge tests. Two triangles that
+// share an edge compute that edge from opposite sides, so a pixel sitting
+// exactly on it can fail both, which shows up as a hairline of background
+// through a wall. A sliver of slack fills the seam; the z-buffer already
+// settles the one-pixel overlap it creates.
+const edgeSlack = 1e-9
+
+func (f *frame) raster(a, b, c rVert, m surf, sh *shader) (wrote, occluded int) {
 	if !a.visible || !b.visible || !c.visible {
 		return 0, 0
 	}
@@ -204,10 +236,14 @@ func (f *frame) raster(a, b, c rVert, tex *Texture, tint color.RGBA, sh *shader,
 		return 0, 0
 	}
 
-	tr := float64(tint.R) / 255
-	tg := float64(tint.G) / 255
-	tb := float64(tint.B) / 255
-	ta := float64(tint.A) / 255
+	tr := float64(m.tint.R) / 255
+	tg := float64(m.tint.G) / 255
+	tb := float64(m.tint.B) / 255
+	ta := float64(m.tint.A) / 255
+	strength := m.nscale
+	if strength == 0 {
+		strength = 1
+	}
 
 	for y := minY; y <= maxY; y++ {
 		py := float64(y) + 0.5
@@ -218,15 +254,15 @@ func (f *frame) raster(a, b, c rVert, tex *Texture, tint color.RGBA, sh *shader,
 			// is divided by w and re-divided once, which is what perspective
 			// correctness means.
 			l0 := ((b.x-px)*(c.y-py) - (b.y-py)*(c.x-px)) / area
-			if l0 < 0 {
+			if l0 < -edgeSlack {
 				continue
 			}
 			l1 := ((c.x-px)*(a.y-py) - (c.y-py)*(a.x-px)) / area
-			if l1 < 0 {
+			if l1 < -edgeSlack {
 				continue
 			}
 			l2 := 1 - l0 - l1
-			if l2 < 0 {
+			if l2 < -edgeSlack {
 				continue
 			}
 
@@ -246,28 +282,32 @@ func (f *frame) raster(a, b, c rVert, tex *Texture, tint color.RGBA, sh *shader,
 			v := (l0*a.v*a.invW + l1*b.v*b.invW + l2*c.v*c.invW) * depth
 
 			cr, cg, cb, ca := 1.0, 1.0, 1.0, 1.0
-			if tex != nil {
-				cr, cg, cb, ca = tex.at(u, v)
+			if m.tex != nil {
+				cr, cg, cb, ca = m.tex.at(u, v)
 			}
-			if blend == BlendOpaque && ca*ta < 0.5 {
+			if m.blend == BlendOpaque && ca*ta < 0.5 {
 				// Alpha test, not blending: a cut-out sprite is cut out, and the
 				// depth buffer stays a statement about what is visible.
 				continue
 			}
-			if blend != BlendOpaque && ca*ta <= 0 {
+			if m.blend != BlendOpaque && ca*ta <= 0 {
 				continue
 			}
 
 			lr, lg, lb := 1.0, 1.0, 1.0
-			if !unlit {
+			if !m.unlit {
 				nx := (l0*a.n.X*a.invW + l1*b.n.X*b.invW + l2*c.n.X*c.invW) * depth
 				ny := (l0*a.n.Y*a.invW + l1*b.n.Y*b.invW + l2*c.n.Y*c.invW) * depth
 				nz := (l0*a.n.Z*a.invW + l1*b.n.Z*b.invW + l2*c.n.Z*c.invW) * depth
 				if ln := math.Sqrt(nx*nx + ny*ny + nz*nz); ln > 1e-9 {
+					n := V3(nx/ln, ny/ln, nz/ln)
+					if m.normal != nil {
+						n = perturb(n, tangentAt(a, b, c, l0, l1, l2, depth), m.normal, u, v, strength)
+					}
 					px3 := (l0*a.wp.X*a.invW + l1*b.wp.X*b.invW + l2*c.wp.X*c.invW) * depth
 					py3 := (l0*a.wp.Y*a.invW + l1*b.wp.Y*b.invW + l2*c.wp.Y*c.invW) * depth
 					pz3 := (l0*a.wp.Z*a.invW + l1*b.wp.Z*b.invW + l2*c.wp.Z*c.invW) * depth
-					lr, lg, lb = sh.light(V3(nx/ln, ny/ln, nz/ln), V3(px3, py3, pz3))
+					lr, lg, lb = sh.light(n, V3(px3, py3, pz3))
 				}
 			}
 			// The texel, the tint and the light, per channel: a point light can be
@@ -278,7 +318,7 @@ func (f *frame) raster(a, b, c rVert, tex *Texture, tint color.RGBA, sh *shader,
 			bf := clamp01(cb * tb * lb)
 			i := di * 4
 			a8 := ta * ca
-			switch blend {
+			switch m.blend {
 			case BlendAdd:
 				// Light adds; it does not tint the scene towards its own colour.
 				f.pix[i+0] = add8(f.pix[i+0], rf*a8)
@@ -300,7 +340,7 @@ func (f *frame) raster(a, b, c rVert, tex *Texture, tint color.RGBA, sh *shader,
 				f.pix[i+2] = uint8(bf*ta*255 + 0.5)
 				f.pix[i+3] = 255
 			}
-			if blend.writesDepth() {
+			if m.blend.writesDepth() {
 				f.dep[di] = float32(depth)
 			}
 			wrote++
@@ -326,4 +366,57 @@ func clamp01(v float64) float64 {
 		return 1
 	}
 	return v
+}
+
+// tangentAt interpolates the world-space tangent with the same perspective
+// correction the normal and position get.
+func tangentAt(a, b, c rVert, l0, l1, l2, depth float64) Vec3 {
+	tx := (l0*a.t.X*a.invW + l1*b.t.X*b.invW + l2*c.t.X*c.invW) * depth
+	ty := (l0*a.t.Y*a.invW + l1*b.t.Y*b.invW + l2*c.t.Y*c.invW) * depth
+	tz := (l0*a.t.Z*a.invW + l1*b.t.Z*b.invW + l2*c.t.Z*c.invW) * depth
+	return V3(tx, ty, tz)
+}
+
+// perturb turns a flat normal into the one the normal map asks for: the map's
+// red/green tilt the normal along the surface's tangent frame, its blue is the
+// outward component. With no tangent (a mesh with no UVs) the frame degenerates
+// to any perpendicular, so a normal map on a UV-less mesh still lights, just not
+// meaningfully.
+func perturb(n, t Vec3, m *Texture, u, v, strength float64) Vec3 {
+	if m == nil {
+		return n
+	}
+	t = t.Sub(n.Scale(n.Dot(t)))
+	if t.IsZero() {
+		t = perpendicular(n)
+	}
+	t = t.Normalize()
+	bt := n.Cross(t)
+	r, g, b, _ := m.at(u, v)
+	nx := (r*2 - 1) * strength
+	ny := (g*2 - 1) * strength
+	nz := b*2 - 1
+	if nz <= 0 {
+		nz = 0
+	}
+	out := t.Scale(nx).Add(bt.Scale(ny)).Add(n.Scale(nz))
+	if out.IsZero() {
+		return n
+	}
+	return out.Normalize()
+}
+
+// perpendicular is any unit vector at right angles to n.
+func perpendicular(n Vec3) Vec3 {
+	ax := math.Abs(n.X)
+	ay := math.Abs(n.Y)
+	az := math.Abs(n.Z)
+	switch {
+	case ax <= ay && ax <= az:
+		return V3(0, -n.Z, n.Y).Normalize()
+	case ay <= az:
+		return V3(-n.Z, 0, n.X).Normalize()
+	default:
+		return V3(-n.Y, n.X, 0).Normalize()
+	}
 }

@@ -40,7 +40,7 @@
 | UI | **一套 API**：`ui.Scene` + 树形 `ui.Node`（相对父节点坐标、每帧布局）。控件 11 种：面板/文字/按钮/开关/滑块/选项/列表/槽位/进度条/分隔线/精灵；浮动窗口可拖可叠可关，槽位可拖放交换，列表滚轮+拖动+惯性，提示与 toast 齐备；控件（`control.go`）与包装（`chrome.go`，`Chrome` 接口可替换）分离 |
 | UI 皮肤 | `Theme` token（16 色 + 6 度量）、三套预设（dark/light/ember）、运行时换肤 |
 | UI 数据量 | **变高列表**（换行行高不一，滚动按像素，1000 行只遍历可见的 ≤12 行）、**虚拟网格**（216 格背包不是 216 个节点）、**单行输入框**（打字/退格/MaxLen/Hint）；布局助手 `Place`/`VBox`/`HBox`/`Theme.Inset`（九宫锚点，不写死坐标） |
-| **3D** | `pkg/gfx3d`：**CPU 光栅 + z-buffer**（逐像素深度、透视正确属性插值、逐像素光照），不再排序、不再细分；`Texture` 是 CPU 位图（测试与无头可读）；不透明/`BlendAlpha`/`BlendAdd` 三种混合，先不透明后由远及近两趟；**点光源**（位置 + 半径 + 颜色 + 强度，平滑衰减到零，无阴影）；**glTF 2.0**（`.gltf`/`.glb`，节点层级烘进顶点、baseColor 线性→sRGB、`KHR_materials_unlit`、`alphaMode`，不取骨骼/动画/相机/灯光）＋ OBJ ＋ billboard；同一渲染器能画满屏，也能画进 UI 里 110×94 的转台，未覆盖像素保持全透明 |
+| **3D** | `pkg/gfx3d`：**CPU 光栅 + z-buffer**（逐像素深度、透视正确属性插值、逐像素光照），不再排序、不再细分；`Texture` 是 CPU 位图（测试与无头可读）；不透明/`BlendAlpha`/`BlendAdd` 三种混合，先不透明后由远及近两趟；**点光源**（位置 + 半径 + 颜色 + 强度，平滑衰减到零，不投影）；**阴影**（256² 光空间深度图、按场景包围盒自适应、slope-scaled bias + 3×3 PCF）；**法线贴图**（逐顶点切线 + TBN 扰动，`NormalStrength` 0 表示 1）；**后处理**（暗角/泛光/对比度/饱和度/有序抖动，纯函数、逐帧确定性）；**glTF 2.0**（`.gltf`/`.glb`，节点层级烘进顶点、baseColor 线性→sRGB、`KHR_materials_unlit`、`alphaMode`，不取骨骼/动画/相机/灯光）＋ OBJ ＋ billboard；同一渲染器能画满屏，也能画进 UI 里 110×94 的转台，未覆盖像素保持全透明 |
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
 | 网络 | `pkg/lockstep`：**命令型 lockstep**（每 tick 每玩家 4 字节，不传状态）、输入延迟 + 预测 + 回滚重演、周期性交换校验和并报 tick + 双方哈希；传输层两实现（`InProc` 可注入延迟/丢包用于无时钟测试，`TCP` 走真 socket，读写各一个 goroutine、队列满报 `ErrBacklog` 而不是阻塞）；单线程 poll 驱动，无 goroutine（除 TCP 的读写泵）、无锁 |
 | AI 开发桥 | MCP over stdio，48 个工具 / 10 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** + **浮层文本 dump**；可托管的 demo 名单直接查注册表 |
@@ -48,7 +48,7 @@
 
 做不到（有意为之，不是漏做）：
 
-- 后处理管线、阴影、法线贴图、骨骼动画与动画混合；glTF 只取 bind pose（不读 skin 与动画、不读文件里的相机与灯光）
+- 骨骼动画与动画混合、雾、HDR/色调映射、多重采样抗锯齿；阴影只做**一盏主光的单张静态图**（无级联、无点光立方图、无体积光）；glTF 只取 bind pose（不读 skin 与动画、不读文件里的相机与灯光）
 - 触屏 / 虚拟摇杆（用户已否决）
 - 多平台发行（只保证 macOS 本机 `CGO_ENABLED=0` 构建）
 - **可视化编辑器**（拖拽、面板、属性检查器窗口）：替代品是 AI 操作器（`fox_inspect` / `fox_edit` / `fox_crash`，见 `docs/OPERATOR.md`）；地图仍用 Tiled 或代码，UI 仍是代码，素材仍用脚本
@@ -57,8 +57,8 @@
 
 ## 二、代码地图
 
-**63 个包**（34 个 `pkg` + 14 个 `internal` + 4 个 `cmd` + 11 个示例包），约 54.3k 行 Go（含测试），
-**657 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck）全绿。
+**63 个包**（34 个 `pkg` + 14 个 `internal` + 4 个 `cmd` + 11 个示例包），约 55.1k 行 Go（含测试），
+**661 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |

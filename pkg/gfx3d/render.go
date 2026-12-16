@@ -2,6 +2,8 @@ package gfx3d
 
 import (
 	"image"
+	"image/color"
+	"math"
 	"sort"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -53,6 +55,9 @@ func (w *World) Draw(dst *ebiten.Image, r image.Rectangle, cam Camera) Stats {
 	right, up, fwd := cam.Basis()
 	near := cam.near()
 	sh := &shader{ambient: w.ambient(), dir: w.lightDir(), lights: w.Lights}
+	if sm := w.buildShadow(); sm != nil {
+		sh.shadow = sm
+	}
 
 	// Two passes: opaque first, then blended surfaces from far to near. A glow has
 	// to see the scene it sits on, and two glows have to see each other in the
@@ -69,6 +74,9 @@ func (w *World) Draw(dst *ebiten.Image, r image.Rectangle, cam Camera) Stats {
 	if st.Pixels == 0 {
 		return st
 	}
+	// Post runs on the pixels we already own, once, after both passes: it is the
+	// last thing that sees a complete frame.
+	w.Post.apply(f.pix, f.w, f.h)
 	if f.img == nil {
 		f.img = ebiten.NewImage(f.w, f.h)
 	}
@@ -86,8 +94,10 @@ type viewVert struct {
 	p  Vec3
 	uv Vec2
 	// n is the world-space normal and wp the world-space position: the light is
-	// evaluated per pixel, so both have to survive the projection.
+	// evaluated per pixel, so both have to survive the projection. t is the
+	// tangent, which only a normal-mapped material reads.
 	n  Vec3
+	t  Vec3
 	wp Vec3
 }
 
@@ -115,6 +125,7 @@ func clipNear(in *[3]viewVert, near float64) []viewVert {
 				p:  a.p.Lerp(b.p, t),
 				uv: Vec2Lerp(a.uv, b.uv, t),
 				n:  a.n.Add(b.n.Sub(a.n).Scale(t)).Normalize(),
+				t:  a.t.Add(b.t.Sub(a.t).Scale(t)),
 				wp: a.wp.Lerp(b.wp, t),
 			})
 		}
@@ -205,13 +216,14 @@ func (e *drawEnv) draw(o *Object, st *Stats) {
 			q := e.view.MulPoint(c)
 			quads[i] = viewVert{p: V3(q.X, q.Y, q.Z), uv: uvs[i], n: n, wp: c}
 		}
+		m := e.surf(o, tex, tint)
 		for _, pair := range [][3]int{{0, 1, 2}, {0, 2, 3}} {
 			a, b, c := quads[pair[0]], quads[pair[1]], quads[pair[2]]
 			wrote, occ := e.f.raster(
 				project(a, e.proj, e.width, e.height),
 				project(b, e.proj, e.width, e.height),
 				project(c, e.proj, e.width, e.height),
-				tex, tint, e.sh, o.Mat.Unlit, o.Mat.Blend)
+				m, e.sh)
 			st.Occluded += occ
 			st.Drawn++
 			st.Pixels += wrote
@@ -273,10 +285,23 @@ func (e *drawEnv) draw(o *Object, st *Stats) {
 		in := [3]viewVert{}
 		pts := [3]Vec3{l0, l1, l2}
 		uvs := [3]Vec2{o.Mesh.uvAt(i0), o.Mesh.uvAt(i1), o.Mesh.uvAt(i2)}
+		tans := [3]Vec3{}
+		if o.Mat.NormalMap != nil {
+			tan := model.MulDir(tangentOf(l0, l1, l2, uvs[0], uvs[1], uvs[2])).Normalize()
+			for k := 0; k < 3; k++ {
+				// Orthogonalise per vertex so a smoothed normal and the face's
+				// tangent still form a right angle at every corner.
+				tk := tan.Sub(ns[k].Scale(ns[k].Dot(tan)))
+				if tk.IsZero() {
+					tk = perpendicular(ns[k])
+				}
+				tans[k] = tk.Normalize()
+			}
+		}
 		for k := 0; k < 3; k++ {
 			q := mv.MulPoint(pts[k])
 			wp := model.MulPoint(pts[k])
-			in[k] = viewVert{p: V3(q.X, q.Y, q.Z), uv: uvs[k], n: ns[k], wp: V3(wp.X, wp.Y, wp.Z)}
+			in[k] = viewVert{p: V3(q.X, q.Y, q.Z), uv: uvs[k], n: ns[k], t: tans[k], wp: V3(wp.X, wp.Y, wp.Z)}
 		}
 
 		// Clip against the near plane. A triangle straddling it becomes a
@@ -288,16 +313,49 @@ func (e *drawEnv) draw(o *Object, st *Stats) {
 		if len(kept) > 3 {
 			st.Clipped++
 		}
+		m := e.surf(o, tex, tint)
 		for k := 1; k+1 < len(kept); k++ {
 			a := project(kept[0], e.proj, e.width, e.height)
 			b := project(kept[k], e.proj, e.width, e.height)
 			c := project(kept[k+1], e.proj, e.width, e.height)
-			wrote, occ := e.f.raster(a, b, c, tex, tint, e.sh, o.Mat.Unlit, o.Mat.Blend)
+			wrote, occ := e.f.raster(a, b, c, m, e.sh)
 			st.Occluded += occ
 			st.Drawn++
 			st.Pixels += wrote
 		}
 	}
+}
+
+// surf resolves an object's material for the pixel stage.
+func (e *drawEnv) surf(o *Object, tex *Texture, tint color.RGBA) surf {
+	return surf{
+		tex:    tex,
+		tint:   tint,
+		normal: o.Mat.NormalMap,
+		nscale: o.Mat.NormalStrength,
+		unlit:  o.Mat.Unlit,
+		blend:  o.Mat.Blend,
+	}
+}
+
+// tangentOf is the triangle's tangent along +U, from the UV derivatives: the
+// direction in the mesh that moves one texel to the right. Degenerate UVs (a
+// mesh with no UVs at all) have no answer, so it returns zero and the caller
+// falls back to any perpendicular.
+func tangentOf(p0, p1, p2 Vec3, uv0, uv1, uv2 Vec2) Vec3 {
+	e1 := p1.Sub(p0)
+	e2 := p2.Sub(p0)
+	d1 := V2(uv1.X-uv0.X, uv1.Y-uv0.Y)
+	d2 := V2(uv2.X-uv0.X, uv2.Y-uv0.Y)
+	den := d1.X*d2.Y - d2.X*d1.Y
+	if math.Abs(den) < 1e-12 {
+		return Vec3{}
+	}
+	t := e1.Scale(d2.Y).Sub(e2.Scale(d1.Y)).Scale(1 / den)
+	if t.IsZero() {
+		return Vec3{}
+	}
+	return t.Normalize()
 }
 
 func maxi(a, b int) int {

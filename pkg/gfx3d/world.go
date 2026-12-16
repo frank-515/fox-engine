@@ -7,11 +7,12 @@ import "image/color"
 // against a dark background, and a little ambient keeps every edge readable.
 const DefaultAmbient = 0.3
 
-// Material is how a surface looks: one texture, one tint, two switches.
+// Material is how a surface looks: a texture, a tint, a normal map and a few
+// switches.
 //
-// There is no shader, no normal map and no specular term. A texture and a
-// Lambert term is what a 480x270 canvas can show, and leaving the rest out is
-// what keeps this layer auditable.
+// There is no shader program and no specular term. A texture, a Lambert term
+// and a tangent-space normal map is what a 480x270 canvas can show, and leaving
+// the rest out is what keeps this layer auditable.
 type Material struct {
 	// Texture is sampled with nearest filtering and repeating coordinates, so a
 	// ground plane can tile it. Pass a standalone image, not a slice of an atlas:
@@ -25,6 +26,13 @@ type Material struct {
 	Unlit bool
 	// DoubleSided draws and lights both faces, for an open box or a leaf.
 	DoubleSided bool
+	// NormalMap is a tangent-space normal map: red/green tilt the surface normal,
+	// blue is the outward component. Nil means the mesh's own normals, which is
+	// what a low-poly prop wants.
+	NormalMap *Texture
+	// NormalStrength scales the map's tilt. Zero means 1, so a flat map is a
+	// no-op and "turn it down" is a number between 0 and 1.
+	NormalStrength float64
 	// Blend says how the result meets what is already in the frame buffer. The
 	// default is opaque: a cut-out at alpha 0.5, which is what a leaf and a crate
 	// decal want and what keeps the depth buffer honest.
@@ -107,6 +115,12 @@ type World struct {
 	// Lights are point lights with a reach. They are added, not replaced: the key
 	// light above always exists, and a lamp is what a room adds to it.
 	Lights []PointLight
+	// Post is the full-frame pass applied after the world is drawn: vignette,
+	// bloom, contrast, saturation, dither. Zero value means no pass at all.
+	Post Post
+
+	// shadows is the key light's shadow map switch, set through ShadowsOn.
+	shadows bool
 
 	// frame is the depth-buffered target of one Draw, reused every frame.
 	frame frame

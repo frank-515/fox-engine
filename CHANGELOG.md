@@ -4,6 +4,25 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第二十五期：**阴影、法线贴图、后处理**。`pkg/gfx3d` 从"环境光 + 方向光 + 点光"补上一张
+主光深度图（3×3 PCF）、切线空间法线贴图、以及整帧纯函数后处理（暗角/泛光/对比度/饱和度/抖动）。
+顺带修掉两个真缺陷：深度图取样少翻一次 y（整片地板半亮半暗）、共边三角形之间的发丝缝。
+
+### Added
+- `pkg/gfx3d/shadow.go`：`ShadowsOn`、`ShadowMapSize`（256）、按场景包围盒自适应的光空间正交投影、
+  slope-scaled bias、3×3 PCF；只有不透明非 billboard 物体投影。
+- `pkg/gfx3d/post.go`：`Post{Vignette,Bloom,Threshold,Contrast,Saturation,Dither}`、4 倍降采样泛光、
+  有序抖动；`World.Post` 每帧在合成后执行。
+- `Material.NormalMap` / `Material.NormalStrength`：切线由 UV 导数逐顶点求并对法线正交化，
+  TBN 扰动 + 无切线时的任意垂直兜底。
+- 4 个测试：法线贴图改变受光（不硬编码手性）、阴影只落在遮挡物下方、暗角与泛光的像素级断言、后处理确定性。
+
+### Fixed
+- **深度图取样少了 y 翻转**：写图按屏幕坐标、读图按 NDC，每个点比的是镜像行上的深度，自比较变成掷硬币，
+  整片地板一半亮一半暗（D-302）。
+- **共边三角形之间的发丝缝**：两条边从相反方向算，浮点误差让正好压在边上的像素被两边同时踢出，
+  墙上漏一道背景色。边测试留 1e-9 slack（D-303）。
+
 第二十四期：**网络锁步**。`pkg/lockstep` 从零：命令型 lockstep、输入延迟 + 预测 + 回滚重演、
 校验和交换报不同步、两种传输（进程内可注入延迟与丢包 / 真 socket）。九个测试，其中一个是
 真 socket 双端跑 300 tick。
