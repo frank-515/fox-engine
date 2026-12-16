@@ -122,3 +122,43 @@ func Quad(w, h float64) *Mesh {
 	}, [4]Vec2{V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)}, true)
 	return m
 }
+
+// Taper returns a frustum: a rectangle at y=0 narrowing or widening into another
+// rectangle at y=-h. It grows upwards, because +Y points down in this renderer,
+// and it is centred on the origin in X and Z.
+//
+// A box can only make a crate. Everything that has to look carved — a statue's
+// limb, a tree trunk, a roof, a bone — is a box whose ends differ, and stacking
+// boxes to fake that gives the stepped silhouette that reads as "programmer art"
+// from across the room. Taper(bw, bd, tw, td, h): bottom width and depth, top
+// width and depth, height.
+func Taper(bw, bd, tw, td, h float64) *Mesh {
+	m := &Mesh{}
+	bx, bz := bw/2, bd/2
+	tx, tz := tw/2, td/2
+	top := -h
+
+	// Corner order: bottom 0..3 counter-clockwise from (-x,-z), then the same at
+	// the top. Each face is wound so its normal points out of the solid.
+	b0 := V3(-bx, 0, -bz)
+	b1 := V3(bx, 0, -bz)
+	b2 := V3(bx, 0, bz)
+	b3 := V3(-bx, 0, bz)
+	t0 := V3(-tx, top, -tz)
+	t1 := V3(tx, top, -tz)
+	t2 := V3(tx, top, tz)
+	t3 := V3(-tx, top, tz)
+
+	uv := [4]Vec2{V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)}
+	// -Z, the face towards the visitor.
+	addQuad(m, [4]Vec3{b0, b1, t1, t0}, uv, false)
+	// +Z.
+	addQuad(m, [4]Vec3{b2, b3, t3, t2}, uv, false)
+	// +X and -X.
+	addQuad(m, [4]Vec3{b1, b2, t2, t1}, uv, false)
+	addQuad(m, [4]Vec3{b3, b0, t0, t3}, uv, false)
+	// The cap at y=-h points up, the base at y=0 points down.
+	addQuad(m, [4]Vec3{t0, t1, t2, t3}, uv, false)
+	addQuad(m, [4]Vec3{b3, b2, b1, b0}, uv, false)
+	return m
+}

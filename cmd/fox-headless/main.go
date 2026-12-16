@@ -35,6 +35,7 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
+	diorama "github.com/frank-515/fox-engine/examples/diorama/game"
 	enchant "github.com/frank-515/fox-engine/examples/enchant/game"
 	"github.com/frank-515/fox-engine/examples/platformer/game"
 	topdown "github.com/frank-515/fox-engine/examples/topdown/game"
@@ -52,24 +53,32 @@ const enchantFont = uilabFont
 type startWindows struct {
 	bag, set bool
 	theme    string
+	// menu and exhibit open the 3D demo on its title screen or on a chosen
+	// exhibit, so a parity run can pin down which picture it means.
+	menu    bool
+	exhibit string
 }
 
 func main() {
 	var (
-		gameName = flag.String("game", "platformer", "which world to host: platformer | topdown")
+		gameName = flag.String("game", "platformer", "which world to host: platformer | topdown | uilab | enchant | diorama")
 		assetsD  = flag.String("assets", topdown.AssetsDir, "asset directory (topdown)")
 		hud      = flag.Bool("hud", true, "draw the shooter's readout panel (topdown only)")
 		auto     = flag.Bool("auto", false, "let the demo play itself (same as the window's FOX_AUTO=run)")
 		bag      = flag.Bool("bag", false, "open the enchant demo's bag window at frame 0")
 		set      = flag.Bool("set", false, "open the enchant demo's settings window at frame 0")
 		theme    = flag.String("theme", "", "enchant demo's opening skin: dark | light | ember")
+		menu     = flag.Bool("menu", false, "open the diorama on its title screen")
+		exhibit  = flag.String("exhibit", "", "diorama: select an exhibit at frame 0 (fox | crate | ember)")
 		tps      = flag.Int("tps", 60, "Ebiten updates per second; 0 = uncapped (commands are batched either way)")
 		visible  = flag.Bool("visible", false, "show the window, for debugging a headless-only failure")
 		quiet    = flag.Bool("quiet", false, "no per-command log lines on stderr")
 	)
 	flag.Parse()
 
-	world, err := newWorld(*gameName, *auto, *assetsD, *hud, startWindows{bag: *bag, set: *set, theme: *theme})
+	world, err := newWorld(*gameName, *auto, *assetsD, *hud, startWindows{
+		bag: *bag, set: *set, theme: *theme, menu: *menu, exhibit: *exhibit,
+	})
 	if err != nil {
 		log.Fatalf("headless: %v", err)
 	}
@@ -141,6 +150,14 @@ func newWorld(name string, auto bool, assetsDir string, hud bool, start startWin
 			StartTheme:    start.theme,
 		})
 
+	case "diorama":
+		return diorama.NewWorld(diorama.Options{
+			FontPath:      uilabFont,
+			Deterministic: true,
+			StartMenu:     start.menu,
+			StartItem:     start.exhibit,
+		})
+
 	case "uilab":
 		// The UI demo exists to be clicked. It loads a font and nothing else, so
 		// there is no asset directory, no hot reload and no sound to switch off —
@@ -151,7 +168,7 @@ func newWorld(name string, auto bool, assetsDir string, hud bool, start startWin
 		})
 
 	default:
-		return nil, fmt.Errorf("unknown game %q (have: platformer, topdown, uilab, enchant)", name)
+		return nil, fmt.Errorf("unknown game %q (have: platformer, topdown, uilab, enchant, diorama)", name)
 	}
 }
 

@@ -107,6 +107,7 @@ PLATFORMER ?= ./examples/platformer
 CRATES ?= ./examples/crates
 UILAB ?= ./examples/uilab
 ENCHANT ?= ./examples/enchant
+DIORAMA ?= ./examples/diorama
 
 # Deterministic capture: the engine feeds the clock a constant delta, so frame N
 # is always the same picture. The overlay and the HUD are off because they print
@@ -134,6 +135,18 @@ run-uilab: ## Run the UI demo (tabs, sliders, toggles, confirmation dialog)
 run-enchant: ## Run the enchant-table demo (floating windows, slots, drag and drop)
 	$(GO) run $(ENCHANT)
 
+.PHONY: run-diorama
+run-diorama: ## Run the 3D hall (orbit with a drag, zoom with the wheel)
+	$(GO) run $(DIORAMA)
+
+.PHONY: shot-diorama
+shot-diorama: ## Capture the 3D hall, the title screen and a boxed exhibit
+	rm -rf dist/capture-diorama
+	FOX_DET=1 FOX_CAPTURE=dist/capture-diorama/hall FOX_CAPTURE_FRAME=20 $(GO) run $(DIORAMA)
+	FOX_DET=1 FOX_CAPTURE=dist/capture-diorama/menu FOX_CAPTURE_FRAME=20 $(GO) run $(DIORAMA) -menu
+	FOX_DET=1 FOX_CAPTURE=dist/capture-diorama/crate FOX_CAPTURE_FRAME=20 $(GO) run $(DIORAMA) -exhibit crate
+	@echo "captures: dist/capture-diorama/{hall,menu,crate}/frame.png"
+
 .PHONY: shot-crates
 shot-crates: ## Capture the sandbox with the solver wireframe on
 	rm -rf dist/capture-crates
@@ -159,6 +172,7 @@ baseline: ## Refresh the visual regression baselines from fresh captures
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-table FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT)
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-light FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag -theme light
+	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/diorama FOX_CAPTURE_FRAME=20 $(GO) run $(DIORAMA) -exhibit crate
 	mkdir -p docs/img/baselines
 	cp dist/capture-visreg/topdown/frame.png docs/img/baselines/topdown.png
 	cp dist/capture-visreg/platformer/frame.png docs/img/baselines/platformer.png
@@ -167,7 +181,8 @@ baseline: ## Refresh the visual regression baselines from fresh captures
 	cp dist/capture-visreg/enchant/frame.png docs/img/baselines/enchant.png
 	cp dist/capture-visreg/enchant-table/frame.png docs/img/baselines/enchant-table.png
 	cp dist/capture-visreg/enchant-light/frame.png docs/img/baselines/enchant-light.png
-	@echo "baselines: docs/img/baselines/{topdown,platformer,crates,uilab,enchant,enchant-table,enchant-light}.png"
+	cp dist/capture-visreg/diorama/frame.png docs/img/baselines/diorama.png
+	@echo "baselines: docs/img/baselines/{topdown,platformer,crates,uilab,enchant,enchant-table,enchant-light,diorama}.png"
 
 .PHONY: visreg
 visreg: ## Compare fresh captures against the committed baselines
@@ -179,6 +194,7 @@ visreg: ## Compare fresh captures against the committed baselines
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-table FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT)
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-light FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag -theme light
+	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/diorama FOX_CAPTURE_FRAME=20 $(GO) run $(DIORAMA) -exhibit crate
 	$(GO) run ./internal/visreg -want docs/img/baselines/topdown.png \
 		-got dist/capture-visreg/topdown/frame.png \
 		-out dist/capture-visreg/topdown.diff.png
@@ -200,6 +216,9 @@ visreg: ## Compare fresh captures against the committed baselines
 	$(GO) run ./internal/visreg -want docs/img/baselines/enchant-light.png \
 		-got dist/capture-visreg/enchant-light/frame.png \
 		-out dist/capture-visreg/enchant-light.diff.png
+	$(GO) run ./internal/visreg -want docs/img/baselines/diorama.png \
+		-got dist/capture-visreg/diorama/frame.png \
+		-out dist/capture-visreg/diorama.diff.png
 
 .PHONY: shot-menu
 shot-menu: ## Render a frame with the pause menu open (UI layer evidence)

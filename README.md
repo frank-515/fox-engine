@@ -2,18 +2,20 @@
 
 A small, modular 2D game engine for Go, built on [Ebitengine](https://ebitengine.org).
 
-> Status: **phase 14 — floating windows and one UI API** (`v0.14.0-ui`). The
-> widget layer is now a tree with one entry point: `ui.Scene` + `ui.Node`, no
-> second wrapper to choose between. On top of that sit the things a real game
-> screen needs — draggable windows, item slots with drag and drop, scrolled lists
-> with inertia, tooltips, toasts, a theme-token skin system with three presets,
-> and a control layer kept separate from the chrome that draws around it. Four
-> demos prove "general": a top-down shooter, a side-view platformer, a settings
-> lab and an enchantment table, built on the same packages with no shared
-> gameplay code. Every one of them is also drivable headlessly, by name and by
-> coordinate, too. Per-item evidence: [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
+> Status: **phase 15 — simple 3D** (`v0.15.0-3d`). A software rasteriser in
+> `pkg/gfx3d` draws boxes, planes, tapered frustums and OBJ meshes with a
+> perspective camera, a directional light and billboards — and it draws into
+> *any rectangle*, so the same renderer fills the screen in the hall and lives
+> inside a 110×94 turntable in the UI panel (`ui.Custom` + `OnDraw`). Five demos
+> prove "general": a top-down shooter, a side-view platformer, a settings lab, an
+> enchantment table and a 3D fox showcase, built on the same packages with no
+> shared gameplay code. Every one of them is also drivable headlessly, by name
+> and by coordinate, too. Per-item evidence:
+> [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
 
 ![The platformer demo: a fox on a sloped ramp with grass caps, parallax hills behind](docs/img/baselines/platformer.png)
+
+![The 3D showcase: a fox statue on a lit plinth in a hall, with a light panel, an exhibit list and a turntable preview](docs/img/baselines/diorama.png)
 
 ## What this is
 
@@ -46,6 +48,8 @@ make run-uilab      # launches the UI demo (tabs, sliders, toggles, dialog)
 make shot-ui        # renders the UI demo's three pages and its dialog
 make run-enchant    # launches the enchantment-table demo (floating windows, slots, drag)
 make shot-enchant   # renders it four ways: table, bag, settings, light skin
+make run-diorama    # launches the 3D showcase: orbit camera, lit statue, OBJ crate, turntable UI
+make shot-diorama   # renders it three ways: hall, title, crate exhibit
 make test    # unit tests + the layering architecture test
 make race    # same, with the race detector (needs a working cgo link; see Makefile)
 make shot    # renders one frame to dist/capture/ and exits
@@ -119,7 +123,10 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | Box2D rigid bodies: stacks, ramps, joints, hit events, solver wireframe | done, `pkg/physics/box2d` (pure Go, no cgo) |
 | Cameras: orthographic **and** isometric (2:1) with free rotation and zoom | done, `pkg/camera` |
 | Pixel snapping so a smoothly following camera cannot make the art shimmer | done, `render.Snap` |
-| Visual regression: seven baselines compared pixel by pixel, three of them the enchant demo in two skins | done, `make visreg` |
+| Simple 3D: `Box`/`Plane`/`Taper`/OBJ meshes, perspective + orbit camera, directional light, backface cull, near clip, adaptive subdivision, painter sort, texture batching, billboards | done, `pkg/gfx3d` (27 tests) |
+| 3D anywhere a rectangle is: the same `World.Draw(dst, rect, cam)` fills the screen or an 110×94 UI turntable (`ui.Custom` + `OnDraw`) | done |
+| Fifth demo (`examples/diorama`): a fox showcase — hall, lit statue, OBJ crate, ember billboards, light panel, exhibit list with live preview | done, `make run-diorama` |
+| Visual regression: eight baselines compared pixel by pixel, three of them the enchant demo in two skins | done, `make visreg` |
 | Automated playtest: a bot plays 300 frames, thresholds judge the report | done, `make playtest` |
 | `-race` on the whole tree (Xcode SDK + a checkptr exception for the Box2D port) | done, `make race` |
 | Font subsetting: 7.3 MB → 741 KB, `game.pak` 324 KB | done, `make font` |

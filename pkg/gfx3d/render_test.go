@@ -116,3 +116,52 @@ func TestWorldLookupAndSpin(t *testing.T) {
 		t.Fatal("removing twice must report false")
 	}
 }
+
+// The projection is where texture coordinates used to be dropped: every
+// textured triangle then sampled one texel, which read as "the texture is not
+// showing" (or, when that texel happened to be transparent, as "the object is
+// missing"). Reading pixels back is not an option in a test — Ebiten refuses
+// sampling an image outside the game loop — so the check is on the vertices the
+// pass would emit, which is the same failure one step earlier.
+func TestProjectCarriesUV(t *testing.T) {
+	cam := Orbit(V3(0, 0, 0), 0, 0, 4)
+	p := &pass{
+		proj:   cam.Proj(1),
+		width:  64,
+		height: 64,
+		st:     &Stats{},
+	}
+
+	for _, uv := range []Vec2{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 0.25, Y: 0.75}, {X: 1, Y: 1}} {
+		// A point in front of the camera, expressed in view space already: the
+		// camera looks down -Z, so -1 is in front.
+		v := viewVert{p: Vec3{X: uv.X - 0.5, Y: uv.Y - 0.5, Z: -1}, uv: uv}
+		got, ok := p.project(v)
+		if !ok {
+			t.Fatalf("uv %v: point in front of the camera was rejected", uv)
+		}
+		if got.u != uv.X || got.v != uv.Y {
+			t.Fatalf("uv %v came out as (%v,%v): the projection dropped the texture coordinates",
+				uv, got.u, got.v)
+		}
+		// And the vertex it turns into has to keep them too.
+		if sv := got.vert(color.RGBA{A: 255}); sv.u != uv.X || sv.v != uv.Y {
+			t.Fatalf("uv %v lost in the screen vertex: (%v,%v)", uv, sv.u, sv.v)
+		}
+	}
+
+	// Clipping against the near plane interpolates the attributes it keeps, which
+	// is the other place a UV can quietly disappear.
+	a := viewVert{p: Vec3{Z: -0.05}, uv: Vec2{X: 0, Y: 0}}
+	b := viewVert{p: Vec3{Z: -1}, uv: Vec2{X: 1, Y: 1}}
+	c := viewVert{p: Vec3{X: 1, Y: 1, Z: -1}, uv: Vec2{X: 0, Y: 1}}
+	poly := clipNear(&[3]viewVert{a, b, c}, 0.1)
+	if len(poly) == 0 {
+		t.Fatal("a triangle straddling the near plane should keep a piece")
+	}
+	for _, v := range poly {
+		if v.uv == (Vec2{}) && v.p != (Vec3{}) {
+			t.Fatalf("clipping dropped the uv of %v", v.p)
+		}
+	}
+}

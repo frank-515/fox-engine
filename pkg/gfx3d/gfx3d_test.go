@@ -69,7 +69,7 @@ func TestLookAtUpIsUp(t *testing.T) {
 }
 
 func TestTRSAppliesScaleThenRotationThenTranslation(t *testing.T) {
-	m := TRS(V3(1, 2, 3), V3(math.Pi/2, 0, 0), V3(2, 2, 2))
+	m := TRS(V3(1, 2, 3), V3(0, math.Pi/2, 0), V3(2, 2, 2))
 	// A unit +X point, doubled, then yawed 90 degrees about +Y, lands on -Z.
 	p := m.MulPoint(V3(1, 0, 0))
 	if math.Abs(p.X-1) > 1e-9 || math.Abs(p.Z-1) > 1e-9 {
@@ -211,5 +211,49 @@ func TestBakedMovesPositions(t *testing.T) {
 	min, max := m.Bounds()
 	if math.Abs(min.X-4) > 1e-9 || math.Abs(max.X-6) > 1e-9 {
 		t.Fatalf("baked cube should sit at x=5, got %v..%v", min.X, max.X)
+	}
+}
+
+// Every face of a taper has to point away from the solid, or half of it vanishes
+// under back-face culling — which for a statue limb looks like a hole straight
+// through the limb rather than like a winding mistake.
+func TestTaperFacesPointOutwards(t *testing.T) {
+	m := Taper(2, 1.6, 0.8, 0.6, 1.4)
+	if got := m.TriCount(); got != 12 {
+		t.Fatalf("a frustum is six quads, so 12 triangles, got %d", got)
+	}
+	// Faces that face away from the axis on the sides, up on the cap, down on the
+	// base: comparing each normal against the direction from the centre of the
+	// solid to the centre of the face catches a flipped quad.
+	centre := V3(0, -0.7, 0)
+	for tri := 0; tri < m.TriCount(); tri++ {
+		n := m.FaceNormal(tri)
+		// Average of the triangle's own corners, against the frustum's centring.
+		var c Vec3
+		for i := 0; i < 3; i++ {
+			idx := m.Indices[tri*3+i]
+			c = c.Add(m.Positions[idx])
+		}
+		c = c.Scale(1.0 / 3.0)
+		out := c.Sub(centre)
+		if out.Len() < 1e-9 {
+			continue
+		}
+		if n.Dot(out.Normalize()) <= 0 {
+			t.Fatalf("triangle %d faces inwards: normal %v, face centre %v", tri, n, c)
+		}
+	}
+}
+
+// The two caps have to be at the requested heights, since callers stack tapers
+// end to end: a limb continues from where the last segment stopped.
+func TestTaperSpansRequestedHeight(t *testing.T) {
+	m := Taper(1, 1, 0.4, 0.4, 2)
+	min, max := m.Bounds()
+	if max.Y > 1e-9 || min.Y < -2-1e-9 {
+		t.Fatalf("a taper of height 2 should span y=-2..0, got %v..%v", min.Y, max.Y)
+	}
+	if max.X > 0.5+1e-9 || min.X < -0.5-1e-9 {
+		t.Fatalf("the base is 1 wide, so x should stay within ±0.5, got %v..%v", min.X, max.X)
 	}
 }

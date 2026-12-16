@@ -4,6 +4,38 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.15.0-3d] - 2026-12-16
+
+第十五期：**简单 3D**。一个软件光栅器（`pkg/gfx3d`）+ 一个能把任意绘制挂进布局树的节点（`ui.Custom`），
+加上一个 480×270 的 3D 陈列室示例。验收见 `docs/ACCEPTANCE.md` 第 ⑲ 节。
+
+### Added
+- `pkg/gfx3d`：`Vec3`/`Vec4`/`Mat4`（行主序 `[16]float64`）、`Perspective`/`LookAt`/`Ortho`/`TRS`/
+  `RotX`/`RotY`/`RotZ`/`Mul`、`Camera{Pos,Target,Up,FOV,Near,Far}` + `View`/`Proj(aspect)`/`ViewProj` +
+  `Orbit(target,yaw,pitch,dist)`、`Mesh{Positions,Normals,UVs,Indices}` + `FaceNormal`/`Bounds`/`Clone`/
+  `Baked`/`Append`。
+- 基本体 `Box`/`Cube`/`Plane`/`Quad`/**`Taper`**（棱台，朝 -Y 生长）；`World{Objects,Light,Ambient}` +
+  `Object{Name,Mesh,Mat,Pos,Rot,Scale,Spin,Billboard,Hidden}` + `Add`/`Get`/`Remove`/`AddBillboard`/`Tick`。
+- 软件光栅：背面剔除、近平面 Sutherland-Hodgman 裁剪、**屏幕空间自适应细分**（>36 px 的带纹理三角形切四块，
+  最多 4 层）、平面着色、**画家排序**、按纹理合批（`maxBatchVerts=6000`）、`FilterNearest` +
+  非白纹理 `AddressRepeat`。`World.Draw(dst, rect, cam) Stats`——**矩形即视口**，满屏与 UI 小格子共用一条路径。
+- `LoadOBJ`/`ReadOBJ`：v/vt/vn/f、扇形三角化、负索引、行内 `#` 注释、`vt` 的 v 翻转。
+- `pkg/ui`：`Kind` 增 `Custom`，`Node.OnDraw func(*ebiten.Image, image.Rectangle)`，`Scene.Draw` 在裁剪区内调它。
+- 第五个示例 `examples/diorama`：狐狸陈列室（480×270）。地面 + 基座 + 棱台拼的坐姿狐狸 + OBJ 木箱 +
+  3 个 billboard 余烬；灯光/展品两块面板、顶栏两个 3D 图标、110×94 转台预览；轨道相机（拖空白处旋转、
+  滚轮缩放）、Esc 回标题、Enter 进展厅、黑场过场；`-menu`/`-exhibit`/`-theme`/`-no-embers` 落到指定状态。
+- `cmd/fox-headless`：`-game diorama`；`internal/mcpserver` 白名单同步。
+- `internal/headlesscheck`：`checkDiorama()` 15 条 + `parity:diorama`，总数 75 → **91**。
+- `Makefile`：`run-diorama`、`shot-diorama`；`baseline`/`visreg` 纳入 diorama。
+- 基线 `docs/img/baselines/diorama.png`（第 8 张）。
+
+### Fixed
+- **投影丢 UV**：`project()` 返回的顶点不带 `u/v`，导致所有带贴图的三角形只采样一个纹素（地面无网格、
+  木箱纯色、余烬 billboard 完全消失）。新增 `projected{u,v}` 与 `TestProjectCarriesUV`。
+- **`TRS` 旋转轴错位**：原实现把 rot 的 (x,y,z) 当成 (yaw,pitch,roll) 用，`V3(0,π,0)` 实际绕 X 转半圈，
+  模型上下颠倒。改为字面 XYZ，新增 `TestTRSRotatesAboutTheAxisItNames`。
+- 演示层：拖控件时同时转相机（`hit == nil` 在手势完成时才算数，改用 `Hovered()` 判定）。
+
 ## [v0.14.0-ui] - 2026-12-16
 
 第十四期：**浮动窗口、控件与包装分离、一套 UI API**。上期留下的三件事（合并两套 API、滚动物理 + 列表、

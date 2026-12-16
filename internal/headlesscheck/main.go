@@ -55,6 +55,7 @@ func main() {
 	checkCleanExit()
 	checkUI()
 	checkWindows()
+	checkDiorama()
 	if *parity {
 		checkParity("platformer", 200,
 			map[string]string{"FOX_AUTO": "run"},
@@ -70,6 +71,12 @@ func main() {
 			[]string{"-game", "uilab"})
 		// The demo flags have to be given to both builds: a capture of the
 		// window with the bag shut cannot match a host with it open.
+		// Same flags on both sides: a capture of the hall cannot match a host
+		// opened on the title screen, and a boxed exhibit is not the whole room.
+		checkParity("diorama", 20,
+			map[string]string{"FOX_DET": "1"},
+			[]string{"-exhibit", "crate"},
+			[]string{"-game", "diorama", "-exhibit", "crate"})
 		checkParity("enchant", 20,
 			map[string]string{"FOX_DET": "1"},
 			[]string{"-bag"},

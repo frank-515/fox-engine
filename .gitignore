@@ -21,3 +21,7 @@ coverage.html
 # subset in examples/*/assets/fonts is what gets committed. `make font`
 # regenerates it from the file below (see docs/ASSETS.md).
 tools/font-src/*.ttf
+
+# stray capture output (FOX_CAPTURE into the repo root)
+/frame.png
+/scene.json

@@ -84,7 +84,9 @@ type World interface {
 
 | flag | 默认 | 说明 |
 | --- | --- | --- |
-| `-game` | `platformer` | `platformer` 或 `topdown` |
+| `-game` | `platformer` | `platformer` / `topdown` / `uilab` / `enchant` / `diorama` |
+| `-menu` | false | diorama：从标题页开始（不是展厅） |
+| `-exhibit` | `fox` | diorama：`fox` / `crate` / `ember`，开局选中的展品 |
 | `-auto` | false | 让游戏自己走（demo 内置的自动驾驶） |
 | `-tps` | 60 | loop 频率；`0` = 不限速 |
 | `-visible` | false | 调试时把窗口显示出来 |

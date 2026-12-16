@@ -453,3 +453,56 @@ sc.Draw(dst)
 `Scroller`（`UIScroll`）与五条命令 `ui` / `click` / `hover` / `drag` / `scroll`；`ui` 的回复是**先序树**
 （`parent` + `depth` + `scroll`）。验收脚本 `internal/headlesscheck` 里有 13 条 UI 断言 + 13 条窗口断言，
 其中"任意两个可聚焦控件不重叠"曾抓出 footer 三个按钮叠在同一行的布局 bug。
+
+## 十、简单 3D（`v0.15.0-3d`）
+
+`pkg/gfx3d` 是"够用就好"的 3D：一个软件光栅器，输出 Ebiten 的三角形。它不是渲染引擎，是给别的东西
+（雕像、转台、UI 里的立体图标、菜单背景）提供纵深的手段，所以只有九个文件、一个依赖（Ebiten）。
+
+| 文件 | 管什么 |
+| --- | --- |
+| `vec.go` / `mat.go` | `Vec3`/`Vec4`/`Mat4`（行主序 `[16]float64`）、`Perspective`/`LookAt`/`Ortho`/`TRS`/`RotX/Y/Z`/`Mul` |
+| `camera.go` | `Camera{Pos,Target,Up,FOV,Near,Far}`、`View`/`Proj(aspect)`/`ViewProj`/`Basis`、`Orbit(target,yaw,pitch,dist)` |
+| `mesh.go` | `Mesh{Positions,Normals,UVs,Indices []uint32}`、`FaceNormal`/`Bounds`/`Clone`/`Baked`/`Append` |
+| `primitives.go` | `Box`/`Cube`/`Plane`/`Quad`/`Taper` |
+| `world.go` | `World{Objects,Light,Ambient}`、`Object{Name,Mesh,Mat,Pos,Rot,Scale,Spin,Billboard}`、`AddBillboard`、`Tick` |
+| `render.go` | 主流程：剔除 → 近平面裁剪 → 投影 → 屏幕空间细分 → 平面着色 → 画家排序 → 纹理合批 |
+| `obj.go` | `LoadOBJ`/`ReadOBJ`（v/vt/vn/f、扇形三角化、负索引、`#` 注释） |
+
+```go
+hall := gfx3d.New()
+hall.Ambient, hall.Light = 0.34, gfx3d.V3(-0.3, -1, -0.95)
+hall.Add(&gfx3d.Object{Name: "floor", Mesh: gfx3d.Plane(30, 30, 15, 10), Mat: gfx3d.Material{Texture: ground}})
+hall.Add(&gfx3d.Object{Name: "fox", Mesh: statue, Mat: gfx3d.Material{Color: orange}, Pos: gfx3d.V3(0, -0.95, 0), Spin: 0.7})
+
+st := hall.Draw(dst, image.Rect(0, 0, 480, 270), gfx3d.Orbit(gfx3d.V3(0, -3, 0), 0.55, 0.24, 8.6))
+// st = {Objects: 10, Tris: 512, Culled: 146, Clipped: 0, Subdivided: 1682, Drawn: 1933, Batches: 171}
+```
+
+七条语义：
+
+- **矩形即视口**：`Draw(dst, rect, cam)` 把世界画进任意矩形。满屏场景与 UI 里 110×94 的转台是同一个调用，
+  `Proj` 的 aspect 由矩形的宽高算（D-200）。
+- **+Y 向下**，与 2D 一致；`Orbit(yaw=0)` 的相机在 **-Z**，所以"面向观众"的模型朝 -Z（D-201、D-210）。
+- **画家算法**，没有 z-buffer：按质心深度从远到近画，靠"屏幕空间细分带纹理的大三角形"避免"地面盖住立在地面
+  上的东西"（D-204、D-205）。
+- **顶点带 UV**，投影不丢（D-203）；纹理一律最近邻 + 重复寻址（D-206）。
+- **背面剔除**在视图空间做（法线朝外才画），`Material.DoubleSided` 关掉它；近平面用 Sutherland-Hodgman 裁。
+- **合批**按纹理：同一张图、同一批不超过 6000 顶点的三角形进一次 `DrawTriangles`，所以 500 个三角形不是 500 次
+  绘制调用。`Stats` 把阶段计数全报出来（`Culled`/`Clipped`/`Subdivided`/`Drawn`/`Batches`），无头快照与 HUD
+  读的是同一份数字。
+- **`Taper` 是雕像的关键**：上下截面不同的棱台，朝 -Y 生长，六面十二三角形。箱子拼出来的是台阶轮廓，
+  棱台拼出来的是雕刻（D-207）。
+
+UI 里嵌 3D 用 `ui.Custom`：
+
+```go
+box := &ui.Node{Kind: ui.Custom, Name: "exhibit.preview", Rect: image.Rect(18, 92, 128, 186)}
+box.OnDraw = func(dst *ebiten.Image, r image.Rectangle) { preview.Draw(dst, r, previewCamera) }
+box.Press = func(*ui.Node) { spin += 0.4 }   // Custom 本身不可拾取，想点它要挂 Press
+```
+
+`examples/diorama` 是验收手段：一个 480×270 的陈列室，地面 + 基座 + 狐狸雕像 + OBJ 木箱 + 三个 billboard 余烬，
+左侧灯光面板（两个滑块 + 两个开关）、右侧展品面板（三行列表 + 转台预览 + 选中名）、顶栏两个 3D 图标、
+底部一行统计；拖空白处转相机、滚轮缩放、Esc 回标题、Enter 进展厅，中间有一层黑场过场。
+无头侧 15 条断言（`internal/headlesscheck` 的 `checkDiorama`），与窗口逐字节相同。

@@ -183,7 +183,11 @@ func LookAt(eye, target, up Vec3) Mat4 {
 	}
 }
 
-// TRS builds a model matrix: scale, then roll, pitch and yaw, then translate.
+// TRS builds a model matrix: scale, then rotate about X, Y and Z in that order,
+// then translate. The rotation components are literal — rot.X turns about the X
+// axis, rot.Y about Y, rot.Z about Z — because anything else is a trap: a caller
+// who writes V3(0, math.Pi, 0) means "half turn about Y", and a mapping that
+// quietly reads that as a pitch flips the model upside down instead.
 //
 // A zero scale component means 1, so an Object can leave Scale unset and still
 // be visible.
@@ -198,8 +202,8 @@ func TRS(pos, rot, scale Vec3) Mat4 {
 	if sz == 0 {
 		sz = 1
 	}
-	m := Mul(Translate(pos.X, pos.Y, pos.Z), RotY(rot.X))
-	m = Mul(m, RotX(rot.Y))
-	m = Mul(m, RotZ(rot.Z))
+	m := Mul(Translate(pos.X, pos.Y, pos.Z), RotZ(rot.Z))
+	m = Mul(m, RotY(rot.Y))
+	m = Mul(m, RotX(rot.X))
 	return Mul(m, Scale(sx, sy, sz))
 }

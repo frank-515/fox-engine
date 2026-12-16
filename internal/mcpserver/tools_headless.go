@@ -51,7 +51,7 @@ func (p *headlessProvider) Tools() []*Tool {
 				"The game runs with a hidden window: no frame is ever presented, but the picture is real, so frame works. " +
 				"Call fox_headless_stop when done; only one game runs at a time.",
 			Schema: objSchema(map[string]any{
-				"game":    strProp("which demo to host: platformer (default), topdown, uilab (the UI demo) or enchant (floating windows)"),
+				"game":    strProp("which demo to host: platformer (default), topdown, uilab (the UI demo), enchant (floating windows) or diorama (3D)"),
 				"auto":    boolProp("let the demo play itself (topdown: walk and shoot)", false),
 				"hud":     boolProp("draw the shooter's readout panel (topdown only)", true),
 				"assets":  strProp("asset directory for topdown; default examples/topdown/assets"),
@@ -60,6 +60,8 @@ func (p *headlessProvider) Tools() []*Tool {
 				"bag":     boolProp("enchant only: open the bag window at frame 0", false),
 				"set":     boolProp("enchant only: open the settings window at frame 0", false),
 				"theme":   strProp("enchant only: opening skin, dark | light | ember"),
+				"menu":    boolProp("diorama only: open on the title screen", false),
+				"exhibit": strProp("diorama only: exhibit at frame 0, fox | crate | ember"),
 			}),
 			Handler: s.toolHeadlessStart,
 		},
@@ -353,8 +355,8 @@ func (s *Server) setHeadless(sess *session) *session {
 
 func (s *Server) toolHeadlessStart(ctx context.Context, args map[string]any) (*callResult, error) {
 	game := argString(args, "game", "platformer")
-	if game != "platformer" && game != "topdown" && game != "uilab" && game != "enchant" {
-		return errorResult("unknown game %q: pick platformer, topdown, uilab or enchant", game), nil
+	if game != "platformer" && game != "topdown" && game != "uilab" && game != "enchant" && game != "diorama" {
+		return errorResult("unknown game %q: pick platformer, topdown, uilab, enchant or diorama", game), nil
 	}
 
 	// One game at a time, and the old one is stopped even if the new one fails to
@@ -391,6 +393,12 @@ func (s *Server) toolHeadlessStart(ctx context.Context, args map[string]any) (*c
 	}
 	if v := argString(args, "theme", ""); v != "" {
 		flags = append(flags, "-theme", v)
+	}
+	if argBool(args, "menu", false) {
+		flags = append(flags, "-menu")
+	}
+	if v := argString(args, "exhibit", ""); v != "" {
+		flags = append(flags, "-exhibit", v)
 	}
 	if tps := argInt(args, "tps", 60); tps >= 0 {
 		flags = append(flags, "-tps", fmt.Sprint(tps))

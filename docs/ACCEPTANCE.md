@@ -486,15 +486,81 @@ printf '%s\n' \
 截图证据：`docs/img/baselines/enchant-table.png`、`enchant.png`、`enchant-light.png`
 （`make shot-enchant` 另外还会写 `dist/capture-enchant/{table,bag,settings,light}/frame.png`）。
 
+## ⑲ 简单 3D：场景里、UI 里（`v0.15.0-3d`）
+
+目标（`pkg/ui` 补完之后你点名的下一个方向）：让引擎能画**纵深的实体**，并且同一个渲染器既能铺满屏幕，
+也能塞进 UI 的一个小格子里。不追求"3D 引擎"，只追求"够用的立体感"。
+
+### 做了什么
+
+- **`pkg/gfx3d`**（9 文件）：`Vec3`/`Vec4`/`Mat4`（行主序）、`Perspective`/`LookAt`/`Ortho`/`TRS`、
+  `Camera` + `Orbit`、`Mesh`、基本体 `Box`/`Cube`/`Plane`/`Quad`/**`Taper`**、`World`/`Object`/`Material`、
+  `LoadOBJ`/`ReadOBJ`。
+- **软件光栅**：视图变换 → 背面剔除 → 近平面 Sutherland-Hodgman 裁剪 → 投影（NDC y 翻转一次）→
+  **屏幕空间自适应细分**（>36 px 的带纹理三角形切成四块，最多 4 层）→ 平面着色 →
+  按质心深度**画家排序** → 按纹理合批（≤6000 顶点/批）。`Stats` 报 `Objects/Tris/Culled/Clipped/
+  Subdivided/Drawn/Batches`。
+- **`ui.Custom`**：`Kind` 加 `Custom`，`Node.OnDraw func(dst *ebiten.Image, r image.Rectangle)`；
+  `Scene.Draw` 在裁剪区内调它。3D 面板、圆形图标都走这条路（D-208）。
+- **第五个示例 `examples/diorama`**：480×270 狐狸陈列室。地面（程序化网格贴图）+ 基座 + 棱台拼的坐姿狐狸 +
+  OBJ 木箱 + 3 个 billboard 余烬；左「灯光」面板（入射角/环境光滑块、自转/余烬开关）、
+  右「展品」面板（三行列表 + 110×94 转台预览 + 选中名）、顶栏两个 3D 图标（`Custom`）、底部统计；
+  Esc 回标题、Enter 进展厅、黑场过场；拖空白处轨道旋转、滚轮缩放、拖控件不转相机。
+- **无头 / MCP**：`cmd/fox-headless` 加 `-game diorama`（含 `-menu`/`-exhibit`），MCP 白名单同步。
+- **`internal/headlesscheck`**：新增 `checkDiorama()` 15 条 + `parity:diorama`；总数 75 → **91**。
+- **`Makefile`**：`run-diorama`、`shot-diorama`（hall/menu/crate 三张）；`baseline`/`visreg` 加 diorama。
+
+### 证据
+
+| 断言 | 结果 | 复跑 |
+| --- | --- | --- |
+| 3D 场景规模 | 10 物体 / 512 三角形 / 剔除 146 / 细分 1682 / 绘制 1933 / 合批 171 | `fox_headless_state` |
+| 拖空白处转相机 | 相机 yaw 变化 > 0.1 | `make headless-check` |
+| 拖面板**不**转相机 | 相机四元组不变 | 同上 |
+| 滚轮在空白处缩放 | `dist` 变化；滚在列表上则列表行号变化、`dist` 不变 | 同上 |
+| 选中列表行改预览 | `selected` 变化且预览画面变化 | 同上 |
+| 关掉自转 + 余烬后静止 | 裁剪区 20 帧**逐字节相同** | 同上 |
+| `reset` 回到开局 | 相机与开局快照一致（不写死数值） | 同上 |
+| 两个冷启动同帧 | 第 20 帧画面相同 | 同上 |
+| 无头 vs 窗口 | `-exhibit crate` 第 20 帧**逐字节相同** | `parity:diorama` |
+| `ui.Custom` 进树 | `exhibit.preview` 的 `parent=exhibit`、`kind=custom` | `fox_headless_ui` |
+| 单测 | `pkg/gfx3d` 27 个（含"投影必须带 UV"与"TRS 绕它命名的轴"两条白盒） | `go test ./pkg/gfx3d` |
+
+```bash
+export CGO_ENABLED=0
+go test ./pkg/gfx3d -v                 # 27 条
+make run-diorama                       # 窗口里跑
+make shot-diorama                      # 三张状态图
+make headless-check                    # 91 条（含 parity:diorama）
+```
+
+截图证据：`docs/img/baselines/diorama.png`（`-exhibit crate` 第 20 帧，480×270）。
+
+### 没做到（明确记账）
+
+- **没有 z-buffer**：画家算法按三角形质心排序，两个大三角形互相穿过时会闪。靠"细分 + 场景摆放"规避。
+  要根治得改到逐像素写帧缓冲（见 `docs/STATUS.md` 候选 E①）。
+- **没有法线插值**：一个三角形一个颜色，棱台的棱很明显（这是"低多边形"的外观，不是缺陷，但要知道原因）。
+- **没有骨骼/动画**：`Object.Spin` 只有匀速自转。
+- **OBJ 只读几何**：不读 mtl、不读贴图，得自己给 `Material.Texture`。
+- **不引用第三方 3D 库**：评估过 Tetra3D（能编译、能画进矩形），但它的场景图 API 会接管引擎的相机与绘制路径，
+  换来的能力本期用不上。理由与代价写在 `docs/DECISIONS.md` D-199。
+
 ---
 
 ## 复跑全部验收
 
 ```bash
 export CGO_ENABLED=0
-make check        # 44 个包，396 个测试函数
-make headless-check  # 无头 75 条：确定性 + 输入 + 帧文件 + 层级/拾取/回放/差分 + 控件点选/模态 + 浮动窗口/拖放/滚动 + 与窗口逐字节对比
-make visreg       # 七条基线逐像素一致（含 uilab 与 enchant 三态）
+make check        # 47 个包，426 个测试函数
+make headless-check  # 无头 91 条：确定性 + 输入 + 帧文件 + 层级/拾取/回放/差分 + 控件点选/模态 + 浮动窗口/拖放/滚动 + 3D 场景 + 与窗口逐字节对比
+make visreg       # 八条基线逐像素一致（含 uilab、enchant 三态、diorama）
+make playtest     # 机器人跑 300 帧，阈值判定 ok
+make bench        # 渲染 18.9 µs/帧；box2d 300 箱 0.574 ms/步、+1000 子弹 2.714 ms/步
+make race         # 数据竞争检测，35 个包全 ok
+make pak          # dist/game.pak 324 KB
+```
+
 make playtest     # 机器人跑 300 帧，阈值判定 ok
 make bench        # 渲染 18.9 µs/帧；box2d 300 箱 0.574 ms/步、+1000 子弹 2.714 ms/步
 make race         # 数据竞争检测，35 个包全 ok

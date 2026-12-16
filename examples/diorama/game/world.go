@@ -27,6 +27,14 @@ import (
 
 // Logical canvas: the same 480x270 the other demos use, so the pixel font and
 // the scale stay honest.
+// The opening camera. Reset and the first frame share these numbers so that
+// "put the view back" means the view the room opened with, not a near miss.
+const (
+	camYaw   = 0.55
+	camPitch = 0.24
+	camDist  = 8.6
+)
+
 const (
 	viewW = 480
 	viewH = 270
@@ -175,10 +183,10 @@ func NewWorld(opts Options) (*World, error) {
 	w := &World{
 		opts:      opts,
 		face:      font,
-		yaw:       0.55,
-		pitch:     0.30,
-		dist:      6.4,
-		light:     0.34,
+		yaw:       camYaw,
+		pitch:     camPitch,
+		dist:      camDist,
+		light:     0.55,
 		ambient:   0.34,
 		spin:      true,
 		embers:    !opts.NoEmbers,
@@ -260,12 +268,11 @@ func (w *World) buildHall() {
 	foxNames := [3]string{"fox.coat", "fox.cream", "fox.dark"}
 	for i := range w.foxMeshes {
 		hall.Add(&gfx3d.Object{
-			Name:  foxNames[i],
-			Mesh:  w.foxMeshes[i],
-			Mat:   gfx3d.Material{Color: foxColours[i]},
-			Pos:   gfx3d.V3(0, -0.95, 0),
-			Scale: gfx3d.V3(1.12, 1.18, 1.12),
-			Spin:  0.7,
+			Name: foxNames[i],
+			Mesh: w.foxMeshes[i],
+			Mat:  gfx3d.Material{Color: foxColours[i]},
+			Pos:  gfx3d.V3(0, -0.95, 0),
+			Spin: 0.7,
 		})
 	}
 
@@ -345,14 +352,17 @@ func (w *World) refreshPreview() {
 			{R: 240, G: 226, B: 204, A: 255},
 			{R: 74, G: 56, B: 48, A: 255},
 		}
-		// The statue's own frame starts at its base, which is the bottom of the
-		// preview: shifting it up by half its height centres it.
+		// The statue's own frame stands on y=0 and rises to about -2.9, so the
+		// turntable drops it by half its height to centre it in the panel. The
+		// height is measured, not guessed: a constant here drifts the moment the
+		// statue is retuned, and the panel then shows its chest and nothing else.
+		_, top := statueBounds(w.foxMeshes)
 		for i := range w.foxMeshes {
 			p.Add(&gfx3d.Object{
 				Name:  fmt.Sprintf("preview.fox.%d", i),
 				Mesh:  w.foxMeshes[i],
 				Mat:   gfx3d.Material{Color: colours[i]},
-				Pos:   gfx3d.V3(0, 1.1, 0),
+				Pos:   gfx3d.V3(0, -top/2, 0),
 				Scale: gfx3d.V3(1, 1, 1),
 			})
 		}
@@ -361,12 +371,15 @@ func (w *World) refreshPreview() {
 
 // previewCamera frames whatever the turntable holds.
 func (w *World) previewCamera() gfx3d.Camera {
-	dist := 3.0
+	dist := 5.2
 	target := gfx3d.V3(0, 0, 0)
 	if w.selected == 2 {
 		dist, target = 1.9, gfx3d.V3(0, 0, 0)
 	}
-	return gfx3d.Orbit(target, w.previewSpin, 0.16, dist)
+	// Three-quarters and slightly above, not dead-on: a fox seen from straight
+	// ahead is a column with ears, because its silhouette depends on the muzzle
+	// and the depth of the head, and both vanish head-on.
+	return gfx3d.Orbit(target, w.previewSpin+0.5, 0.18, dist)
 }
 
 // lightVector turns the light slider into a direction: the sun goes round the
@@ -379,7 +392,7 @@ func (w *World) lightVector() gfx3d.Vec3 {
 // camera is the hall's camera: fixed in the menu, under the player's thumb in
 // the hall.
 func (w *World) camera() gfx3d.Camera {
-	target := gfx3d.V3(0, -1.6, 0)
+	target := gfx3d.V3(0, -3.0, 0)
 	if w.mode == modeMenu {
 		return gfx3d.Orbit(target, w.yaw*0.5+0.2, 0.24, 11.5)
 	}
@@ -615,7 +628,7 @@ func (w *World) openMenu() {
 
 // resetCamera puts the view back where it started.
 func (w *World) resetCamera() {
-	w.yaw, w.pitch, w.dist = 0.55, 0.30, 6.4
+	w.yaw, w.pitch, w.dist = camYaw, camPitch, camDist
 	w.last = "视角复位"
 }
 
@@ -636,9 +649,13 @@ func (w *World) Apply(in ui.Input) *ui.Node {
 	prev := w.pointer
 	hit := w.scene.Update(in)
 
-	// The orbit gesture starts on empty canvas. Checking the hit is what keeps a
-	// window drag from spinning the room behind it.
-	if in.Pressed && hit == nil {
+	// The orbit gesture starts on empty canvas, and only there: a press that
+	// lands on a panel, a slider or a row belongs to that widget, even when the
+	// hand keeps moving. The test is Hovered rather than the returned hit,
+	// because Scene.Update reports a hit when a gesture *completes* — reading it
+	// here would call every press "empty canvas" and spin the room behind a drag
+	// that started on the exhibit list.
+	if in.Pressed && w.scene.Hovered() == nil {
 		w.drag3d = true
 	}
 	if in.Released {
@@ -646,7 +663,7 @@ func (w *World) Apply(in ui.Input) *ui.Node {
 	}
 	if w.drag3d && in.Down && prev != (image.Point{}) && in.Mouse != prev {
 		w.yaw += float64(in.Mouse.X-prev.X) * 0.012
-		w.pitch = clampF(w.pitch+float64(in.Mouse.Y-prev.Y)*0.008, -0.15, 1.1)
+		w.pitch = clampF(w.pitch+float64(in.Mouse.Y-prev.Y)*0.008, -0.25, 1.1)
 	}
 	if in.Wheel != 0 && !w.overList() {
 		w.dist = clampF(w.dist-in.Wheel*0.55, 4.5, 16)
@@ -811,7 +828,7 @@ func round3(v float64) float64 { return math.Round(v*1000) / 1000 }
 
 // Reset rebuilds the screen's state, the visible mode included.
 func (w *World) Reset() error {
-	w.yaw, w.pitch, w.dist = 0.55, 0.30, 6.4
+	w.yaw, w.pitch, w.dist = camYaw, camPitch, camDist
 	w.light, w.ambient = 0.34, 0.34
 	w.spin, w.embers = true, true
 	w.selected = 0
