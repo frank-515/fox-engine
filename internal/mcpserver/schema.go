@@ -32,6 +32,13 @@ func intProp(desc string, def int) map[string]any {
 	return map[string]any{"type": "integer", "description": desc, "default": def}
 }
 
+// optBoolProp is a boolean the caller may leave out. No default, because the
+// difference between "off" and "not mentioned" is the whole point: the overlay
+// switches read as "leave it alone" when absent.
+func optBoolProp(desc string) map[string]any {
+	return map[string]any{"type": "boolean", "description": desc}
+}
+
 func boolProp(desc string, def bool) map[string]any {
 	return map[string]any{"type": "boolean", "description": desc, "default": def}
 }

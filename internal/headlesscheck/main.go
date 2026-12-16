@@ -57,6 +57,7 @@ func main() {
 	checkChat()
 	checkWindows()
 	checkDiorama()
+	checkOverlay()
 	if *parity {
 		checkParity("platformer", 200,
 			map[string]string{"FOX_AUTO": "run"},
@@ -787,6 +788,21 @@ func stateStr(rep headless.Reply, key string) string {
 	return v
 }
 
+// nestedNum reads one number out of a second-level object of the scene
+// document, which is how a typed snapshot nests its sections.
+func nestedNum(rep headless.Reply, section, key string) float64 {
+	m, ok := rep.State.(map[string]any)
+	if !ok {
+		return 0
+	}
+	inner, ok := m[section].(map[string]any)
+	if !ok {
+		return 0
+	}
+	v, _ := inner[key].(float64)
+	return v
+}
+
 func findUI(nodes []headless.UINode, name string) *headless.UINode {
 	for i := range nodes {
 		if nodes[i].Name == name {
@@ -855,6 +871,57 @@ func checkParity(game string, frames int, env map[string]string, demoFlags []str
 
 	ok(name+fmt.Sprintf(": frame %d is byte-identical to the window", frames), bytes.Equal(want, got),
 		fmt.Sprintf("window %d B, headless %d B", len(want), len(got)))
+}
+
+// checkOverlay proves the debug panel is readable as data: a tool can turn F1/F3
+// on and get the same lines a player sees, without a screenshot or a vision
+// model. It also proves the panel is honest when the demo was built without one.
+func checkOverlay() {
+	// A demo built without the overlay still answers a read (hidden, no lines),
+	// but refuses to be switched on: "no such panel" must be an error, not a
+	// silent success that leaves a tool waiting for lines that never come.
+	plain := start("overlay-none", "-game", "topdown", "-hud=false")
+	defer plain.stop()
+	yes := true
+	rep := plain.cmd(headless.Request{Cmd: "overlay", Details: &yes})
+	ok("overlay: switching on a panel the demo does not have is an error",
+		!rep.OK && strings.Contains(rep.Error, "without the debug overlay"), rep.Error)
+
+	rep = plain.cmd(headless.Request{Cmd: "overlay"})
+	ok("overlay: reading a missing panel says hidden rather than inventing lines",
+		rep.OK && !rep.OverlayShown && len(rep.Overlay) == 0, fmt.Sprint(rep.Overlay))
+
+	h := start("overlay", "-game", "topdown", "-hud=false", "-overlay")
+	defer h.stop()
+	h.cmd(headless.Request{Cmd: "step", N: 20})
+
+	rep = h.cmd(headless.Request{Cmd: "overlay"})
+	if !ok("overlay: starts visible with the timings only", rep.OK && rep.OverlayShown && !rep.OverlayDetail,
+		fmt.Sprintf("%v %v %q", rep.OverlayShown, rep.OverlayDetail, rep.Error)) {
+		return
+	}
+	ok("overlay: the timings panel has lines", len(rep.Overlay) >= 5, fmt.Sprint(len(rep.Overlay)))
+
+	rep = h.cmd(headless.Request{Cmd: "overlay", Details: &yes})
+	joined := strings.Join(rep.Overlay, "\n")
+	ok("overlay: F3 adds the sections the game registered", strings.Contains(joined, "[world]"), joined)
+
+	// The section is live data, not a placeholder: 200 crates are in there.
+	st := h.cmd(headless.Request{Cmd: "state"})
+	crates := nestedNum(st, "world", "crates")
+	ok("overlay: the world section reports the crates that exist",
+		crates > 0 && strings.Contains(joined, fmt.Sprintf("crates %d", int(crates))),
+		fmt.Sprintf("crates %.0f in %q", crates, joined))
+
+	// Same text through scene.json, for a client that already reads state.
+	lines, _ := st.State.(map[string]any)["debug"].([]any)
+	ok("overlay: scene.json carries the panel too", len(lines) == len(rep.Overlay),
+		fmt.Sprintf("%d in state, %d in reply", len(lines), len(rep.Overlay)))
+
+	no := false
+	rep = h.cmd(headless.Request{Cmd: "overlay", Visible: &no})
+	ok("overlay: F1 hides it and the lines go away", rep.OK && !rep.OverlayShown && len(rep.Overlay) == 0,
+		fmt.Sprintf("%v %d", rep.OverlayShown, len(rep.Overlay)))
 }
 
 // ---------------------------------------------------------------------------

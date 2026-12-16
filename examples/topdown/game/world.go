@@ -155,8 +155,23 @@ func NewWorld(opts WorldOptions) (*World, error) {
 		menu,
 		dd,
 	)
+	// The overlay is kept, not just added: F3 sections need the live game, and a
+	// tool asking "what does the panel say" needs the same object the window
+	// draws.
+	var dbg *debug.Overlay
 	if opts.Debug {
-		eng.Add(debug.New())
+		dbg = debug.New()
+		eng.Add(dbg)
+		g.dbg = dbg
+		dbg.AddSection(debug.Section{Title: "world", Lines: g.debugWorld})
+		dbg.AddSection(debug.Section{Title: "audio", Lines: func() []string {
+			st := g.au.Stats()
+			return []string{fmt.Sprintf("clips %d, live %d/%d, stolen %d, dropped %d",
+				st.Clips, st.SfxLive, st.Limit, st.Stolen, st.Dropped)}
+		}})
+		dbg.AddSection(debug.Section{Title: "assets", Lines: func() []string {
+			return []string{fmt.Sprintf("loaded %d, reloads %d", loader.Count(), loader.Reloads)}
+		}})
 	}
 
 	return &World{
@@ -266,6 +281,31 @@ func (w *World) SetAction(name string, down bool) error {
 	}
 	return fmt.Errorf("topdown: unknown action %q", name)
 }
+
+// OverlayState reports the debug panel's two switches, for the headless
+// "overlay" command. A world built with Debug off has no panel: the panel asks
+// for itself rather than pretending to be hidden, so a harness is told plainly
+// that it does not exist.
+func (w *World) OverlayState() (bool, bool) {
+	if w.g.dbg == nil {
+		return false, false
+	}
+	return w.g.dbg.Visible, w.g.dbg.Details
+}
+
+// SetOverlay is F1 and F3 without a keyboard.
+func (w *World) SetOverlay(visible, details bool) error {
+	if w.g.dbg == nil {
+		return fmt.Errorf("topdown: built without the debug overlay (use Debug)")
+	}
+	w.g.dbg.Visible = visible
+	w.g.dbg.Details = details
+	return nil
+}
+
+// OverlayLines is what the panel is showing, so a tool can read the numbers the
+// player sees without a screenshot.
+func (w *World) OverlayLines() []string { return w.g.dbg.Dump() }
 
 func (w *World) Actions() []string {
 	out := make([]string, len(gameBindings))

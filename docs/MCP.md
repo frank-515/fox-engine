@@ -75,7 +75,7 @@ enough to orient without guessing.
 
 ## The tools
 
-41 tools in 9 providers. `fox_status` prints exactly this grouping, so
+42 tools in 9 providers. `fox_status` prints exactly this grouping, so
 an agent can rediscover it at runtime instead of trusting a stale list.
 
 | Provider | Tool | What it does | Notable arguments |
@@ -97,11 +97,12 @@ an agent can rediscover it at runtime instead of trusting a stale list.
 | demo | `fox_zoom` | Crop a rectangle of the canvas and magnify it by an integer factor | `x`, `y`, `w`, `h`, `scale` (1–8) |
 | demo | `fox_pixels` | Dominant colours with their share, plus exact colours at sample points | `points` (`[[x,y],…]`), `top` |
 | demo | `fox_scene` | The same frame as text: camera, counters, timings, draw order, raw JSON | `frames`, `limit` |
-| headless | `fox_headless_start` | Launch `cmd/fox-headless` (one session at a time; rebuilds when the tree is newer than the binary) | `game` (`platformer`/`topdown`/`uilab`/`enchant`), `auto`, `hud`, `assets`, `rebuild`, `tps`, `bag`, `set`, `theme` |
+| headless | `fox_headless_start` | Launch `cmd/fox-headless` (one session at a time; rebuilds when the tree is newer than the binary) | `game` (`platformer`/`topdown`/`uilab`/`enchant`/`diorama`), `auto`, `hud`, `overlay`, `assets`, `rebuild`, `tps`, `bag`, `set`, `theme` |
 | headless | `fox_headless_step` | Advance n frames as fast as the machine allows | `n` |
 | headless | `fox_headless_input` | Hold or release an action | `action`, `down` |
 | headless | `fox_headless_press` | Queue a tap: held for the next step's first frame only | `action` |
 | headless | `fox_headless_hold` | Press, step n frames, release | `action`, `frames` |
+| headless | `fox_headless_overlay` | The F1/F3 debug panel as text: timings, and with details on the sections the game registered. No args reads it | `visible`, `details` |
 | headless | `fox_headless_state` | The game's own JSON snapshot (camera, player, counters) | — |
 | headless | `fox_headless_sprites` | The last frame's draw list: name, layer, position, culled | `limit`, `all` |
 | headless | `fox_headless_hierarchy` | Camera, layer roll-up and the nodes in draw order (world + screen rects) | — |

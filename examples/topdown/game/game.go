@@ -9,6 +9,8 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -20,6 +22,7 @@ import (
 	"github.com/frank-515/fox-engine/pkg/audio"
 	"github.com/frank-515/fox-engine/pkg/camera"
 	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/debug"
 	"github.com/frank-515/fox-engine/pkg/debugdraw"
 	"github.com/frank-515/fox-engine/pkg/ecs"
 	"github.com/frank-515/fox-engine/pkg/engine"
@@ -187,6 +190,11 @@ type game struct {
 
 	world *ecs.World
 	space *physics.Space
+
+	// dbg is the F1/F3 overlay, nil when the demo runs with Debug off. It is held
+	// so the F3 sections can read the live game and so scene.json can carry what
+	// the panel is showing.
+	dbg *debug.Overlay
 
 	player *donburi.Entry
 
@@ -796,10 +804,13 @@ func (g *game) setupAudio() {
 	log.Printf("audio: %d clips, music %q, backend %v", st.Clips, st.Music, !st.NoBackend)
 }
 
-// play fires a one-shot. A missing clip is logged once: a game that forgot a wav
-// should not spam a log line 60 times a second.
-func (g *game) play(name string) {
-	err := g.au.Play(name)
+// play fires a one-shot at effect priority: a hit, a break, a footstep.
+func (g *game) play(name string) { g.playPri(name, audio.PriorityEffect) }
+
+// playPri is play with a stated priority. A missing clip is logged once: a game
+// that forgot a wav should not spam a log line 60 times a second.
+func (g *game) playPri(name string, pri audio.Priority) {
+	err := g.au.PlayWith(name, pri)
 	if err == nil || errors.Is(err, audio.ErrNoBackend) {
 		return
 	}
@@ -906,6 +917,9 @@ func (g *game) fire() {
 	donburi.Get[Bullet](e, CTBullet).Life = bulletLife
 	g.space.Body(id).Data = e
 	g.bulletsN++
+	// The weapon outranks the impacts it causes: a burst of thirty bullets must
+	// not bury the shot under its own hits (pkg/audio steals by priority).
+	g.playPri(clipShot, audio.PriorityWeapon)
 }
 
 // ---- helpers ----------------------------------------------------------
@@ -1099,6 +1113,30 @@ func (g *game) reapBullets(dt float64) {
 }
 
 func isPlayer(b *physics.Body) bool { return b.Layer == physics.Player }
+
+// debugWorld is the F3 "world" section: what is alive right now, in the order a
+// person debug an entity leak would ask for it.
+func (g *game) debugWorld() []string {
+	byName := make(map[string]int, 8)
+	ecs.Each(g.world.World, func(e *donburi.Entry) {
+		byName[ecs.NameOf(e)]++
+	}, ecs.CTPosition, CTSprite)
+	names := make([]string, 0, len(byName))
+	for n := range byName {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, n := range names {
+		parts = append(parts, fmt.Sprintf("%s %d", n, byName[n]))
+	}
+	return []string{
+		fmt.Sprintf("entities %d, bodies %d, contacts %d", g.world.Len(), g.space.Len(), g.contacts),
+		fmt.Sprintf("crates %d, bullets %d, hits %d, broken %d", g.cratesN, g.bulletsN, g.wallHits, g.broken),
+		"types: " + strings.Join(parts, " "),
+		fmt.Sprintf("particles %d, numbers %d, hitstop %.0fms", g.fx.Len(), g.nums.Len(), g.hitstop.Left()*1000),
+	}
+}
 
 // drawWires queues the debug geometry: body boxes and the fox pivot cross.
 func (g *game) drawWires(foxPos core.Vec2) {

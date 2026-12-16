@@ -8,10 +8,25 @@ package anim
 
 import "image"
 
+// Event is a name attached to one frame of a clip: "hit" on the third frame of
+// an attack, "step" on the second frame of a run cycle, "spawn" on the frame a
+// projectile leaves the hand.
+//
+// The alternative — a game polling "which frame is it on this tick?" — puts the
+// same if-else in every entity and fires twice whenever a frame lasts two ticks,
+// or not at all when a tick skips it. The clip knows when its frames begin.
+type Event struct {
+	Frame int
+	Name  string
+}
+
 // Clip is one named sequence of frames.
 type Clip struct {
 	Name   string
 	Frames []image.Rectangle
+	// Events fire when the playhead enters their frame. Several events may share
+	// a frame; they fire in the order they were declared.
+	Events []Event
 	// FPS is the playback rate. Zero means 12, which is the speed pixel art is
 	// usually drawn at.
 	FPS float64
@@ -36,6 +51,33 @@ func (c *Clip) fps() float64 {
 		return 12
 	}
 	return c.FPS
+}
+
+// At attaches an event to a frame and returns the clip, so a clip can be built in
+// one expression. A frame outside the clip is ignored: an event nobody can reach
+// is a typo, and a silent one is worse than none.
+func (c *Clip) At(frame int, name string) *Clip {
+	if frame < 0 || frame >= len(c.Frames) || name == "" {
+		return c
+	}
+	c.Events = append(c.Events, Event{Frame: frame, Name: name})
+	return c
+}
+
+// eventsBetween returns the names of events on the frames (from, to], in order.
+// Frame 0 is not special: it fires when the playhead wraps or when a frame is
+// skipped backwards, which is what "entered" means.
+func (c *Clip) eventsBetween(from, to int) []string {
+	if len(c.Events) == 0 || to <= from {
+		return nil
+	}
+	var out []string
+	for _, e := range c.Events {
+		if e.Frame > from && e.Frame <= to {
+			out = append(out, e.Name)
+		}
+	}
+	return out
 }
 
 // Set is a bag of clips, normally one per sheet.
@@ -105,19 +147,29 @@ func (s *State) Replay() {
 	s.t, s.done = 0, false
 }
 
-// Update advances the clock by dt seconds, scaled by Speed.
-func (s *State) Update(dt float64) {
+// Update advances the clock by dt seconds, scaled by Speed, and returns the names
+// of any event frames the playhead entered this call.
+//
+// The return value is safe to ignore: callers that do not care about events call
+// Update and move on. A frame far longer than a frame duration still fires each
+// crossed event once, in order, and a non-looping clip fires its last frame's
+// events exactly once.
+func (s *State) Update(dt float64) []string {
 	if s.clip == nil || len(s.clip.Frames) == 0 || s.done {
-		return
+		return nil
 	}
+	before := s.Index()
 	s.t += dt * s.speed
-	frames := float64(len(s.clip.Frames))
+	last := len(s.clip.Frames) - 1
+	var out []string
 	switch {
 	case s.clip.Loop:
 		// Keep t bounded: a menu left open for an hour must not lose precision.
-		if span := frames / s.clip.fps(); span > 0 {
+		if span := float64(len(s.clip.Frames)) / s.clip.fps(); span > 0 {
 			for s.t >= span {
 				s.t -= span
+				out = append(out, s.clip.eventsBetween(before, last)...)
+				before = 0
 			}
 		}
 	default:
@@ -126,6 +178,8 @@ func (s *State) Update(dt float64) {
 			s.done = true
 		}
 	}
+	out = append(out, s.clip.eventsBetween(before, s.Index())...)
+	return out
 }
 
 // Index is the frame number currently showing.

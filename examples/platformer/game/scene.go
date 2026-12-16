@@ -19,7 +19,7 @@ var SnapshotKeys = []string{
 	"camera.pos", "camera.view", "camera.zoom", "frame", "renderer.culled",
 	"renderer.drawn", "renderer.queued", "screen.h", "screen.scale", "screen.w",
 	"stats.fixedMs", "stats.fps", "world.anim", "world.anim_frame",
-	"world.bodies", "world.clears", "world.fade", "world.grounded", "world.level",
+	"world.bodies", "world.clears", "world.dust", "world.fade", "world.grounded", "world.level",
 	"world.player", "world.save",
 }
 
@@ -56,6 +56,7 @@ type platformScene struct {
 		Anim      string     `json:"anim"`
 		AnimFrame int        `json:"anim_frame"`
 		Fade      float64    `json:"fade"`
+		Dust      int        `json:"dust"`
 	} `json:"world"`
 }
 
@@ -89,6 +90,7 @@ func platformSceneOf(frame int, ctx *engine.Ctx, rd *render.Renderer, cam *camer
 	d.World.Anim = g.state.Clip()
 	d.World.AnimFrame = g.state.Index()
 	d.World.Fade = g.trans.Alpha()
+	d.World.Dust = len(g.dust)
 
 	return d
 }

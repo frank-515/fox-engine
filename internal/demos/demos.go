@@ -47,6 +47,7 @@ type Options struct {
 	Auto      bool   // let the demo play itself
 	AssetsDir string // topdown's asset directory ("" = the demo's default)
 	HUD       bool   // topdown's readout panel
+	Debug     bool   // topdown's F1/F3 overlay (off for captures)
 	Start     Start
 }
 
@@ -87,6 +88,7 @@ var registry = []Demo{
 				HotReload:     false,
 				NoAudio:       true,
 				HUD:           o.HUD,
+				Debug:         o.Debug,
 				Auto:          autoMode(o.Auto),
 				TrackSprites:  true,
 				Deterministic: true,

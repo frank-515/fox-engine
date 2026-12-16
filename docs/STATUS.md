@@ -1,6 +1,6 @@
 # Fox Engine 现状与下一步
 
-- 版本：`v0.17.1-registry`
+- 版本：`v0.18.0-senses`
 - 日期：2026-12-16
 - 用途：一页看懂"现在有什么、缺什么、下一步做什么"。细节在 `docs/SUBSYSTEMS.md`（API）、
   `docs/ACCEPTANCE.md`（12 项验收，逐项证据+命令）、`docs/DEPENDENCIES.md`（依赖）、
@@ -21,9 +21,9 @@
 | 时间 | 时间缩放（暂停、顿帧、慢动作共用一条通路） |
 | 渲染 | 立即模式绘制队列（图层 → 同层按 y 排序 → 插入顺序稳定）、视口剔除、整数缩放、480×270 逻辑画布 |
 | 相机 | 正交 + 等距（2:1）+ 任意旋转/缩放、边界夹取、平滑跟随、震屏、屏幕↔世界互转、像素对齐 |
-| 动画 | 帧动画片段 + 播放器（幂等 Play、变速、非循环结束判定） |
+| 动画 | 帧动画片段 + 播放器（幂等 Play、变速、非循环结束判定）；**事件帧**（`Clip.At(frame,name)`，`Update` 返回本帧触发的事件名，循环回绕分段处理） |
 | 流程 | 关卡切换编排：淡出 → 释放旧场景 → 加载新场景 → 淡入 |
-| 存档 | 原子写（临时文件 + Sync + Rename）、"没有"与"坏了"分开报错、用户配置目录 |
+| 存档 | 原子写（临时文件 + Sync + Rename）、"没有"与"坏了"分开报错、用户配置目录；**schema 版本 + 迁移链**（`Codec`、`RenameKey`/`EditKeys`、高版本拒绝、断链指名） |
 | 背景 | 多层视差，可平铺，整像素瓦片自动对齐 |
 | 文字 | 中文/日文/韩文（Fusion Pixel 12px 像素字体），字形缓存；**UAX #14 自动断行 + 中文禁则**、富文本（按段上色，超行补 `…`）、字面链兜底、缺字可查（`Has`/`Missing`，缺字照画方块不静默吞掉） |
 | 物理 | AABB 空间：六层 + 独立 Sensor、轴分离滑动、子步进防穿透、单向平台、斜坡、台阶辅助、Enter/Stay/Exit 走队列 |
@@ -32,15 +32,16 @@
 | ECS | donburi 薄包装：延迟销毁、`Position`/`Velocity`/`Name` 三个约定组件 |
 | 素材 | 单一 `manifest.json`、按场景加载/卸载（引用计数）、fsnotify 热重载（61ms）+ 轮询退路、F5 强制重载 |
 | 打包 | `atlasgen` 图集工具、`pakgen` → `.pak`（zip + 清单 + 逐文件 SHA-256）、字体子集化（7.3 MB → 741 KB） |
+| 调试 | F1 浮层（FPS/帧时间/alpha/缩放）、F3 分区（`Section{Title,Lines}`：场景树、音频 voice、素材计数）、F2 线框；**浮层文本可无头 dump**（`overlay` 命令 + `scene.json.debug[]`） |
 | 工程 | 视觉回归（11 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移 |
 | 玩法零件 | `prefab`（代码构造 + JSON 覆盖）、`attr`（属性 + 变化事件）、`particles`（确定性池）、`feedback`（顿帧/闪白/飘字） |
-| 音频 | WAV/OGG/MP3 按魔数嗅探解码、按名播放、BGM 交叉淡变、静音、`nil` 后端可无头跑 |
+| 音频 | WAV/OGG/MP3 按魔数嗅探解码、按名播放、BGM 交叉淡变、静音、`nil` 后端可无头跑；**优先级 + 16 voice 上限**（UI<Effect<Weapon，严格更低才抢占，同级只丢，丢弃不解码，`Stolen`/`Dropped` 可观测） |
 | UI | **一套 API**：`ui.Scene` + 树形 `ui.Node`（相对父节点坐标、每帧布局）。控件 11 种：面板/文字/按钮/开关/滑块/选项/列表/槽位/进度条/分隔线/精灵；浮动窗口可拖可叠可关，槽位可拖放交换，列表滚轮+拖动+惯性，提示与 toast 齐备；控件（`control.go`）与包装（`chrome.go`，`Chrome` 接口可替换）分离 |
 | UI 皮肤 | `Theme` token（16 色 + 6 度量）、三套预设（dark/light/ember）、运行时换肤 |
 | UI 数据量 | **变高列表**（换行行高不一，滚动按像素，1000 行只遍历可见的 ≤12 行）、**虚拟网格**（216 格背包不是 216 个节点）、**单行输入框**（打字/退格/MaxLen/Hint）；布局助手 `Place`/`VBox`/`HBox`/`Theme.Inset`（九宫锚点，不写死坐标） |
 | **3D** | `pkg/gfx3d` 软件光栅：盒子/平面/棱台/OBJ 网格、透视相机 + 轨道、平行光 + 环境光、背面剔除、近平面裁剪、屏幕空间自适应细分、画家排序、纹理合批、billboard；**同一渲染器能画满屏场景，也能画进 UI 里 110×94 的转台**（`ui.Custom` + `OnDraw`） |
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
-| AI 开发桥 | MCP over stdio，41 个工具 / 9 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击**；可托管的 demo 名单直接查注册表 |
+| AI 开发桥 | MCP over stdio，42 个工具 / 9 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** + **浮层文本 dump**；可托管的 demo 名单直接查注册表 |
 
 做不到（有意为之，不是漏做）：
 
@@ -52,8 +53,8 @@
 
 ## 二、代码地图
 
-**53 个包**（27 个 `pkg` + 13 个 `internal` + 2 个 `cmd` + 11 个示例包），约 39.9k 行 Go（含测试），
-**472 个测试函数 + 3 个基准**，`make check`（fmt-check + vet + test + doccheck + democheck）全绿。
+**53 个包**（27 个 `pkg` + 13 个 `internal` + 2 个 `cmd` + 11 个示例包），约 41.2k 行 Go（含测试），
+**500 个测试函数 + 3 个基准**，`make check`（fmt-check + vet + test + doccheck + democheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -61,7 +62,7 @@
 | `engine` | 三阶段循环、模块注册、逻辑画布、帧统计 | 仅 `core` |
 | `render` | 绘制队列、排序、剔除、帧快照 | ebiten |
 | `camera` | 正交 + 等距 + 自由旋转相机（跟随/缩放/边界/震屏/像素对齐） | core |
-| `anim` / `scene` / `save` | 帧动画、关卡切换编排、存档 | image / 无 / 标准库 |
+| `anim` / `scene` / `save` | 帧动画（含事件帧）、关卡切换编排、存档（版本 + 迁移） | image / 无 / 标准库 |
 | `parallax` | 多层视差背景 | core、ebiten |
 | `playtest` | 机器人报告 + 阈值判定 | 标准库 |
 | `physics/box2d` | Box2D v3 适配器 + 求解器线框 | `physics`、ebiten |
@@ -77,10 +78,10 @@
 | `audio` | 解码 + 混音器，后端由使用方实现 | go-mp3 / oggvorbis |
 | `ui` | 单 API 控件层（含 `Custom` 节点：`OnDraw(dst, rect)` 把任意绘制挂进布局树）：`node.go`（树/控件语义）、`scene.go`（拾取/输入/拖放/物理/焦点）、`control.go`（控件）、`chrome.go`（包装）、`draw.go`（绘制）、`menu.go`、`theme.go`、`input.go` | ebiten text/v2 |
 | `gfx3d` | 简单 3D：数学/相机/网格/基本体/软光栅/OBJ | ebiten |
-| `headless` | 无头协议（22 命令、`As[T]` 能力链）、会话、客户端、控件拾取/拖放/滚动；**只依赖 ebiten + 标准库** | ebiten |
+| `headless` | 无头协议（23 命令、`As[T]` 能力链）、会话、客户端、控件拾取/拖放/滚动；**只依赖 ebiten + 标准库** | ebiten |
 | `tilemap` | Tiled 加载 + 剔除渲染 | go-tiled / core |
 | `internal/atlasgen` `pakgen` | 图集打包、`.pak` 生成 | 标准库 |
-| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、41 个工具（9 个 provider） | 标准库 |
+| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、42 个工具（9 个 provider） | 标准库 |
 | `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空；五个 demo 都只调 `demohost.New` | `pkg/headless`、`internal/demohost` |
 | `internal/headlesscheck` | 无头验收（107 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、与窗口逐字节对比） | 标准库 + `pkg/headless` |
 | `internal/demohost` | **示例胶水**：一套 `Host`/`UIHost` 顶替 5 份 `capture.go` + 3 份 UI 适配器；抓帧文档 `scene.json` 只有一个形状 | `pkg/headless`、`pkg/ui` |

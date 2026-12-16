@@ -43,6 +43,7 @@ func main() {
 		gameName = flag.String("game", "platformer", "which world to host: platformer | topdown | uilab | enchant | diorama")
 		assetsD  = flag.String("assets", "", "asset directory (topdown; empty means the demo default)")
 		hud      = flag.Bool("hud", true, "draw the shooter's readout panel (topdown only)")
+		overlay  = flag.Bool("overlay", false, "turn the F1/F3 debug overlay on (its text lands in scene.json as debug[])")
 		auto     = flag.Bool("auto", false, "let the demo play itself (same as the window's FOX_AUTO=run)")
 		bag      = flag.Bool("bag", false, "open the enchant demo's bag window at frame 0")
 		set      = flag.Bool("set", false, "open the enchant demo's settings window at frame 0")
@@ -61,6 +62,7 @@ func main() {
 		Auto:      *auto,
 		AssetsDir: *assetsD,
 		HUD:       *hud,
+		Debug:     *overlay,
 		Start: demos.Start{
 			Tab: *uTab, Modal: *uModal,
 			Bag: *bag, Settings: *set, Theme: *theme,

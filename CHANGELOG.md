@@ -4,6 +4,43 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.18.0-senses] - 2026-12-16
+
+第十八期：**能听见、看得见**。混音器知道谁更重要，动画知道"这一帧该响/该出东西"，
+调试面板给出的是这一帧的真实数字且无头能读成文本，存档带上版本号并能把老文件背上来。
+验收见 `docs/ACCEPTANCE.md` 第 ㉓ 节。
+
+### Added
+- `pkg/audio`：`Priority`（UI < Effect < Weapon）、`PlayWith`、16 voice 上限、严格更低优先级的抢占、
+  `SetLimit`/`Limit`，`Stats` 增 `Limit`/`Stolen`/`Dropped`；被丢弃的请求不解码。
+- `pkg/anim`：`Clip.Events`（`Event{Frame,Name}`）、`(*Clip).At(frame,name)`；`State.Update` 现在返回
+  **本帧触发的事件名**（跨帧只在进入帧触发，循环回绕分段，`done` 后不再触发）。
+- `pkg/save`：`Codec{Version, Migrations}`、`Migration`、`ErrNewer`、`RenameKey`、`EditKeys`；
+  文件是 `{"version":N,"data":{…}}`，无 `version` 键的旧文件视为 0 版。
+- `pkg/debug`：`Section` 注册表、`AddSection`/`Toggle`/`ToggleDetails`/`Dump`；F1 显隐、F3 展开。
+- 无头协议第 23 条命令 `overlay`（读/拨浮层，回 `overlay[]` 与两个开关）与 `scene.json` 的 `debug[]`；
+  `cmd/fox-headless -overlay`；MCP `fox_headless_overlay`，`fox_headless_start` 增 `overlay` 参数。
+
+### Changed
+- topdown：开火走 `PriorityWeapon`（`clipShot` 此前只注册素材、从未播放）；注册 `world`/`audio`/`assets`
+  三个 F3 分区；`scene.json` 增 `debug[]`。
+- platformer：run clip 在帧 1/3 挂 `step` 事件，落地生成尘雾（上限 24）；存档升级到 schema v2，
+  真迁移 v0→v1（`clears`→`clearsTotal`）与 v1→v2（`best_x`→`best` 并把负数夹到 0）。
+- `platformer.png` 基线重生成（尘雾是画面变化），其余 10 张逐字节未变。
+- 文档：`HEADLESS.md` 增 `overlay` 命令与 `-overlay`；`MCP.md` 增工具与 `overlay` 参数；
+  `STATUS.md` 数字按真值更新（500 测试、42 工具、41.2k 行、23 命令）。
+
+### 复跑
+
+```bash
+export CGO_ENABLED=0
+make check            # 53 包 / 500 测试 / 42 工具 / 11 基线
+make headless-check   # 115 条
+make visreg           # 11 张一致
+make playtest         # the run still plays
+```
+
+
 ## [v0.17.1-registry] - 2026-12-16
 
 第十七期下半：**一张表 + 三道闸**。示例、截图、白名单、文档数字此前各有各的抄本；现在只有一处声明，

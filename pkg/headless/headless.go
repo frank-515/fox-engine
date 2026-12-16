@@ -84,6 +84,19 @@ type World interface {
 	Reset() error
 }
 
+// Overlay is a world with a developer panel a tool can drive without a
+// keyboard. F1 and F3 exist so a person can look; the same two switches exist
+// here so a harness can look, and read the panel as text instead of OCR-ing a
+// screenshot.
+type Overlay interface {
+	// OverlayState is (visible, details).
+	OverlayState() (visible, details bool)
+	// SetOverlay sets both switches in absolute terms.
+	SetOverlay(visible, details bool) error
+	// OverlayLines is what the panel is showing.
+	OverlayLines() []string
+}
+
 // Request is one command line.
 type Request struct {
 	// ID is echoed back so a client can match replies. Optional.
@@ -127,6 +140,10 @@ type Request struct {
 	Script []Request `json:"script,omitempty"`
 	// Out is the diff image path for diff. Optional.
 	Out string `json:"out,omitempty"`
+	// Visible and Details are the overlay switches. nil means "leave it alone",
+	// which is what makes {"cmd":"overlay"} a read.
+	Visible *bool `json:"visible,omitempty"`
+	Details *bool `json:"details,omitempty"`
 }
 
 // Reply is one answer line. OK=false carries Error and nothing else matters.
@@ -166,6 +183,10 @@ type Reply struct {
 	Focused string `json:"focused,omitempty"`
 	// Diff is how the canvas differs from a reference PNG (diff).
 	Diff *Diff `json:"diff,omitempty"`
+	// Overlay is the debug panel as lines, and its two switches (overlay).
+	Overlay       []string `json:"overlay,omitempty"`
+	OverlayShown  bool     `json:"overlayShown"`
+	OverlayDetail bool     `json:"overlayDetail"`
 	// Commands lists the accepted verbs (hello).
 	Commands []string `json:"commands,omitempty"`
 	// Actions lists the accepted input names (hello, actions).
@@ -183,7 +204,7 @@ type Reply struct {
 var Commands = []string{
 	"hello", "ping", "step", "input", "press", "hold", "state", "sprites",
 	"hierarchy", "pick", "shot", "diff", "frame", "actions", "reset", "quit",
-	"ui", "click", "hover", "drag", "scroll", "type",
+	"ui", "click", "hover", "drag", "scroll", "type", "overlay",
 }
 
 // Session owns a world and serves commands against it. It is not safe for
@@ -373,6 +394,32 @@ func (s *Session) handle(req Request) (rep Reply, quit bool) {
 		}
 		rep.OK = true
 		rep.State = state
+
+	case "overlay":
+		ov, ok := As[Overlay](s.World)
+		if !ok {
+			return s.fail(req, fmt.Errorf("%s has no debug overlay", s.World.Name())), false
+		}
+		visible, details := ov.OverlayState()
+		if req.Visible != nil || req.Details != nil {
+			if req.Visible != nil {
+				visible = *req.Visible
+			}
+			if req.Details != nil {
+				details = *req.Details
+			}
+			if err := ov.SetOverlay(visible, details); err != nil {
+				return s.fail(req, err), false
+			}
+			// Draw the frame the change belongs to, so the lines below describe
+			// the panel as asked for — not as it was one frame ago.
+			if _, err := s.World.Step(0); err != nil {
+				return s.fail(req, err), false
+			}
+		}
+		rep.OK = true
+		rep.OverlayShown, rep.OverlayDetail = visible, details
+		rep.Overlay = ov.OverlayLines()
 
 	case "sprites":
 		all := s.World.Sprites()

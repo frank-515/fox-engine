@@ -111,12 +111,45 @@ type levelDef struct {
 	exitX  float64
 }
 
-// saveFile is what persists between runs.
+// saveFile is what persists between runs. Version 2 of the schema: the first
+// shipped build wrote {"clears":…,"best_x":…} with no version at all, and those
+// files still load — see saveCodec.
 type saveFile struct {
-	Level  string  `json:"level"`
-	Clears int     `json:"clears"`
-	Deaths int     `json:"deaths"`
-	BestX  float64 `json:"best_x"`
+	Level       string  `json:"level"`
+	ClearsTotal int     `json:"clearsTotal"`
+	Deaths      int     `json:"deaths"`
+	Best        float64 `json:"best"`
+}
+
+// saveCodec is the schema history of the file above. Two steps, both of which
+// happened for real: the keys were renamed to match the struct, and a negative
+// best (which one buggy session wrote) is clamped instead of carried forward.
+//
+// Without this a player who cleared the cave 30 times opens the new build and
+// reads "0 clears": json.Unmarshal leaves a renamed field at its zero value and
+// says nothing.
+var saveCodec = save.Codec{
+	Version: 2,
+	Migrations: map[int]save.Migration{
+		// Pre-version file -> v1: the keys the first build wrote.
+		0: func(raw []byte) ([]byte, error) { return save.RenameKey(raw, "clears", "clearsTotal") },
+		// v1 -> v2: best_x becomes best, and a nonsensical value is repaired.
+		1: func(raw []byte) ([]byte, error) {
+			return save.EditKeys(raw, func(m map[string]any) error {
+				v, ok := m["best_x"]
+				if !ok {
+					return nil
+				}
+				delete(m, "best_x")
+				f, _ := v.(float64)
+				if f < 0 {
+					f = 0
+				}
+				m["best"] = f
+				return nil
+			})
+		},
+	},
 }
 
 // game is the world module.
@@ -137,6 +170,11 @@ type game struct {
 	state *anim.State
 
 	trans *scene.Transition
+
+	// dust is spawned by an animation event, not by a timer: the run clip's foot
+	// frames are where a step happens, and the clip is the only thing that knows
+	// when they arrive.
+	dust []dust
 
 	cur     levelDef
 	bodies  []physics.BodyID
@@ -189,7 +227,12 @@ func (g *game) Init(*engine.Ctx) error {
 	idle, run := animClips()
 	g.clips = anim.NewSet()
 	g.clips.Add(anim.Clip{Name: "idle", Frames: []image.Rectangle{idle}, FPS: 4, Loop: true})
-	g.clips.Add(anim.Clip{Name: "run", Frames: run, FPS: 12, Loop: true})
+	// The run cycle is four frames; the contact frames are 1 and 3, so a foot
+	// lands twice per cycle. The dust is the event's product: nothing polls
+	// "which frame is it".
+	runClip := anim.Clip{Name: "run", Frames: run, FPS: 12, Loop: true}
+	runClip.At(1, "step").At(3, "step")
+	g.clips.Add(runClip)
 	g.state = anim.NewState(g.clips)
 	g.state.Play("idle")
 
@@ -197,16 +240,16 @@ func (g *game) Init(*engine.Ctx) error {
 	// ignored rather than blocking the game.
 	if dir, err := save.Dir("fox-platformer"); err == nil && !g.noSave {
 		g.savePath = save.Path(dir, "progress.json")
-		switch err := save.Load(g.savePath, &g.save); {
+		switch err := saveCodec.Load(g.savePath, &g.save); {
 		case err == nil:
-			g.saveNote = fmt.Sprintf("save: %d clears", g.save.Clears)
+			g.saveNote = fmt.Sprintf("save: %d clears", g.save.ClearsTotal)
 		case save.ErrNotExist == err:
 			g.saveNote = "save: new"
 		default:
 			g.saveNote = "save: corrupt, ignored"
 		}
 	}
-	g.clears = g.save.Clears
+	g.clears = g.save.ClearsTotal
 
 	g.trans = scene.New(0.28, 0.28)
 	g.trans.SetLoader(levelLoader{})
@@ -425,14 +468,14 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 			next = "hills"
 		}
 		g.save.Level = next
-		g.save.Clears++
-		g.clears = g.save.Clears
+		g.save.ClearsTotal++
+		g.clears = g.save.ClearsTotal
 		g.persist()
 		g.trans.Go(next)
 	}
 
-	if body.X > g.save.BestX {
-		g.save.BestX = body.X
+	if body.X > g.save.Best {
+		g.save.Best = body.X
 	}
 
 	// Animation follows velocity, and only switches clips when the state changes:
@@ -442,7 +485,66 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 	} else if g.ground {
 		g.state.Play("idle")
 	}
-	g.state.Update(dt)
+	for _, ev := range g.state.Update(dt) {
+		if ev == "step" && g.ground {
+			g.puff()
+		}
+	}
+	g.updateDust(dt)
+}
+
+// dust is one puff: a pixel that drifts up and out.
+type dust struct {
+	pos  core.Vec2
+	vel  core.Vec2
+	life float64
+}
+
+// puff puts three specks at the fox's feet, staggered so a step reads as a step
+// and not as a sprite appearing.
+func (g *game) puff() {
+	body := g.space.Body(g.player)
+	if body == nil {
+		return
+	}
+	feet := core.Vec2{X: body.Center().X, Y: body.Bottom()}
+	for i := range 3 {
+		g.dust = append(g.dust, dust{
+			pos:  core.Vec2{X: feet.X + float64(i-1)*2, Y: feet.Y - 1},
+			vel:  core.Vec2{X: float64(i-1) * 8 * -g.facingOr(), Y: -14 - float64(i)*3},
+			life: 0.22,
+		})
+	}
+}
+
+// facingOr is the sign of facing, defaulting to right when standing still.
+func (g *game) facingOr() float64 {
+	if g.facing < 0 {
+		return -1
+	}
+	return 1
+}
+
+// updateDust ages the puffs and drops the dead ones. A capped list keeps a long
+// run from growing it without bound: 24 specks is more than the eye resolves.
+func (g *game) updateDust(dt float64) {
+	if len(g.dust) == 0 {
+		return
+	}
+	kept := g.dust[:0]
+	for _, d := range g.dust {
+		d.life -= dt
+		if d.life <= 0 {
+			continue
+		}
+		d.pos = d.pos.Add(d.vel.Mul(dt))
+		d.vel.Y += 60 * dt
+		kept = append(kept, d)
+	}
+	if n := len(kept); n > 24 {
+		kept = kept[n-24:]
+	}
+	g.dust = kept
 }
 
 // die respawns the fox at the level's spawn point.
@@ -506,6 +608,16 @@ func (g *game) Update(c *engine.Ctx) {
 		}, g.cur.pal))
 	}
 
+	for _, d := range g.dust {
+		g.rd.Push(render.Sprite{
+			Name:  "dust",
+			Image: g.white,
+			Pos:   core.Vec2{X: d.pos.X, Y: d.pos.Y},
+			Scale: core.Vec2{X: 1, Y: 1},
+			SortY: d.pos.Y,
+		})
+	}
+
 	sp := render.Sprite{
 		Name:  "fox",
 		Image: g.strip,
@@ -536,11 +648,11 @@ func (g *game) persist() {
 	if g.savePath == "" {
 		return
 	}
-	if err := save.Write(g.savePath, g.save); err != nil {
+	if err := saveCodec.Save(g.savePath, g.save); err != nil {
 		fmt.Fprintf(os.Stderr, "save: %v\n", err)
 		return
 	}
-	g.saveNote = fmt.Sprintf("save: %d clears", g.save.Clears)
+	g.saveNote = fmt.Sprintf("save: %d clears", g.save.ClearsTotal)
 }
 
 // DrawOverlay paints the fade and the HUD. Terrain and the fox go through the

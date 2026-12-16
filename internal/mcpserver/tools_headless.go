@@ -55,6 +55,7 @@ func (p *headlessProvider) Tools() []*Tool {
 				"game":    strProp("which demo to host (default platformer): " + strings.Join(demos.Names(), ", ")),
 				"auto":    boolProp("let the demo play itself (topdown: walk and shoot)", false),
 				"hud":     boolProp("draw the shooter's readout panel (topdown only)", true),
+				"overlay": boolProp("start with the F1/F3 debug overlay on (topdown only)", false),
 				"assets":  strProp("asset directory for topdown; default examples/topdown/assets"),
 				"rebuild": boolProp("force a rebuild of dist/fox-headless", false),
 				"tps":     intProp("Ebiten updates per second; commands are batched, so this barely matters", 60),
@@ -110,6 +111,18 @@ func (p *headlessProvider) Tools() []*Tool {
 				"frames": intProp("how many frames to hold", 30),
 			}, "action"),
 			Handler: s.toolHeadlessHold,
+		},
+		{
+			Name:  "fox_headless_overlay",
+			Title: "Read or drive the debug overlay",
+			Description: "The F1/F3 panel as text: frame timings plus, with details on, the sections the game registered " +
+				"(entities by type, audio voices, asset counts). No arguments reads it; visible/details set the two switches. " +
+				"Only for a game started with overlay=true.",
+			Schema: objSchema(map[string]any{
+				"visible": optBoolProp("show the panel (omit to leave it alone)"),
+				"details": optBoolProp("show the F3 sections (omit to leave it alone)"),
+			}),
+			Handler: s.toolHeadlessOverlay,
 		},
 		{
 			Name:        "fox_headless_state",
@@ -401,6 +414,9 @@ func (s *Server) toolHeadlessStart(ctx context.Context, args map[string]any) (*c
 	}
 	if !argBool(args, "hud", true) {
 		flags = append(flags, "-hud=false")
+	}
+	if argBool(args, "overlay", false) {
+		flags = append(flags, "-overlay")
 	}
 	if argBool(args, "bag", false) {
 		flags = append(flags, "-bag")
@@ -898,6 +914,32 @@ func (s *Server) toolHeadlessReset(_ context.Context, _ map[string]any) (*callRe
 		return errorResult("reset refused: %s", rep.Error), nil
 	}
 	return textResult("reset to frame 0\n%s", s.headlessSummary(sess)), nil
+}
+
+func (s *Server) toolHeadlessOverlay(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	req := headless.Request{Cmd: "overlay"}
+	if v, ok := args["visible"].(bool); ok {
+		req.Visible = &v
+	}
+	if v, ok := args["details"].(bool); ok {
+		req.Details = &v
+	}
+	rep, err := callWithTimeout(sess, headless.Request{Cmd: "overlay", Visible: req.Visible, Details: req.Details})
+	if err != nil {
+		return s.headlessFailure(sess, "overlay", err), nil
+	}
+	if !rep.OK {
+		return errorResult("overlay refused: %s", rep.Error), nil
+	}
+	if len(rep.Overlay) == 0 {
+		return textResult("overlay hidden (visible=%v details=%v) — frame %d", rep.OverlayShown, rep.OverlayDetail, rep.Frame), nil
+	}
+	return textResult("visible=%v details=%v — frame %d\n%s",
+		rep.OverlayShown, rep.OverlayDetail, rep.Frame, strings.Join(rep.Overlay, "\n")), nil
 }
 
 func (s *Server) toolHeadlessStatus(_ context.Context, _ map[string]any) (*callResult, error) {

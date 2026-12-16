@@ -93,6 +93,7 @@ type World interface {
 | `-quiet` | false | 关掉 stderr 的逐条日志 |
 | `-assets` | demo 默认 | topdown 素材目录 |
 | `-hud` | true | topdown 的 HUD 面板 |
+| `-overlay` | false | 开局就开 F1/F3 调试浮层（浮层文字同时进 `scene.json` 的 `debug[]`） |
 
 两个不显眼但关键的点：
 
@@ -127,6 +128,7 @@ type World interface {
 | `drag` | `x`、`y`、`x2`、`y2` | 按住 → 移几帧 → 松开；`hit` 是**接住落下**的控件，`hitValue` 是它落下后的值 |
 | `scroll` | `x`、`y`、`dy` | 在该点滚滚轮（`dy` 为正值 = 向下，跟鼠标一致）；`hit` 是滚动后指针下的控件，`hitValue` 是它的新状态 |
 | `type` | `text` | 把**字符本身**送进当前有焦点的输入框（不是键名：中文、emoji 直接打字）；`hit` 是指针下的控件（打字前刚点过那个字段，所以通常是它） |
+| `overlay` | `visible`、`details`（都可省） | 读或拨 F1/F3 调试浮层：省参数 = 只读（`overlayShown`/`overlayDetail`/`overlay[]`）；给了开关就改，改完补跑一帧让文字与本帧一致；demo 没编进浮层时**改**会报错，**读**答"隐藏、0 行" |
 | `shot` | `script`、`clip`、`path` | 先跑一段脚本，再抓那一帧；`clip` 裁剪放大，`ran` 报告跑了几步 |
 | `diff` | `path`、`out` | 和磁盘上的 PNG 比：`changed/total/ratio/maxDelta/box`，`out` 写出把差异标红的图 |
 | `frame` | `path` | 写 PNG；路径语义见下 |
@@ -245,7 +247,7 @@ fmt.Println(rep.Hash, rep.Width, rep.Height, rep.Bytes)
 
 ### 给 AI（MCP）
 
-`internal/mcpserver/tools_headless.go` 暴露 22 个工具，一个回合大概长这样：
+`internal/mcpserver/tools_headless.go` 暴露 23 个工具，一个回合大概长这样：
 
 ```
 fox_headless_start   game=platformer auto=true     # 起子进程（必要时先 go build）

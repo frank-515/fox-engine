@@ -35,7 +35,7 @@ func audioLine(g *game) string {
 // objects flattened into dotted paths. schema_test.go compares it to the struct.
 var SnapshotKeys = []string{
 	"camera.pos", "camera.view", "camera.zoom", "clock.alpha", "clock.elapsed",
-	"frame", "renderer.culled", "renderer.drawn", "renderer.queued", "screen.h",
+	"debug", "frame", "renderer.culled", "renderer.drawn", "renderer.queued", "screen.h",
 	"screen.scale", "screen.w", "sprites", "stats.drawMs", "stats.fixedMs",
 	"stats.fps", "stats.presentMs", "stats.steps", "stats.updateMs",
 	"world.assets", "world.audio", "world.bodies", "world.bullets",
@@ -102,6 +102,11 @@ type sceneDump struct {
 		UI        string  `json:"ui"`
 	} `json:"world"`
 	Sprites []render.SpriteInfo `json:"sprites"`
+	// Debug is the F3 panel, line for line. A headless run can ask for it and read
+	// it as text, which is cheaper and steadier than a screenshot of 12px letters.
+	// Empty means the overlay is off; the key is always there so a tool never
+	// confuses "not collected" with "not drawn".
+	Debug []string `json:"debug"`
 }
 
 // sceneDumpOf is the one place a shooter scene document is built. The capture
@@ -152,5 +157,10 @@ func sceneDumpOf(frame int, ctx *engine.Ctx, rd *render.Renderer, cam *camera.Ca
 		d.World.UI = "none"
 	}
 	d.Sprites = rd.Snapshot()
+	if lines := world.dbg.Dump(); lines != nil {
+		d.Debug = lines
+	} else {
+		d.Debug = []string{}
+	}
 	return d
 }

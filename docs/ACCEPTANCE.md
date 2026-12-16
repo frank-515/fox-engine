@@ -762,3 +762,53 @@ make doccheck                                # 53 包 / 472 测试 / 41 工具 /
   不参与核对，也不该被改写。
 - 表驱动后加一个示例仍需手写 `Demo.Build`（世界构造本来就只有示例自己知道）；能自动的只有名字、目录、
   构建参数、抓帧与白名单。
+
+---
+
+## ㉓ P18：能听见、看得见（`v0.18.0-senses`）
+
+这一期的四件事都能用一句话说清"没有它会怎样"：子弹打光音轨、动画只有时长没有事件、调试只能靠截图猜、
+存档改名就吞进度。
+
+| # | 验收点 | 实现 | 复跑 |
+| --- | --- | --- | --- |
+| 1 | **1000 发子弹并发不爆音** | `pkg/audio`：`Priority`（UI < Effect < Weapon）、16 voice 上限、满额时抢**严格更低优先级**的受害者，同级只丢不抢 | `go test ./pkg/audio -run Priority -v`（`plays=8 dropped=992 live=8`；跨时间 1000 发全响） |
+| 2 | 抢占不误伤 | 同优先级最老的**不抢**，`dropped++` 且**不解码** | 同上 `TestSamePriorityDropsInsteadOfStealing` |
+| 3 | 主炮真的出声 | topdown `fire()` 走 `PriorityWeapon`（此前 `clipShot` 只注册素材，**从未播放**） | `make playtest` / 手动听 |
+| 4 | **动画事件帧** | `pkg/anim`：`Clip.Events` + `At(frame,name)`，`State.Update` 返回本帧触发的事件名 | `go test ./pkg/anim -run Event -v`（8 条） |
+| 5 | 事件帧的边界 | 只在**进入帧**触发；循环回绕按 `(before,last]+(0,after]` 分段；非循环末帧只触发一次；`done` 后不再触发 | 同上 `TestLoopWrapFiresFrameZero` 等 |
+| 6 | 示例真的用上了 | platformer 的 run clip 在帧 1/3 挂 `step`，落地时生成 3 粒尘雾（上限 24，受重力） | `make visreg`（`platformer.png` 基线变化） |
+| 7 | **F3 调试浮层** | `pkg/debug`：`Section` 注册表 + `Dump()`；F1 显隐、F3 展开；行距 16px，用 Ebiten 内置位图字体（字体坏了它还能画） | 窗口里按 F1/F3 |
+| 8 | 浮层有东西看 | topdown 注册 `world`（实体按类型计数、物理/接触/粒子/顿帧）、`audio`（clips/live/limit/stolen/dropped）、`assets`（loaded/reloads） | `fox_headless_overlay` |
+| 9 | **无头能 dump 浮层** | 协议新增 `overlay` 命令；`scene.json` 新增 `debug[]`（恒在，空 = 浮层关，避免"没采"和"没画"混淆） | `make headless-check`（8 条 overlay 检查） |
+| 10 | 没有浮层就说没有 | 没编进浮层的 demo：**改**开关报错 `built without the debug overlay`，**读**答"隐藏、0 行"，不假装 | 同上 |
+| 11 | **存档有版本** | `pkg/save`：`Codec{Version, Migrations}`，文件是 `{"version":N,"data":{…}}`；无 `version` 键视为 0 版（旧文件原样进迁移链） | `go test ./pkg/save -v` |
+| 12 | 迁移钩子能修值，不只改名 | `save.RenameKey` / `save.EditKeys`；platformer 的 v1→v2 把 `best_x` 改名并把负数夹到 0 | 同上 |
+| 13 | **改字段名老存档能读回** | platformer 真迁移：v0（无版本，`clears`/`best_x`）→ v1 → v2（`clearsTotal`/`best`） | `go test ./examples/platformer/game -run Save -v`（12 clears / 640.5 一字不差） |
+| 14 | 新版本存档要拒绝 | 文件 `version` 高于本构建 → `ErrNewer`，不半读再写回 | `TestNewerVersionRefused` |
+| 15 | 迁移链断了要指名 | 缺哪一步就报 `version 1 to 2`，不静默 | `TestMissingStepIsNamed` |
+
+### 复跑
+
+```bash
+export CGO_ENABLED=0
+make check              # 53 包 / 500 测试函数 / 42 工具 / 11 基线（doccheck 全对）
+make headless-build && make headless-check   # 115 条
+make visreg             # 11 张基线一致（platformer.png 因尘雾重生成，其余 10 张逐字节未变）
+make playtest           # 300 帧 "the run still plays"
+```
+
+### 这一期被自己的测试抓到的错
+
+- 优先级测试最初两次失败都是**我的预期写错**：先假设 1000 发同帧会互相抢占（实际同级只丢），
+  后把"每 10 发清一次"当预算（超了 2 发）。改成 8 才和 16 上限对上——上限是 16，但特效占着位子。
+- 浮层的 `debug[]` 一开始用 `omitempty`，schema 测试立刻红：`schemaDump` 的零值没有这个键，
+  而"键可能不存在"正是这套 schema 断言要消灭的东西。改成恒在 + 空数组。
+- 协议里 `press {"key":"F1"}` 根本到不了浮层：`SetAction` 只认**注册过的 action**，`F1` 不在表里，
+  返回 `unknown action`。这说明"用动作名驱动 UI 开关"是错的路子，才有了独立的 `overlay` 命令。
+
+### 已知边界
+
+- 浮层的"碰撞盒"仍由 F2（`pkg/debugdraw`）负责，没并进 F3：两个键各管一件事，比一个键轮播三态好按。
+- `audio.Stats().Dropped` 只统计"被丢弃的播放请求"，不是"玩家听见几个声音"——16 voice 上限是**同时**上限。
+- 存档迁移只保证"结构能上来"，不保证"语义能上来"：删掉的字段无法恢复，只能在迁移里填默认值。

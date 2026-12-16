@@ -51,11 +51,43 @@ func (e ErrNoClip) Error() string { return "audio: no clip named " + string(e) }
 // the difference between "muted" and "no sound card".
 var ErrNoBackend = errors.New("audio: no backend")
 
+// Priority is how a one-shot competes for the limited voice budget.
+//
+// Order matters and is the whole point: a player firing into a crowd must hear
+// the weapon, not the twenty impact sounds the same frame asked for. UI sounds
+// are the first to be cut because a click that is half a second late is not a
+// click any more.
+type Priority int
+
+const (
+	// PriorityUI is a click, a toast, a menu blip: nice, never urgent.
+	PriorityUI Priority = iota
+	// PriorityEffect is a hit, a footstep, an explosion.
+	PriorityEffect
+	// PriorityWeapon is the shot the player just fired.
+	PriorityWeapon
+)
+
+func (p Priority) String() string {
+	switch p {
+	case PriorityWeapon:
+		return "weapon"
+	case PriorityEffect:
+		return "effect"
+	default:
+		return "ui"
+	}
+}
+
 // Defaults. A quarter-second ramp is long enough to avoid a click and short
 // enough that a mute key feels instant.
 const (
-	defaultRamp       = 0.25
-	defaultSfx        = 0.8
+	defaultRamp = 0.25
+	defaultSfx  = 0.8
+	// defaultLimit is how many one-shots may sound at once. Sixteen is above
+	// "one weapon and a few hits" and far below the point where a mixer starts
+	// clipping or a laptop fan starts.
+	defaultLimit      = 16
 	defaultMusic      = 0.5
 	masterRampSeconds = 0.18
 )
@@ -83,8 +115,14 @@ type System struct {
 	mv, mt    float64
 	mrate     float64
 
-	// live one-shots, so a master change reaches them too
-	sfxVoices []Voice
+	// live one-shots, so a master change reaches them too. Each carries the
+	// priority it was claimed with and a sequence number: with a limit, "which
+	// voice goes" is a decision this slice has to be able to make.
+	sfx     []sfxSlot
+	limit   int
+	seq     int
+	stolen  int // voices cut short to make room
+	dropped int // plays refused because nothing worth cutting was playing
 
 	plays   int // how many Play calls produced a voice
 	mutedBy int // how many times Mute was called with true
@@ -98,6 +136,7 @@ func New(be Backend) *System {
 		master:       1,
 		masterTarget: 1,
 		sfxVol:       defaultSfx,
+		limit:        defaultLimit,
 		musicVol:     defaultMusic,
 	}
 }
@@ -136,15 +175,47 @@ func (s *System) Names() []string {
 	return out
 }
 
-// Play fires a one-shot. Errors are returned rather than logged so the caller
-// decides whether a missing sound is fatal (it usually is not).
-func (s *System) Play(name string) error {
+// sfxSlot is one live one-shot plus the two facts a steal decision needs.
+type sfxSlot struct {
+	v   Voice
+	pri Priority
+	seq int
+}
+
+// Play fires a one-shot at PriorityEffect. Errors are returned rather than logged
+// so the caller decides whether a missing sound is fatal (it usually is not).
+//
+// The default priority is Effect, not Weapon, because most Play calls are hits
+// and footsteps and a shotgun should not be outranked by its own shell casings.
+func (s *System) Play(name string) error { return s.PlayWith(name, PriorityEffect) }
+
+// PlayWith fires a one-shot at a stated priority.
+//
+// When the voice budget is full, the newest sound takes the slot of the least
+// important live one — lowest priority first, oldest first within a priority —
+// and only if it is strictly more important than that one. Equal priority never
+// steals: a burst of ten hits should end as "the first ten", not as ten voices
+// each cut off after one frame.
+func (s *System) PlayWith(name string, pri Priority) error {
 	pcm, ok := s.clips[name]
 	if !ok {
 		return ErrNoClip(name)
 	}
 	if s.be == nil {
 		return ErrNoBackend
+	}
+	s.pruneSfx()
+	if s.limit > 0 && len(s.sfx) >= s.limit {
+		victim := s.lowest(pri)
+		if victim < 0 {
+			s.dropped++
+			return nil
+		}
+		old := s.sfx[victim]
+		old.v.Stop()
+		closeVoice(old.v)
+		s.sfx = append(s.sfx[:victim], s.sfx[victim+1:]...)
+		s.stolen++
 	}
 	v, err := s.be.NewVoice(pcm)
 	if err != nil {
@@ -154,10 +225,38 @@ func (s *System) Play(name string) error {
 	v.SetVolume(s.sfxVol * s.master)
 	v.Play()
 	s.plays++
-	s.pruneSfx()
-	s.sfxVoices = append(s.sfxVoices, v)
+	s.seq++
+	s.sfx = append(s.sfx, sfxSlot{v: v, pri: pri, seq: s.seq})
 	return nil
 }
+
+// lowest returns the index of the voice a new sound at pri may take, or -1 when
+// everything live is at least as important.
+func (s *System) lowest(pri Priority) int {
+	best := -1
+	for i, slot := range s.sfx {
+		if slot.pri >= pri {
+			continue
+		}
+		if best < 0 || slot.pri < s.sfx[best].pri || (slot.pri == s.sfx[best].pri && slot.seq < s.sfx[best].seq) {
+			best = i
+		}
+	}
+	return best
+}
+
+// SetLimit caps how many one-shots may sound at once. Zero means no cap (use it
+// for a bench, not for a game). Lowering the limit does not cut existing voices;
+// it takes effect on the next Play.
+func (s *System) SetLimit(n int) {
+	if n < 0 {
+		n = 0
+	}
+	s.limit = n
+}
+
+// Limit reports the cap.
+func (s *System) Limit() int { return s.limit }
 
 // PlayMusic starts (or switches) the loop, fading from silence over fadeSeconds.
 // A fade of 0 means instant.
@@ -272,20 +371,20 @@ func (s *System) Update(dt float64) {
 	}
 
 	// One-shots follow the master volume; finished ones are dropped.
-	kept := s.sfxVoices[:0]
-	for _, v := range s.sfxVoices {
-		if !v.IsPlaying() {
-			closeVoice(v)
+	kept := s.sfx[:0]
+	for _, slot := range s.sfx {
+		if !slot.v.IsPlaying() {
+			closeVoice(slot.v)
 			continue
 		}
-		v.SetVolume(s.sfxVol * s.master)
-		kept = append(kept, v)
+		slot.v.SetVolume(s.sfxVol * s.master)
+		kept = append(kept, slot)
 	}
 	// Clear the tail so the dropped voices are not kept alive by the slice.
-	for i := len(kept); i < len(s.sfxVoices); i++ {
-		s.sfxVoices[i] = nil
+	for i := len(kept); i < len(s.sfx); i++ {
+		s.sfx[i] = sfxSlot{}
 	}
-	s.sfxVoices = kept
+	s.sfx = kept
 }
 
 // StopAll silences everything at once, for a scene change or shutdown.
@@ -296,11 +395,11 @@ func (s *System) StopAll() {
 		s.music, s.musicName = nil, ""
 		s.mv, s.mt = 0, 0
 	}
-	for _, v := range s.sfxVoices {
-		v.Stop()
-		closeVoice(v)
+	for _, slot := range s.sfx {
+		slot.v.Stop()
+		closeVoice(slot.v)
 	}
-	s.sfxVoices = nil
+	s.sfx = nil
 }
 
 // Close stops and releases every voice this system owns, and forgets the loaded
@@ -317,6 +416,9 @@ func (s *System) Close() error {
 type Stats struct {
 	Clips     int
 	SfxLive   int
+	Limit     int
+	Stolen    int // voices cut short to make room for a more important one
+	Dropped   int // plays refused because the budget was full of equals
 	Music     string
 	MusicVol  float64
 	Master    float64
@@ -329,7 +431,10 @@ type Stats struct {
 func (s *System) Stats() Stats {
 	return Stats{
 		Clips:     len(s.clips),
-		SfxLive:   len(s.sfxVoices),
+		SfxLive:   len(s.sfx),
+		Limit:     s.limit,
+		Stolen:    s.stolen,
+		Dropped:   s.dropped,
 		Music:     s.musicName,
 		MusicVol:  s.mv,
 		Master:    s.master,
@@ -339,21 +444,22 @@ func (s *System) Stats() Stats {
 	}
 }
 
-// pruneSfx drops finished voices before appending, so the slice does not grow
-// without bound in a long fight.
+// pruneSfx drops finished voices before deciding who gets the next slot, so the
+// budget counts sounds a player can still hear rather than sounds that ever
+// existed.
 func (s *System) pruneSfx() {
-	kept := s.sfxVoices[:0]
-	for _, v := range s.sfxVoices {
-		if v.IsPlaying() {
-			kept = append(kept, v)
+	kept := s.sfx[:0]
+	for _, slot := range s.sfx {
+		if slot.v.IsPlaying() {
+			kept = append(kept, slot)
 			continue
 		}
-		closeVoice(v)
+		closeVoice(slot.v)
 	}
-	for i := len(kept); i < len(s.sfxVoices); i++ {
-		s.sfxVoices[i] = nil
+	for i := len(kept); i < len(s.sfx); i++ {
+		s.sfx[i] = sfxSlot{}
 	}
-	s.sfxVoices = kept
+	s.sfx = kept
 }
 
 // approach moves v towards target by at most step.

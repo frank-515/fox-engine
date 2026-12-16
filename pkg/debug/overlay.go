@@ -16,15 +16,39 @@ import (
 // Priority is high so the overlay draws above every other module.
 const Priority = 1000
 
-// Overlay renders the debug panel. Toggle it with F1.
+// Section is one named block of text a game contributes to the F3 panel: the
+// scene tree, the live audio voices, the counts the loader is holding.
 //
-// It uses Ebiten's built-in bitmap font on purpose: this phase must run
-// without any external asset, and ASCII is all the panel needs. The Chinese
-// pixel font arrives in phase 2 together with the text layer.
+// It is a function rather than a string because the panel must show this frame's
+// numbers, not the numbers of whatever frame last pushed a string.
+type Section struct {
+	Title string
+	Lines func() []string
+}
+
+// Overlay renders the debug panel.
+//
+// F1 hides and shows the panel, F3 switches the detail panel: the sections games
+// register, which is where "why is it slow" and "what is alive" get answered. Two
+// keys and not one because a timing panel is cheap and always useful, while a
+// scene tree of 200 entities is noise until something is wrong.
+//
+// It uses Ebiten's built-in bitmap font on purpose: a debug panel that needs the
+// game's font assets cannot be trusted to draw when the font is the thing that
+// broke.
 type Overlay struct {
 	Visible bool
+	// Details is the F3 panel: registered sections, drawn under the timings.
+	Details bool
 	// Left is the offset from the canvas origin.
 	Left, Top int
+
+	sections []Section
+
+	// last is the frame stats the panel showed, kept for Dump.
+	last      *engine.FrameStats
+	lastAlpha float64
+	lastScale int
 }
 
 // New creates an overlay that starts visible.
@@ -38,10 +62,62 @@ func (o *Overlay) Name() string { return "debug.overlay" }
 // Priority implements engine.Module.
 func (o *Overlay) Priority() int { return Priority }
 
-// Update toggles the overlay with F1.
+// AddSection registers an F3 block. Registering after the first frame is fine;
+// the panel reads the list every frame.
+func (o *Overlay) AddSection(s Section) {
+	o.sections = append(o.sections, s)
+}
+
+// Toggle flips the panel, as F1 does. Tests and tools use it directly.
+func (o *Overlay) Toggle() { o.Visible = !o.Visible }
+
+// ToggleDetails flips the F3 panel, as F3 does.
+func (o *Overlay) ToggleDetails() { o.Details = !o.Details }
+
+// Update toggles the overlay with F1 and the detail panel with F3.
 func (o *Overlay) Update(c *engine.Ctx) {
 	if inpututil.IsKeyJustPressed(ebiten.KeyF1) {
-		o.Visible = !o.Visible
+		o.Toggle()
+	}
+	if inpututil.IsKeyJustPressed(ebiten.KeyF3) {
+		o.ToggleDetails()
+	}
+}
+
+// Dump is what the panel is showing, as lines. It is the headless answer to
+// "what does F3 look like right now": a tool can read the same text a player sees
+// without a screenshot and without a vision model.
+func (o *Overlay) Dump() []string {
+	if o == nil || !o.Visible {
+		return nil
+	}
+	out := append([]string(nil), o.timings()...)
+	if !o.Details {
+		return out
+	}
+	for _, s := range o.sections {
+		out = append(out, "["+s.Title+"]")
+		if s.Lines != nil {
+			out = append(out, s.Lines()...)
+		}
+	}
+	return out
+}
+
+// timings is the always-on half of the panel.
+func (o *Overlay) timings() []string {
+	f := engine.FrameStats{}
+	if o.last != nil {
+		f = *o.last
+	}
+	return []string{
+		fmt.Sprintf("FPS %5.1f   steps %d", f.FPS, f.Steps),
+		fmt.Sprintf("fixed   %5.2f ms", f.FixedMS),
+		fmt.Sprintf("update  %5.2f ms", f.UpdateMS),
+		fmt.Sprintf("draw    %5.2f ms", f.DrawMS),
+		fmt.Sprintf("present %5.2f ms", f.PresentMS),
+		fmt.Sprintf("alpha %.2f   scale %dx", o.lastAlpha, o.lastScale),
+		fmt.Sprintf("F1 hide   F3 %s", map[bool]string{true: "less", false: "detail"}[o.Details]),
 	}
 }
 
@@ -50,18 +126,12 @@ func (o *Overlay) Draw(c *engine.Ctx, dst *ebiten.Image) {
 	if !o.Visible || dst == nil {
 		return
 	}
-	f := c.Frame
-	text := fmt.Sprintf(
-		"FPS %5.1f   steps %d\n"+
-			"fixed   %5.2f ms\n"+
-			"update  %5.2f ms\n"+
-			"draw    %5.2f ms\n"+
-			"present %5.2f ms\n"+
-			"alpha %.2f   scale %dx\n"+
-			"F1 hide",
-		f.FPS, f.Steps,
-		f.FixedMS, f.UpdateMS, f.DrawMS, f.PresentMS,
-		c.Clock.Alpha, c.Screen.Scale,
-	)
-	ebitenutil.DebugPrintAt(dst, text, o.Left, o.Top)
+	// Remember the numbers so Dump can report what Draw drew, instead of
+	// re-deriving a panel from a context it does not have.
+	o.last, o.lastAlpha, o.lastScale = c.Frame, c.Clock.Alpha, c.Screen.Scale
+	y := o.Top
+	for _, line := range o.Dump() {
+		ebitenutil.DebugPrintAt(dst, line, o.Left, y)
+		y += 16
+	}
 }
