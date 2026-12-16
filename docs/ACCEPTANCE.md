@@ -1018,6 +1018,7 @@ make gltf               # 重新生成 examples/diorama/assets/lantern.glb
 | 2 | **四条未声明的兄弟依赖**：`headless→edit`、`headless→inspect`、`dialogue→script`、`trigger→script` | `layering_test.go:114` 四条报错 | 规则从"一律禁止 + 一条白名单"改成"逐条声明 + 无环"；每条边必须写理由，声明了没人用的边也报错，另加环检测（D-287） |
 | 3 | **doccheck 的报错说不清哪一位数字错了**：`line count (.1k) says 0, tree has 1` | 本轮真实碰到 | 报错带组名与原文：`[hundreds] says 1, tree has 5 (claim: "约 52.1k 行 Go")` |
 | 4 | **README 的旧数字**：`75 acceptance checks`、`seven committed baselines`、`make test` 说明里"含架构测试" | 手工对账 | 改成 155 / 14 / `make arch` |
+| 5 | **CI 上的无头往返从来没跑过，一跑就死**：Linux runner 没有显示，Ebiten 退回 `fbdev`，`failed to open /dev/fb0`。前三次 push 在 `tests` / `layering` 就断了，这一步从没被执行——红叠红把一条坏门伪装成了好门 | `gh run view 49799737724 --log-failed` | 工作流装 `xvfb`，无头步骤包 `xvfb-run -a`；复跑 `49800279693` 九步全绿 |
 
 ### 加的入口：`cmd/fox`
 
@@ -1038,7 +1039,14 @@ export CGO_ENABLED=0
 make check   # fmt / vet / arch / test / doccheck / democheck
 make visreg  # 没动渲染，14 张仍然一致
 go run ./cmd/fox launcher -out /tmp/fox-launcher && sh -n /tmp/fox-launcher/diorama.command
+gh run list -L1   # main 上最后一次：49800279693，九步全绿
 ```
+
+### 这一期的教训（写进门禁的两条）
+
+1. **测试缓存能给假绿**：凡是测试里 `exec` 出去读外部世界的答案，都要 `-count=1`，否则缓存会一直复读旧的 `ok`。
+2. **红叠红能伪造绿灯**：一条流水线的后面几步，只要前面总先断，就永远没人知道它是不是好的。
+   排名靠后的门（端到端、脚手架往返）要能被单独点名执行，而不是只靠"整条跑绿"来证明。
 
 ### 体检留下的、没修的（诚实清单）
 

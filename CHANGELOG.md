@@ -26,6 +26,9 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 - README 的旧数字：`75 acceptance checks` → 155，`seven committed baselines` → 14，
   `make test` 的说明里"含架构测试"不再成立（现在是 `make arch`）。
 - `docs/STATUS.md` 的行数（52.0k → 52.5k）与包/测试普查（62 包 / 644 测试）。
+- **CI 的端到端往返从没真跑过**：前三次 push 都在 `tests`/`layering` 就断了，
+  `fox new` 脚手架往返一执行就死在 `fbdev: failed to open /dev/fb0`（Linux runner 无显示）。
+  工作流装 `xvfb`、无头步骤包 `xvfb-run -a`；`49800279693` 九步全绿，main 上第一次真绿灯。
 
 第二十二期：**3D 可用化**。四项一次做完：z-buffer 替换画家算法、glTF 2.0 加载、点光源与三种混合、
 后端选型结论（不换 Tetra3D，附实测）。资产走"代码即资产"（`make gltf` + 字节比对测试），
