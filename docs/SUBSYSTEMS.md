@@ -510,10 +510,17 @@ box.OnDraw = func(dst *ebiten.Image, r image.Rectangle) { preview.Draw(dst, r, p
 box.Press = func(*ui.Node) { spin += 0.4 }   // Custom 本身不可拾取，想点它要挂 Press
 ```
 
-`examples/diorama` 是验收手段：一个 480×270 的陈列室，地面 + 基座 + 狐狸雕像 + OBJ 木箱 + 三个 billboard 余烬，
+`examples/diorama` 是验收手段：一个 480×270 的陈列室，地面 + 基座 + 狐狸雕像 + OBJ 木箱 + **glTF 灯笼 + 灯体内的点光源** + 三个 billboard 余烬，
 左侧灯光面板（两个滑块 + 两个开关）、右侧展品面板（三行列表 + 转台预览 + 选中名）、顶栏两个 3D 图标、
 底部一行统计；拖空白处转相机、滚轮缩放、Esc 回标题、Enter 进展厅，中间有一层黑场过场。
-无头侧 15 条断言（`internal/headlesscheck` 的 `checkDiorama`），与窗口逐字节相同。
+无头侧 20 条断言（`internal/headlesscheck` 的 `checkDiorama`），与窗口逐字节相同。
+
+**3D 资产是代码的输出**：`internal/gltfmk` 生成 `examples/diorama/assets/lantern.glb`（2 028 B：24 顶点、12 三角形、
+16×16 PNG 木格纹理），`make gltf` 复跑，`go test ./internal/gltfmk` **逐字节**比对仓库里的文件——生成器改了不重跑就红（D-285）。
+坐标转换是 `RotX(π)` 而**不是镜像**：镜像的行列式为负，叉积反号，正面会被背面剔除整片剔掉。
+
+成本按像素走：480×270 **1.57 ms/帧**，960×540 **5.98 ms/帧**（`BenchmarkDraw480x270` / `BenchmarkDraw960x540`）。
+所以"3D 嵌在 UI 里"是这一层的用法，"全屏 1080p 3D"不是（按像素推算 ≈24 ms/帧）。
 
 ## 十一、文本、虚拟列表与布局器（`v0.16.0-ui2`）
 
