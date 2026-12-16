@@ -144,7 +144,7 @@ R1 是其它三条的地基（设置真的被消费、Esc 不再直接退、暂�
 
 ---
 
-## R6 2D 光照（3 天）
+## R6 2D 光照（3 天）— 已完成（`3cdd9ef`，验收见 ACCEPTANCE ㊴）
 
 **依赖 R5**。方案：场景先画进 `scene` 目标 → 光源 additive 画进 `light` 目标（分辨率一半）→ 用 `multiply` 着色器合成 → 可选法线贴图增强。
 
@@ -152,9 +152,9 @@ R1 是其它三条的地基（设置真的被消费、Esc 不再直接退、暂�
 | --- | --- | --- |
 | R6-1 | 新包 `pkg/light`：`Light`（point/spot/directional，color、radius、intensity、falloff）、`Map`（半分辨率 light target、`Add`、`Clear`、`Image`） | 单测：点光在半径内的衰减单调、半径外为 0；`Map` 多次 Clear 不泄漏 |
 | R6-2 | 合成：`multiply` 着色器（场景 × 光图 + ambient 保底），全黑区域可见 ambient 而不是纯黑 | 单测：ambient=0.15 时最暗像素 ≥ 0.15 亮度 |
-| R6-3 | 法线贴图：`Sprite.Normal`（可选），`light2d` shader 里算 `N·L` + 高光指数 | diorama 地面用平铺法线图，开灯后出现明暗起伏（基线） |
+| R6-3 | 法线贴图：`light2d` shader 里算 `N·L` + 高光指数 | diorama 地面用平铺法线图，开灯后出现明暗起伏（基线）。**实际**：法线由场景给 `Map.SetNormals`，不是 `Sprite.Normal`——逐 sprite 法线没人喂得起，D-374 |
 | R6-4 | 性能：`light` pass 跑在逻辑分辨率一半；单帧 64 盏点光在 1280×720 下 ≤ 2ms（benchmark） | 基准测试；F3 显示光数/耗时 |
-| R6-5 | demo 接入：enchant 两盏灯（烛台 + 窗口）、diorama 一盏主灯 | 两张新基线 |
+| R6-5 | demo 接入：diorama 一盏主灯 | 两张新基线。**实际**：enchant 换成 topdown 一盏随身灯（enchant 是 UI 界面、纯色背景、控件必须最后画，D-376） |
 | R6-6 | 关灯回归：`LightsOn=false` 时像素与 R5 基线完全一致 | 像素 diff 为 0 |
 
 **不保证**：不做阴影投射（遮挡体多边形/极坐标阴影）——这一期的光会「穿过墙」，写进 ACCEPTANCE 的「不保证」。它是下一期的独立条目，不是顺手能做对的。
