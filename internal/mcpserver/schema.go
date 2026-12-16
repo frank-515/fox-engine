@@ -1,0 +1,31 @@
+package mcpserver
+
+// JSON Schema helpers. MCP tool inputs are described with JSON Schema; writing
+// these by hand once per tool keeps the descriptors readable and diff-friendly.
+
+func objSchema(props map[string]any, required ...string) map[string]any {
+	if props == nil {
+		props = map[string]any{}
+	}
+	out := map[string]any{
+		"type":                 "object",
+		"properties":           props,
+		"additionalProperties": false,
+	}
+	if len(required) > 0 {
+		out["required"] = required
+	}
+	return out
+}
+
+func strProp(desc string) map[string]any {
+	return map[string]any{"type": "string", "description": desc}
+}
+
+func intProp(desc string, def int) map[string]any {
+	return map[string]any{"type": "integer", "description": desc, "default": def}
+}
+
+func boolProp(desc string, def bool) map[string]any {
+	return map[string]any{"type": "boolean", "description": desc, "default": def}
+}

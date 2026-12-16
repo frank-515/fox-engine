@@ -22,6 +22,10 @@ import (
 // The zero value is a fully transparent, untextured quad and is skipped. Set
 // Image and Pos at minimum.
 type Sprite struct {
+	// Name labels the sprite for debugging and frame snapshots. Empty is fine;
+	// giving it a name is what lets an AI (or you) read a scene dump and know
+	// which sprite is which without decoding image pointers.
+	Name string
 	// Image is the texture. Drawing many sprites from one image keeps them in
 	// a single batch; Ebiten merges consecutive draws that share a texture.
 	Image *ebiten.Image

@@ -85,11 +85,11 @@ func (e *Engine) Config() Config { return e.cfg }
 func (e *Engine) Run() error {
 	ebiten.SetWindowTitle(e.cfg.Title)
 	ebiten.SetWindowSize(e.cfg.Width*e.cfg.WindowScale, e.cfg.Height*e.cfg.WindowScale)
-	if e.cfg.Resizable {
+	if !e.cfg.DisableResize {
 		ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
 	}
 	ebiten.SetTPS(e.cfg.TPS)
-	ebiten.SetVsyncEnabled(e.cfg.Vsync)
+	ebiten.SetVsyncEnabled(!e.cfg.DisableVsync)
 
 	e.last = time.Now()
 	return ebiten.RunGame(&gameLoop{engine: e})

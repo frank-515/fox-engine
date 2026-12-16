@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "fox-engine": {
+      "command": "go",
+      "args": ["run", "./cmd/fox-mcp"],
+      "env": { "CGO_ENABLED": "0" }
+    }
+  }
+}

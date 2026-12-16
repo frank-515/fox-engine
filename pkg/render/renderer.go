@@ -25,6 +25,13 @@ type Renderer struct {
 	cam core.Transform
 	q   Queue
 
+	// TrackLastFrame keeps a plain-data copy of the last frame so tools can
+	// inspect what was drawn and what was culled. Off by default: it costs an
+	// allocation per frame and no game needs it at runtime.
+	TrackLastFrame bool
+
+	last []SpriteInfo
+
 	// Queued, Drawn and Culled describe the last frame. They feed the HUD, the
 	// debug overlay, and are the numbers the performance budget is measured
 	// against. Queued is kept because the queue itself is empty again by the
@@ -64,6 +71,9 @@ func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 	}
 	items := r.q.Sorted()
 	r.Queued, r.Drawn, r.Culled = len(items), 0, 0
+	if r.TrackLastFrame {
+		r.last = r.last[:0]
+	}
 
 	var camM ebiten.GeoM
 	hasCam := r.cam != nil
@@ -83,6 +93,9 @@ func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 		}
 		if hasCam && !s.Bounds().Intersects(view) {
 			r.Culled++
+			if r.TrackLastFrame {
+				r.record(s, true)
+			}
 			continue
 		}
 
@@ -107,7 +120,31 @@ func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 		}
 		dst.DrawImage(tex, op)
 		r.Drawn++
+		if r.TrackLastFrame {
+			r.record(s, false)
+		}
 	}
 
 	r.q.Reset()
+}
+
+// record appends one sprite to the frame snapshot.
+func (r *Renderer) record(s *Sprite, culled bool) {
+	b := s.Bounds()
+	r.last = append(r.last, SpriteInfo{
+		Name:   s.Name,
+		Layer:  s.Layer,
+		SortY:  s.SortY,
+		Pos:    [2]float64{s.Pos.X, s.Pos.Y},
+		Bounds: [4]float64{b.X, b.Y, b.W, b.H},
+		Culled: culled,
+	})
+}
+
+// Snapshot returns the last recorded frame. It is empty unless TrackLastFrame
+// was on while the frame was drawn.
+func (r *Renderer) Snapshot() []SpriteInfo {
+	out := make([]SpriteInfo, len(r.last))
+	copy(out, r.last)
+	return out
 }

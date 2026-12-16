@@ -2,9 +2,9 @@
 
 A small, modular 2D game engine for Go, built on [Ebitengine](https://ebitengine.org).
 
-> Status: **phase 2 — render & camera** (`v0.2.0-render`). Sprites sort by depth,
-> a camera follows and shakes, Chinese text renders; physics, assets and gameplay
-> are still ahead. See [PLAN.md](PLAN.md).
+> Status: **phase 2 — render & camera** (`v0.2.0-render`), plus the **MCP bridge**
+> (`v0.3.0-mcp`) that lets an AI read the code, build it and look at a rendered
+> frame. Physics, assets and gameplay are still ahead. See [PLAN.md](PLAN.md).
 
 ![Phase 2 demo: depth-sorted sprites, camera, Chinese HUD, wireframe layer](docs/img/phase2-render.png)
 
@@ -35,7 +35,8 @@ registers modules, it does not own them.
 make run     # launches examples/topdown
 make test    # unit tests + the layering architecture test
 make race    # same, with the race detector
-make shot    # renders one frame to dist/frame.png and exits
+make shot    # renders one frame to dist/capture/ and exits
+make mcp     # serves the MCP bridge on stdio, for an AI assistant
 make check   # format, vet, test
 make lint    # needs golangci-lint installed
 ```
@@ -57,6 +58,8 @@ wireframe layer, `Esc` quits. Walk into a wall to feel the shake.
 | Camera: zoom, level bounds, smooth follow, screen shake, pick/unproject | done |
 | Chinese/Japanese/Korean text with cached glyphs (Fusion Pixel 12px) | done |
 | Debug wireframe layer (boxes, lines, crosses) | done, `F2` |
+| AI development bridge: MCP server with read/write/build/test/git/docs tools | done, [docs/MCP.md](docs/MCP.md) |
+| Frame capture: one PNG + one scene dump per run, for humans and machines | done, `fox_frame` / `fox_scene` |
 | ECS, physics, assets, UI, audio | phase 3 onward |
 
 ## Design in one screen
@@ -76,6 +79,7 @@ wireframe layer, `Esc` quits. Walk into a wall to feel the shake.
 | [PLAN.md](PLAN.md) | Roadmap, architecture, milestones, dependency list |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Every locked-in decision and why |
 | [docs/adr/](docs/adr/) | Architecture decision records: [three-phase loop](docs/adr/0001-three-phase-loop.md), [draw queue](docs/adr/0002-immediate-mode-draw-queue.md) |
+| [docs/MCP.md](docs/MCP.md) | The MCP bridge: tools, security model, capture contract |
 
 ## Requirements
 

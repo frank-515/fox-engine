@@ -43,9 +43,10 @@ func main() {
 	// the developer overlay last at 1000.
 	eng.Add(world, rd, newHUD(cam, rd, world), dd, debug.New())
 
-	// Optional screenshot hook, off unless FOX_SHOT is set.
-	if s := newShot(); s != nil {
-		eng.Add(s)
+	// Optional capture hook: writes frame.png + scene.json and exits, off
+	// unless FOX_CAPTURE is set. This is what the MCP server drives.
+	if c := newCapture(rd, cam, world); c != nil {
+		eng.Add(c)
 	}
 
 	if err := eng.Run(); err != nil {

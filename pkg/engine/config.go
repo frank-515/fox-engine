@@ -18,10 +18,13 @@ type Config struct {
 	TPS int
 	// FixedStep is the fixed logical step in seconds. Default 1/60.
 	FixedStep float64
-	// Resizable allows the user to resize the window. Default true.
-	Resizable bool
-	// Vsync enables vertical sync. Default true.
-	Vsync bool
+	// DisableResize locks the window to its initial size. Resizing is allowed
+	// by default; the negative flag exists because the zero value of a positive
+	// one would silently mean "off".
+	DisableResize bool
+	// DisableVsync turns off vertical sync. On by default: without it the loop
+	// runs thousands of frames per second and burns a core for nothing.
+	DisableVsync bool
 }
 
 // withDefaults fills in every zero value with a sane one.

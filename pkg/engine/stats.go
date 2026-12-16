@@ -25,9 +25,15 @@ type FrameStats struct {
 	cursor  int
 }
 
+// minSampleDelta is the smallest frame delta treated as real. Ebiten can call
+// Update several times within microseconds while it is starting up; folding
+// those into the smoothed estimate poisons it for hundreds of frames (a capture
+// once reported 247000 FPS). Nothing sane renders faster than 1000 FPS.
+const minSampleDelta = 1e-3
+
 // Record folds one frame's real delta into the FPS estimate and the curve.
 func (f *FrameStats) Record(rawDelta float64) {
-	if rawDelta <= 0 {
+	if rawDelta < minSampleDelta {
 		return
 	}
 	inst := 1.0 / rawDelta

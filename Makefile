@@ -3,6 +3,11 @@
 # Everything here runs on macOS with Go 1.25+. No CGO, no toolchain tricks.
 
 GO ?= go
+
+# Ebiten does not need cgo on macOS, and some Command Line Tools installs ship a
+# linker older than their SDK, which makes the cgo link fail with a tapi error.
+# Building with cgo off avoids that whole class of problem.
+export CGO_ENABLED ?= 0
 EXAMPLE ?= ./examples/topdown
 
 .PHONY: help
@@ -33,9 +38,13 @@ race: ## Run the full test suite with the race detector
 	$(GO) test -race ./...
 
 .PHONY: shot
-shot: ## Render one frame of the demo to dist/frame.png without opening a window
-	mkdir -p dist
-	FOX_SHOT=dist/frame.png FOX_SHOT_FRAME=45 $(GO) run $(EXAMPLE)
+shot: ## Render one frame + scene dump to dist/capture/ (no window interaction)
+	rm -rf dist/capture
+	FOX_CAPTURE=dist/capture FOX_CAPTURE_FRAME=45 $(GO) run $(EXAMPLE)
+
+.PHONY: mcp
+mcp: ## Run the MCP server on stdio (see docs/MCP.md)
+	$(GO) run ./cmd/fox-mcp
 
 .PHONY: vet
 vet: ## Run go vet

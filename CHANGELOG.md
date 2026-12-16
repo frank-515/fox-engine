@@ -4,6 +4,51 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.3.0-mcp] - 2026-12-16
+
+Phase 2.5 — the AI bridge. No engine feature is added here; instead the engine
+becomes something an AI assistant can develop against: read, edit, build, test,
+inspect git, and look at a real rendered frame.
+
+### Added
+- `cmd/fox-mcp` + `internal/mcpserver`: a hand-written Model Context Protocol
+  server (JSON-RPC 2.0 over newline-delimited stdio) with ten tools —
+  `fox_status`, `fox_tree`, `fox_read`, `fox_write`, `fox_grep`, `fox_go`,
+  `fox_git`, `fox_frame`, `fox_scene`, `fox_docs`. See `docs/MCP.md`.
+- `fox_frame` returns the framebuffer as an `image/png` content block, so a model
+  can see the game instead of guessing. `fox_scene` returns the same frame as
+  text: camera, renderer counters, timings and the resolved draw order.
+- `pkg/render`: `Sprite.Name` (debug label), `Renderer.TrackLastFrame` and
+  `Renderer.Snapshot()` returning `[]SpriteInfo` — plain data, JSON-serialisable,
+  off by default so a normal run allocates nothing extra.
+- `examples/topdown/capture.go` (`dev.capture`, priority 1200): `FOX_CAPTURE=<dir>`
+  plus `FOX_CAPTURE_FRAME=<n>` writes `frame.png` and `scene.json`, then exits.
+  Waits for one second of game clock before writing so the FPS figure is real.
+- `Makefile`: `mcp`, `shot`, `race` targets; `export CGO_ENABLED ?= 0`.
+- `docs/MCP.md`, `.mcp.json` project config, and tests for the protocol layer,
+  path confinement, every read-only tool and the capture summary.
+
+### Changed
+- `engine.Config`: `Resizable` / `Vsync` became `DisableResize` / `DisableVsync`,
+  so the zero value means "on". The old pair defaulted to off while the comments
+  claimed on, which left vsync disabled and spun the loop at six figures of FPS.
+- `FrameStats.Record` ignores deltas below 1 ms: Ebiten calls `Update` several
+  times within microseconds at startup, and folding those in poisoned the
+  smoothed estimate for hundreds of frames.
+- `examples/topdown/game.go` names its sprites (`fox`, `crate`, `moss`) so scene
+  dumps are readable.
+- `examples/topdown/shot.go` replaced by `capture.go`: one code path, two
+  artefacts, and a JSON contract instead of a bare PNG.
+
+### Notes
+- No new dependencies. The MCP protocol was written by hand rather than pulling
+  an SDK; the reasoning is in `docs/MCP.md`.
+- On this machine `CGO_ENABLED=0` is required: the Command Line Tools linker
+  rejects the macOS 27.2 SDK's `libresolv.tbd` (`tapi error: malformed file`).
+  Ebiten does not need cgo on macOS, so the Makefile exports it.
+- `internal/mcpserver` duplicates `sceneDump` as `sceneFile` on purpose: the
+  layering test forbids importing `examples/`. The JSON keys are the contract.
+
 ## [v0.2.0-render] - 2026-12-16
 
 Phase 2 — drawing correctly. 200+ sprites with per-frame depth sorting, a camera

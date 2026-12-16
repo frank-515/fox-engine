@@ -199,6 +199,7 @@ func (g *game) Draw(c *engine.Ctx, dst *ebiten.Image) {
 	// Layer -1: ground decals never occlude anything, whatever their y.
 	for _, p := range g.moss {
 		g.rd.Push(render.Sprite{
+			Name:   "moss",
 			Image:  g.mossImg,
 			Pos:    p,
 			Origin: core.V(8, 4),
@@ -209,6 +210,7 @@ func (g *game) Draw(c *engine.Ctx, dst *ebiten.Image) {
 	for i := range g.crates {
 		p := g.crates[i].pos
 		g.rd.Push(render.Sprite{
+			Name:  "crate",
 			Image: g.crateImg,
 			Pos:   p,
 			// The feet, not the top edge: that is what makes a sprite lower on
@@ -223,6 +225,7 @@ func (g *game) Draw(c *engine.Ctx, dst *ebiten.Image) {
 	fx := math.Round(g.ppx + (g.px-g.ppx)*a)
 	fy := math.Round(g.ppy + (g.py-g.ppy)*a)
 	g.rd.Push(render.Sprite{
+		Name:  "fox",
 		Image: g.foxImg,
 		Pos:   core.V(fx, fy),
 		SortY: fy + foxSize,
