@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/frank-515/fox-engine/internal/demos"
@@ -55,7 +56,11 @@ func TestMenuCursorWrapsBothWays(t *testing.T) {
 func TestMenuRowAtMatchesTheRowRect(t *testing.T) {
 	m := newMenuModel(demos.All())
 	for i := range m.rows {
-		r := rowRect(i)
+		// Walk the cursor there first: rows outside the viewport are clipped, and
+		// a click on a clipped row must not count.
+		m.cursor = i
+		m.scrollIntoView()
+		r := rowScreen(i, m.scroll)
 		mid := r.Min.Add(r.Max).Div(2)
 		if got := m.RowAt(mid.X, mid.Y); got != i {
 			t.Errorf("click at %v (middle of row %d) hit row %d", mid, i, got)
@@ -71,16 +76,38 @@ func TestMenuRowAtMatchesTheRowRect(t *testing.T) {
 	}
 }
 
-// Rows must fit in the window they are drawn in: a sixth demo would be the one
-// that pushes the last row under the help line, and nothing would say so.
-func TestMenuRowsFitInTheWindow(t *testing.T) {
-	last := rowRect(len(demos.All()) - 1)
-	if last.Max.Y > menuH-40 {
-		t.Fatalf("last row ends at y=%d, leaving no room for the help line in a %d-high window",
-			last.Max.Y, menuH)
+// The list scrolls, so the invariant is not "everything fits" but "what is drawn
+// fits, and the cursor is one of the rows that is drawn". The sixth demo is what
+// turned the old assert into this one.
+func TestMenuKeepsTheCursorInTheViewport(t *testing.T) {
+	if visibleRows() < 1 {
+		t.Fatalf("visibleRows() = %d: no room for a single row", visibleRows())
 	}
-	if last.Max.Y > menuH {
-		t.Fatalf("last row ends at y=%d, past the bottom of a %d-high window", last.Max.Y, menuH)
+	for _, n := range []int{1, visibleRows(), visibleRows() + 1, 40} {
+		rows := make([]demos.Demo, n)
+		for i := range rows {
+			rows[i] = demos.Demo{Name: fmt.Sprintf("d%d", i)}
+		}
+		m := newMenuModel(rows)
+		// Visit every row the way a player would, in both directions.
+		for k := 0; k < n*2; k++ {
+			m.Move(1)
+			top := rowScreen(m.cursor, m.scroll).Min.Y
+			bottom := rowScreen(m.cursor, m.scroll).Max.Y
+			if top < rowTop || bottom > listBottom {
+				t.Fatalf("%d rows, cursor %d, scroll %d: cursor row is at %d..%d, outside %d..%d",
+					n, m.cursor, m.scroll, top, bottom, rowTop, listBottom)
+			}
+		}
+		for k := 0; k < n*2; k++ {
+			m.Move(-1)
+			top := rowScreen(m.cursor, m.scroll).Min.Y
+			bottom := rowScreen(m.cursor, m.scroll).Max.Y
+			if top < rowTop || bottom > listBottom {
+				t.Fatalf("%d rows, cursor %d, scroll %d: cursor row is at %d..%d, outside %d..%d",
+					n, m.cursor, m.scroll, top, bottom, rowTop, listBottom)
+			}
+		}
 	}
 }
 

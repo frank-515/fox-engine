@@ -1,0 +1,793 @@
+package game
+
+// Ember Ring: the world, the room, the camera and the frame.
+//
+// The picture is a 3D room drawn by pkg/gfx3d, composited through a 2D light map
+// (pkg/light) and a bloom chain (pkg/render). Every actor is a billboard standing
+// in that room, so the light map multiplies them exactly like the floor — which
+// is the whole trick: darkness is not a filter over the game, it is the game.
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"log"
+	"math"
+
+	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/inpututil"
+	"github.com/hajimehoshi/ebiten/v2/vector"
+
+	"github.com/frank-515/fox-engine/internal/demohost"
+	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/gfx3d"
+	"github.com/frank-515/fox-engine/pkg/headless"
+	"github.com/frank-515/fox-engine/pkg/i18n"
+	"github.com/frank-515/fox-engine/pkg/input"
+	"github.com/frank-515/fox-engine/pkg/light"
+	"github.com/frank-515/fox-engine/pkg/render"
+)
+
+const (
+	viewW = 480
+	viewH = 270
+
+	camPitch = 0.92
+	camDist  = 9.6
+	camLead  = 0.55 // the camera looks a little ahead of the fox
+)
+
+// Options is what a host may ask of the arena.
+type Options struct {
+	FontPath      string
+	Deterministic bool
+	Devices       bool
+	Seed          uint64
+	// Auto lets the demo play itself, for captures and soak runs.
+	Auto bool
+}
+
+// World is one running arena.
+type World struct {
+	opts Options
+	eng  *engine.Engine
+	face *textFont
+
+	hall *gfx3d.World
+
+	texFloor, texStone, texEmber, texPool          *gfx3d.Texture
+	texFox, texBug, texHound, texGuard, texBossTex *gfx3d.Texture
+
+	room *render.Target
+	lit  *render.Target
+	lmap *light.Map
+	post *render.Chain
+
+	// actor slots: billboards that exist for the life of the room and are moved
+	// into place each frame. Rebuilding billboards every frame would allocate a
+	// few hundred objects a second for no picture at all.
+	slotFox   *gfx3d.Object
+	slotMobs  []*gfx3d.Object
+	slotFires []*gfx3d.Object
+	slotPools []*gfx3d.Object
+	slotShots []*gfx3d.Object
+
+	p        player
+	fires    []fire
+	shots    []shot
+	mobs     []*mob
+	sparks   []spark
+	braziers []brazier
+
+	rng    *lcg
+	clock  float64
+	wave   int
+	kills  int
+	state  int
+	stateT float64
+
+	hitstop float64
+	flash   float64
+	shake   float64
+	dark    bool
+	banner  string
+	bannerT float64
+
+	in      *input.Map
+	pause   *demohost.Pause
+	titleT  float64
+	camYaw  float64
+	camPos  core.Vec2
+	stats   gfx3d.Stats
+	frames  int
+	lights  int
+	blooms  int
+	capture bool
+
+	held    map[string]bool
+	prev    map[string]bool
+	pending map[string]bool
+
+	actions []string
+}
+
+// NewWorld builds the arena and its engine.
+func NewWorld(opts Options) (*World, error) {
+	if opts.FontPath == "" {
+		return nil, fmt.Errorf("ember: a font path is required")
+	}
+	font, err := loadFont(opts.FontPath)
+	if err != nil {
+		return nil, fmt.Errorf("ember: font: %w", err)
+	}
+
+	w := &World{
+		opts:    opts,
+		face:    font,
+		camYaw:  0,
+		in:      input.New(),
+		held:    map[string]bool{},
+		prev:    map[string]bool{},
+		pending: map[string]bool{},
+		actions: []string{
+			"move.up", "move.down", "move.left", "move.right",
+			"attack", "dash", "fire",
+		},
+	}
+
+	w.texFloor = floorTexture()
+	w.texStone = stoneTexture()
+	w.texEmber = emberTexture()
+	w.texPool = poolTexture()
+	w.texFox = foxTexture()
+	w.texBug = bugTexture()
+	w.texHound = houndTexture()
+	w.texGuard = guardTexture()
+	w.texBossTex = bossTexture()
+
+	w.bindInput()
+	w.buildRoom()
+
+	w.lit = render.NewTarget(viewW, viewH)
+	w.room = render.NewTarget(viewW, viewH)
+	w.lmap = light.NewMap(viewW/2, viewH/2, viewW, viewH)
+	w.post = render.Bloom(0.55, 3.0)
+
+	w.resetRun()
+
+	eng := engine.New(engine.Config{
+		Title:         "Fox Engine - Ember Ring",
+		Width:         viewW,
+		Height:        viewH,
+		Deterministic: opts.Deterministic,
+		NoQuitKey:     true,
+	})
+	eng.Add(&screenModule{w: w})
+	if !opts.Deterministic {
+		// The pause screen every demo shares: Escape, settings, controls, exit.
+		// A capture run does not get one, because it must not read the keyboard.
+		w.pause = demohost.NewPauseFor(eng, viewW, viewH, nil, nil, w.applyBindings)
+		eng.Add(w.pause)
+	}
+	w.eng = eng
+	return w, nil
+}
+
+// buildRoom places everything that never moves: the floor, the walls, the
+// pillars and the four standing braziers.
+func (w *World) buildRoom() {
+	hall := gfx3d.New()
+	w.hall = hall
+	// Low ambient: the room is dark on purpose. The lights below are the picture.
+	hall.Ambient = 0.30
+	hall.Light = gfx3d.V3(-0.35, -0.9, -0.5).Normalize()
+
+	hall.Add(&gfx3d.Object{
+		Name: "floor",
+		Mesh: gfx3d.Plane(19, 19, 9.5, 6),
+		Mat:  gfx3d.Material{Texture: w.texFloor},
+	})
+
+	// Walls: four slabs, high enough to catch a light and low enough to see over.
+	wallMat := gfx3d.Material{Texture: w.texStone}
+	const half = 9.0
+	hall.Add(&gfx3d.Object{Name: "wall.n", Mesh: gfx3d.Box(half*2+1, 5.0, 0.6), Mat: wallMat, Pos: gfx3d.V3(0, -0.8, -half)})
+	hall.Add(&gfx3d.Object{Name: "wall.s", Mesh: gfx3d.Box(half*2+1, 5.0, 0.6), Mat: wallMat, Pos: gfx3d.V3(0, -0.8, half)})
+	hall.Add(&gfx3d.Object{Name: "wall.w", Mesh: gfx3d.Box(0.6, 5.0, half*2+1), Mat: wallMat, Pos: gfx3d.V3(-half, -0.8, 0)})
+	hall.Add(&gfx3d.Object{Name: "wall.e", Mesh: gfx3d.Box(0.6, 5.0, half*2+1), Mat: wallMat, Pos: gfx3d.V3(half, -0.8, 0)})
+
+	// Pillars at the four corners and two mid-walls, tapered so the silhouette is
+	// not a stack of identical boxes.
+	for i, p := range [][2]float64{
+		{-7.2, -7.2}, {7.2, -7.2}, {-7.2, 7.2}, {7.2, 7.2}, {0, -8.0}, {0, 8.0},
+	} {
+		hall.Add(&gfx3d.Object{
+			Name:  fmt.Sprintf("pillar.%d", i),
+			Mesh:  gfx3d.Taper(1.1, 1.1, 0.8, 0.8, 3.2),
+			Mat:   wallMat,
+			Pos:   gfx3d.V3(p[0], 0, p[1]),
+			Scale: gfx3d.V3(1, -1, 1),
+		})
+	}
+
+	// Brazier stands: a squat box and a bowl, both stone. The flame is a billboard
+	// slot, because a brazier can be put out.
+	for i, p := range brazierSpots {
+		hall.Add(&gfx3d.Object{
+			Name: fmt.Sprintf("brazier.%d", i),
+			Mesh: gfx3d.Box(0.7, 0.55, 0.7),
+			Mat:  wallMat,
+			Pos:  gfx3d.V3(p.X, -0.28, p.Y),
+		})
+		hall.Add(&gfx3d.Object{
+			Name:  fmt.Sprintf("brazier.bowl.%d", i),
+			Mesh:  gfx3d.Taper(0.75, 0.75, 1.0, 1.0, 0.35),
+			Mat:   gfx3d.Material{Color: color.RGBA{52, 48, 46, 255}},
+			Pos:   gfx3d.V3(p.X, -0.55, p.Y),
+			Scale: gfx3d.V3(1, -1, 1),
+		})
+	}
+
+	// Actor slots. Hidden ones sit under the floor, out of the camera's way.
+	hide := gfx3d.V3(0, -40, 0)
+	w.slotFox = hall.AddBillboard("actor.fox", w.texFox, hide, gfx3d.V2(1.45, 1.45),
+		gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAlpha})
+	for i := 0; i < 16; i++ {
+		w.slotMobs = append(w.slotMobs, hall.AddBillboard(
+			fmt.Sprintf("actor.mob.%d", i), w.texBug, hide, gfx3d.V2(1, 1),
+			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAlpha}))
+	}
+	for i := 0; i < 8; i++ {
+		w.slotFires = append(w.slotFires, hall.AddBillboard(
+			fmt.Sprintf("fx.fire.%d", i), w.texEmber, hide, gfx3d.V2(1.6, 1.6),
+			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd}))
+		w.slotPools = append(w.slotPools, w.addPool(fmt.Sprintf("fx.pool.%d", i)))
+	}
+	for i := 0; i < 8; i++ {
+		w.slotShots = append(w.slotShots, hall.AddBillboard(
+			fmt.Sprintf("fx.shot.%d", i), w.texEmber, hide, gfx3d.V2(0.7, 0.7),
+			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd}))
+	}
+}
+
+// addPool puts a flat additive quad on the floor: the warm ellipse under a fire.
+// It is the cheapest light in the game and most of the look.
+func (w *World) addPool(name string) *gfx3d.Object {
+	d := 5.4
+	o := w.hall.Add(&gfx3d.Object{
+		Name: name,
+		Mesh: gfx3d.Quad(d, d),
+		Mat:  gfx3d.Material{Texture: w.texPool, Unlit: true, Blend: gfx3d.BlendAdd, DoubleSided: true},
+		Pos:  gfx3d.V3(0, -40, 0),
+		// A quad is built in the XY plane: rotate it down onto the floor.
+		Rot: gfx3d.V3(math.Pi/2, 0, 0),
+	})
+	return o
+}
+
+// camera is derived every frame from the player and the shake, so a replay of the
+// same frames has the same camera and the same picture.
+func (w *World) camera() gfx3d.Camera {
+	target := core.Vec2{
+		X: w.p.pos.X + w.p.face.X*camLead,
+		Y: w.p.pos.Y + w.p.face.Y*camLead,
+	}
+	// Shake is applied to the target, not the eye, so the parallax stays honest.
+	sh := w.shake
+	target.X += math.Sin(w.clock*61) * sh * 0.14
+	target.Y += math.Cos(w.clock*47) * sh * 0.12
+	return gfx3d.Orbit(gfx3d.V3(target.X, -0.2, target.Y), w.camYaw, camPitch, camDist)
+}
+
+// update runs one frame: input edges, then the simulation, then the lights.
+func (w *World) update(dt float64) {
+	if dt <= 0 {
+		dt = 1.0 / 60.0
+	}
+	if w.pause != nil && w.pause.Paused() {
+		return
+	}
+	if w.opts.Auto {
+		w.autoPlay(dt)
+	}
+
+	// Hitstop: the simulation slows to a crawl for a few frames, the effects keep
+	// running. This is the single cheapest thing that makes a hit feel like a hit.
+	scale := 1.0
+	if w.hitstop > 0 {
+		w.hitstop -= dt
+		scale = 0.12
+	}
+	if w.state == stateTitle {
+		// The title is a gate, not a screen: the room is already built behind it,
+		// so pressing start drops the player into the arena with no load.
+		w.titleT += dt
+		if w.pressed("start") || w.pressed("attack") || w.pressed("fire") {
+			w.state = statePlay
+			w.stateT = 0
+			w.clock = 0
+			w.say(i18n.T("ember.controls"), 4.0)
+		}
+	} else {
+		w.stepSim(dt * scale)
+	}
+
+	// Edges are consumed by exactly one frame.
+	for k := range w.pending {
+		w.pending[k] = false
+	}
+	w.prev = make(map[string]bool, len(w.held))
+	for k, v := range w.held {
+		w.prev[k] = v
+	}
+	w.lightFrame()
+}
+
+// emberTable is this game's bindings. It starts from the shared table so the
+// movement rows are the same four actions every demo uses, then names the three
+// keys the arena needs and the pad buttons that mirror them.
+func emberTable() input.Table {
+	t := input.DefaultTable()
+	t.Keys["attack"] = []string{"J", "Z"}
+	t.Keys["dash"] = []string{"K", "X"}
+	t.Keys["fire"] = []string{"L", "Space"}
+	t.Buttons["attack"] = []string{"X"}
+	t.Buttons["dash"] = []string{"B"}
+	t.Buttons["fire"] = []string{"A"}
+	return t
+}
+
+// bindInput installs the player's saved bindings over the defaults.
+func (w *World) bindInput() { w.applyBindings(demohost.Live().Bindings) }
+
+// applyBindings is what the controls page calls when a key changes.
+func (w *World) applyBindings(m map[string][]string) { w.in.ApplyTable(emberTable().With(m)) }
+
+// pressed reports a key that went down this frame; down reports a held key.
+func (w *World) pressed(a string) bool { return w.held[a] && !w.prev[a] }
+func (w *World) down(a string) bool    { return w.held[a] }
+
+// autoPlay is the capture/soak driver: it walks to the nearest mob, throws fire
+// when it is dark and swings when it is close. Not an AI worth shipping — just a
+// player that never stops, so a 3000-frame soak is a real fight.
+func (w *World) autoPlay(dt float64) {
+	w.held["attack"] = false
+	var target *mob
+	best := 1e9
+	for _, m := range w.mobs {
+		if m.dead {
+			continue
+		}
+		if d := dist(m.pos, w.p.pos); d < best {
+			best, target = d, m
+		}
+	}
+	dir := core.Vec2{X: 0, Y: 1}
+	if target != nil {
+		dir = norm(sub(target.pos, w.p.pos))
+	}
+	w.held["move.left"] = dir.X < -0.35
+	w.held["move.right"] = dir.X > 0.35
+	w.held["move.up"] = dir.Y > 0.35
+	w.held["move.down"] = dir.Y < -0.35
+	if target != nil && best > 2.2 && w.lightAt(w.p.pos) < 0.2 && w.clock > 0.4 {
+		// Throw toward the target, not where we are facing, roughly every second.
+		if math.Mod(w.clock, 1.0) < dt*1.2 {
+			w.p.face = dir
+			w.held["fire"] = true
+		} else {
+			w.held["fire"] = false
+		}
+	} else {
+		w.held["fire"] = false
+	}
+	w.held["attack"] = target != nil && best < 1.9
+	w.held["dash"] = false
+}
+
+// lightFrame rebuilds both light systems for this frame: the 3D point lights that
+// the rasteriser shades with, and the 2D map that multiplies the finished frame.
+func (w *World) lightFrame() {
+	cam := w.camera()
+	aspect := float64(viewW) / float64(viewH)
+	vp := cam.ViewProj(aspect)
+	toScreen := func(p core.Vec2) (float64, float64) {
+		v := vp.MulPoint(gfx3d.V3(p.X, 0, p.Y))
+		if v.W == 0 {
+			return -1, -1
+		}
+		nx, ny := v.X/v.W, v.Y/v.W
+		return (nx + 1) * 0.5 * viewW, (1 - ny) * 0.5 * viewH
+	}
+
+	w.lmap.Clear()
+
+	// The player carries a small, cold light: enough to see your own feet, not
+	// enough to fight by.
+	sx, sy := toScreen(w.p.pos)
+	w.lmap.Add(light.Light{
+		Kind: light.Point, X: sx, Y: sy, Radius: 62, Intensity: 0.55,
+		Color: [3]float32{0.72, 0.78, 1.0},
+	})
+
+	// 3D lights, rebuilt from scratch: a brazier that goes out takes its light
+	// with it, and a fire in the air lights nothing until it lands.
+	lights := make([]gfx3d.PointLight, 0, 8)
+	for _, b := range w.braziers {
+		if !b.lit {
+			continue
+		}
+		lights = append(lights, gfx3d.PointLight{
+			Pos:    gfx3d.V3(b.pos.X, -1.1, b.pos.Y),
+			Color:  color.RGBA{255, 168, 96, 255},
+			Radius: 7.0, Intensity: 2.0,
+		})
+		bx, by := toScreen(b.pos)
+		w.lmap.Add(light.Light{
+			Kind: light.Point, X: bx, Y: by, Radius: 150, Intensity: 1.15,
+			Color: [3]float32{1.0, 0.68, 0.40},
+		})
+	}
+	for _, f := range w.fires {
+		if f.life <= 0 {
+			continue
+		}
+		// A fire flickers: the phase is a function of its age, so a replay agrees.
+		flick := 1.0 + 0.10*math.Sin(f.age*17.0)
+		lights = append(lights, gfx3d.PointLight{
+			Pos:    gfx3d.V3(f.pos.X, -0.7, f.pos.Y),
+			Color:  color.RGBA{255, 140, 60, 255},
+			Radius: 6.4, Intensity: 2.1 * flick,
+		})
+		fx, fy := toScreen(f.pos)
+		w.lmap.Add(light.Light{
+			Kind: light.Point, X: fx, Y: fy, Radius: 148 * flick, Intensity: 1.25,
+			Color: [3]float32{1.0, 0.62, 0.30},
+		})
+	}
+	w.hall.Lights = lights
+	w.lights = len(lights)
+
+	if err := w.lmap.Draw(); err != nil {
+		log.Printf("ember: light map: %v", err)
+	}
+}
+
+// place moves a billboard into the world, or hides it under the floor.
+func place(o *gfx3d.Object, p core.Vec2, y float64, visible bool) {
+	if !visible {
+		o.Pos = gfx3d.V3(0, -40, 0)
+		return
+	}
+	o.Pos = gfx3d.V3(p.X, y, p.Y)
+}
+
+// syncActors pushes the simulation into the billboard slots.
+func (w *World) syncActors() {
+	place(w.slotFox, w.p.pos, -0.62, true)
+
+	for i, s := range w.slotMobs {
+		if i < len(w.mobs) && !w.mobs[i].dead {
+			m := w.mobs[i]
+			size := 1.0
+			switch m.kind {
+			case kindBug:
+				size = 1.15
+			case kindHound:
+				size = 1.55
+			case kindGuard:
+				size = 1.75
+			case kindBoss:
+				size = 2.7
+			}
+			s.Mat.Texture = w.mobTexture(m.kind)
+			// A hop is drawn up off the floor; a wind-up swells the shape. These
+			// are the two tells the player has to read in the dark.
+			y := -0.55
+			if m.charge > 0 {
+				y = -1.05
+				size *= 1.1
+			} else if m.tele > 0 {
+				size *= 1.0 + 0.18*(1-m.tele/0.4)
+			}
+			s.Scale = gfx3d.V3(size, size, 1)
+			// A hit flashes the actor white for a few frames. The tint is the whole
+			// damage feedback on the model side; the sparks are the other half.
+			if m.flash > 0 || m.tele > 0 {
+				s.Mat.Color = color.RGBA{255, 240, 220, 255}
+			} else {
+				s.Mat.Color = color.RGBA{255, 255, 255, 255}
+			}
+			place(s, m.pos, y, true)
+		} else {
+			place(s, core.Vec2{}, 0, false)
+		}
+	}
+
+	for i, s := range w.slotFires {
+		if i < len(w.fires) {
+			f := w.fires[i]
+			// The last second of a fire's life is it shrinking, not blinking.
+			k := math.Min(1, f.life/1.0)
+			size := (1.5 + 0.25*math.Sin(f.age*9)) * (0.55 + 0.45*k)
+			s.Scale = gfx3d.V3(size, size, 1)
+			place(s, f.pos, -0.62, true)
+			place(w.slotPools[i], f.pos, -0.06, true)
+		} else {
+			place(s, core.Vec2{}, 0, false)
+			place(w.slotPools[i], core.Vec2{}, 0, false)
+		}
+	}
+	// Brazier flames ride the same slots after the thrown fires.
+	for i := range w.braziers {
+		slot := len(w.fires) + i
+		if slot >= len(w.slotFires) {
+			break
+		}
+		b := w.braziers[i]
+		if b.lit {
+			size := 1.25 + 0.16*math.Sin(w.clock*8+float64(i))
+			w.slotFires[slot].Scale = gfx3d.V3(size, size, 1)
+			place(w.slotFires[slot], b.pos, -1.05, true)
+			place(w.slotPools[slot], b.pos, -0.06, true)
+		} else {
+			place(w.slotFires[slot], core.Vec2{}, 0, false)
+			place(w.slotPools[slot], core.Vec2{}, 0, false)
+		}
+	}
+
+	for i, s := range w.slotShots {
+		if i < len(w.shots) {
+			sh := w.shots[i]
+			col := color.RGBA{255, 255, 255, 255}
+			if sh.hostile {
+				col = color.RGBA{170, 210, 255, 255}
+			}
+			s.Mat.Color = col
+			place(s, sh.pos, -0.75, true)
+		} else {
+			place(s, core.Vec2{}, 0, false)
+		}
+	}
+}
+
+func (w *World) mobTexture(kind int) *gfx3d.Texture {
+	switch kind {
+	case kindHound:
+		return w.texHound
+	case kindGuard:
+		return w.texGuard
+	case kindBoss:
+		return w.texBossTex
+	}
+	return w.texBug
+}
+
+// Name identifies the demo in the protocol.
+func (w *World) Name() string { return "ember" }
+
+// Size is the logical canvas.
+func (w *World) Size() (int, int) { return viewW, viewH }
+
+// Advance steps the engine and draws one frame.
+func (w *World) Advance(dt float64) (int, error) {
+	steps, err := w.eng.Step(dt)
+	if err != nil {
+		return steps, err
+	}
+	if w.eng.Render() == nil {
+		return steps, fmt.Errorf("ember: render failed: %w", w.eng.Err())
+	}
+	w.frames++
+	return steps, nil
+}
+
+// Buffer is the canvas the last Advance drew into.
+func (w *World) Buffer() *ebiten.Image { return w.eng.Buffer() }
+
+// Close releases the engine.
+func (w *World) Close() error { return w.eng.Close() }
+
+// Freeze stops the world for a capture.
+func (w *World) Freeze() { w.eng.Freeze() }
+
+// Reset puts the run back to the first frame.
+func (w *World) Reset() error {
+	w.resetRun()
+	w.frames = 0
+	return nil
+}
+
+// Run opens the window.
+func (w *World) Run() error { return w.eng.Run() }
+
+// Add registers extra modules (capture hooks, the keys page).
+func (w *World) Add(modules ...engine.Module) { w.eng.Add(modules...) }
+
+// SetAction presses or releases one action, for the headless protocol.
+func (w *World) SetAction(name string, down bool) error {
+	for _, a := range w.actions {
+		if a == name {
+			w.held[a] = down
+			return nil
+		}
+	}
+	return fmt.Errorf("ember: unknown action %q (have %v)", name, w.actions)
+}
+
+// Actions lists what SetAction accepts.
+func (w *World) Actions() []string { return append([]string(nil), w.actions...) }
+
+// Sprites is the actor list for tools: position on the floor, in world units.
+func (w *World) Sprites() []headless.Sprite {
+	out := make([]headless.Sprite, 0, len(w.mobs)+1)
+	add := func(name string, p core.Vec2, layer int) {
+		out = append(out, headless.Sprite{Name: name, Layer: layer, Pos: [2]float64{p.X, p.Y},
+			Bounds: [4]float64{p.X - 0.5, p.Y - 0.5, p.X + 0.5, p.Y + 0.5}})
+	}
+	add("fox", w.p.pos, 1)
+	for i, m := range w.mobs {
+		if m.dead {
+			continue
+		}
+		add(fmt.Sprintf("mob.%d", i), m.pos, 1)
+	}
+	return out
+}
+
+// SnapshotDoc is the scene document tools read. Field names are a promise; the
+// schema test next to this file pins them.
+type SnapshotDoc struct {
+	State   string  `json:"state"`
+	Wave    int     `json:"wave"`
+	WaveAt  float64 `json:"waveAt"`
+	HP      int     `json:"hp"`
+	Charges int     `json:"charges"`
+	Fires   int     `json:"fires"`
+	Mobs    int     `json:"mobs"`
+	Kills   int     `json:"kills"`
+	Clock   float64 `json:"clock"`
+	PlayerX float64 `json:"px"`
+	PlayerZ float64 `json:"pz"`
+	Objects int     `json:"objects"`
+	Tris    int     `json:"tris"`
+	Drawn   int     `json:"drawn"`
+	Lights  int     `json:"lights"`
+	Frame   int     `json:"frame"`
+	Dark    bool    `json:"dark"`
+	Banner  string  `json:"banner"`
+}
+
+// SnapshotKeys is the promise, sorted.
+var SnapshotKeys = []string{
+	"banner", "charges", "clock", "dark", "drawn", "fires", "frame", "hp",
+	"kills", "lights", "mobs", "objects", "px", "pz", "state", "tris", "wave",
+	"waveAt",
+}
+
+// Snapshot returns the frame's state.
+func (w *World) Snapshot() (any, error) {
+	state := "playing"
+	switch w.state {
+	case stateDead:
+		state = "dead"
+	case stateWon:
+		state = "won"
+	}
+	waveAt := 0.0
+	if w.wave >= 0 && w.wave < len(waves) {
+		waveAt = waves[w.wave].at
+	}
+	live := 0
+	for _, m := range w.mobs {
+		if !m.dead {
+			live++
+		}
+	}
+	return SnapshotDoc{
+		State: state, Wave: w.wave, WaveAt: round3(waveAt),
+		HP: w.p.hp, Charges: w.p.charges, Fires: len(w.fires), Mobs: live,
+		Kills: w.kills, Clock: round3(w.clock),
+		PlayerX: round3(w.p.pos.X), PlayerZ: round3(w.p.pos.Y),
+		Objects: w.hall.Count(), Tris: w.stats.Tris, Drawn: w.stats.Drawn,
+		Lights: w.lights, Frame: w.frames, Dark: w.dark, Banner: w.banner,
+	}, nil
+}
+
+func round3(v float64) float64 { return math.Round(v*1000) / 1000 }
+
+// ---------------------------------------------------------------------------
+// engine module
+
+type screenModule struct{ w *World }
+
+func (m *screenModule) Name() string  { return "ember.screen" }
+func (m *screenModule) Priority() int { return 0 }
+
+func (m *screenModule) Init(*engine.Ctx) error { return nil }
+
+func (m *screenModule) Update(c *engine.Ctx) {
+	w := m.w
+	dt := c.Clock.DeltaTime
+	if dt <= 0 {
+		dt = c.Clock.FixedStep
+	}
+	if w.opts.Devices {
+		w.readDevices()
+	}
+	w.update(dt)
+}
+
+// readDevices maps the real keyboard onto the action names once, so the window
+// path and the headless path drive the same map.
+func (w *World) readDevices() {
+	// One map, not seven key checks: the pad, the dead zone and the player's
+	// rebinding all live in pkg/input, and this game only reads actions.
+	w.in.Update()
+	for _, a := range []string{"move.up", "move.down", "move.left", "move.right", "attack", "dash", "fire"} {
+		w.held[a] = w.in.Pressed(input.Action(a))
+	}
+	// "Start" is not one of the table's actions: it belongs to the title, and a
+	// rebindable row for it would show up in every other demo's controls page.
+	w.held["start"] = inpututil.IsKeyJustPressed(ebiten.KeyEnter) ||
+		inpututil.IsKeyJustPressed(ebiten.KeyNumpadEnter) ||
+		w.in.JustPressed("attack")
+}
+
+func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
+	w := m.w
+	dst.Fill(color.RGBA{10, 9, 12, 255})
+
+	w.syncActors()
+	w.stats = w.hall.Draw(w.room.Image(), image.Rect(0, 0, viewW, viewH), w.camera())
+
+	// Composite: the room, multiplied by the light map, then the bloom pass. The
+	// composite writes a second image because the shader reads the room (D-372).
+	ambient := float32(0.34)
+	if w.dark {
+		ambient = 0.10
+	}
+	src := w.room.Image()
+	if err := light.Composite(w.lit.Image(), src, w.lmap.Image(), ambient); err == nil {
+		src = w.lit.Image()
+	}
+	dst.DrawImage(src, nil)
+	w.post.Apply(dst, src, viewW, viewH)
+	w.blooms++
+
+	w.drawSparks(dst)
+	w.drawHUD(dst)
+	if w.state == stateTitle {
+		w.drawTitle(dst)
+	}
+
+	if w.flash > 0 {
+		// vector, not Fill: Image.Fill ignores alpha and would replace the frame.
+		a := uint8(math.Min(1, w.flash) * 22)
+		vector.DrawFilledRect(dst, 0, 0, viewW, viewH, color.RGBA{200, 40, 30, a}, false)
+	}
+}
+
+// drawSparks projects each spark and draws it as a dot. A spark is two pixels and
+// half a frame of life; a sprite per spark would cost more than the whole room.
+func (w *World) drawSparks(dst *ebiten.Image) {
+	if len(w.sparks) == 0 {
+		return
+	}
+	cam := w.camera()
+	vp := cam.ViewProj(float64(viewW) / float64(viewH))
+	for _, s := range w.sparks {
+		v := vp.MulPoint(gfx3d.V3(s.pos.X, -0.5, s.pos.Y))
+		if v.W == 0 {
+			continue
+		}
+		x := (v.X/v.W + 1) * 0.5 * viewW
+		y := (1 - v.Y/v.W) * 0.5 * viewH
+		a := s.life / s.max
+		c := s.col
+		c.A = uint8(255 * math.Min(1, a))
+		r := s.size * (0.6 + 0.8*a)
+		drawDot(dst, x, y, r, c)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"os"
 
 	"github.com/frank-515/fox-engine/examples/diorama/game"
+	ember "github.com/frank-515/fox-engine/examples/ember/game"
 	enchant "github.com/frank-515/fox-engine/examples/enchant/game"
 	platformer "github.com/frank-515/fox-engine/examples/platformer/game"
 	topdown "github.com/frank-515/fox-engine/examples/topdown/game"
@@ -167,6 +168,22 @@ var registry = []Demo{
 			return demohost.New(w), nil
 		},
 	},
+	{
+		Name:    "ember",
+		Dir:     "./examples/ember",
+		Summary: "arena: a fox, a dagger, four fires, a 3D room that goes dark",
+		Build: func(o Options) (headless.World, error) {
+			w, err := ember.NewWorld(ember.Options{
+				FontPath:      FontPixel,
+				Deterministic: true,
+				Auto:          o.Auto,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return demohost.New(w), nil
+		},
+	},
 	// fox-new:end
 }
 
@@ -230,6 +247,12 @@ var Deterministic = []string{"FOX_DET=1", "FOX_DEBUG=0", "FOX_HUD=0"}
 
 // shots is the baseline table. Adding a demo with a picture means adding a row.
 var shots = []Shot{
+	// Ember Ring: the fight the room was built for, and the second wave where the
+	// hounds arrive — the two frames that show light is a resource, not a filter.
+	{Name: "ember", Dir: "./examples/ember", Frame: 200,
+		Env: []string{"FOX_DET=1", "FOX_AUTO_BOOL=1"}},
+	{Name: "ember-hounds", Dir: "./examples/ember", Frame: 2100,
+		Env: []string{"FOX_DET=1", "FOX_AUTO_BOOL=1"}},
 	{Name: "topdown", Dir: "./examples/topdown", Frame: 70,
 		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run")},
 	{Name: "platformer", Dir: "./examples/platformer", Frame: 200, Env: []string{"FOX_AUTO=run"}},

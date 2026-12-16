@@ -1,0 +1,841 @@
+package game
+
+// Simulation for Ember Ring: the player, the fire, four kinds of enemy and the
+// five encounters. Everything here is a pure function of (dt, input) — no global
+// rand, no time.Now — so a seed plus an input log is the whole game state.
+
+import (
+	"image/color"
+	"math"
+
+	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/i18n"
+)
+
+// arenaHalf is how far from the origin an actor may stand. The walls sit a
+// little further out, so nobody clips through the stone.
+const arenaHalf = 7.4
+
+// states
+const (
+	stateTitle = iota
+	statePlay
+	stateDead
+	stateWon
+)
+
+// enemy kinds
+const (
+	kindBug = iota
+	kindHound
+	kindGuard
+	kindBoss
+)
+
+// player verbs and their numbers. The feel of the game is these numbers, so they
+// live in one block instead of being sprinkled through the update.
+const (
+	playerSpeed   = 3.3
+	playerHP      = 6
+	dashSpeed     = 9.0
+	dashTime      = 0.16
+	dashCool      = 0.42
+	dashInvuln    = 0.20
+	atkWindup     = 0.10
+	atkActive     = 0.13
+	atkReach      = 1.85
+	atkArc        = 1.45 // radians either side of the facing
+	atkDamage     = 3
+	atkKnock      = 4.2
+	fireCount     = 4
+	fireRecharge  = 2.3
+	fireLife      = 9.0
+	fireRadius    = 2.7
+	fireBurn      = 2.4 // hp per second inside the fire
+	shotSpeed     = 8.4
+	shotTravel    = 0.62
+	hurtInvuln    = 0.55
+	retryDelay    = 1.25
+	bossSnuffCD   = 5.6
+	bossChargeCD  = 3.4
+	bossChargeDur = 0.42
+	bossChargeSpd = 6.2
+)
+
+type player struct {
+	pos     core.Vec2
+	face    core.Vec2
+	hp      int
+	charges int
+	chargeT float64
+	dashT   float64
+	dashCD  float64
+	atkT    float64
+	atkWind float64
+	atkHit  bool
+	invuln  float64
+	hurtT   float64
+}
+
+type fire struct {
+	pos  core.Vec2
+	life float64
+	age  float64
+}
+
+// brazier is a standing fire the arena owns: the boss can put it out, and it
+// relights on its own, so the fight has a floor to fall back to.
+type brazier struct {
+	pos   core.Vec2
+	lit   bool
+	relit float64
+}
+
+type shot struct {
+	pos     core.Vec2
+	vel     core.Vec2
+	life    float64
+	hostile bool
+}
+
+type mob struct {
+	kind   int
+	pos    core.Vec2
+	vel    core.Vec2
+	hp     int
+	maxHP  int
+	cool   float64
+	stun   float64
+	tele   float64
+	charge float64
+	snuff  float64
+	burst  float64
+	phase  int
+	dead   bool
+	flash  float64
+	side   float64 // -1 or +1: the way this one circles, so a pack fans out
+}
+
+type spark struct {
+	pos  core.Vec2
+	vel  core.Vec2
+	life float64
+	max  float64
+	size float64
+	col  color.RGBA
+}
+
+// waveDef is one encounter. at is seconds from the start of the run.
+type waveDef struct {
+	at     float64
+	bugs   int
+	hounds int
+	guards int
+	boss   bool
+}
+
+var waves = []waveDef{
+	{at: 0.5, bugs: 3},
+	{at: 32, bugs: 3, hounds: 2},
+	{at: 88, hounds: 5},
+	{at: 146, guards: 2},
+	{at: 205, boss: true},
+}
+
+// lightAt is how brightly a point is lit, 0..1. Gameplay reads it: bugs stiffen
+// in light, hounds lose their nerve, and the boss prefers the dark.
+func (w *World) lightAt(p core.Vec2) float64 {
+	best := 0.0
+	for _, f := range w.fires {
+		if f.life <= 0 {
+			continue
+		}
+		d := dist(p, f.pos)
+		if d < fireRadius {
+			best = math.Max(best, 1-d/fireRadius)
+		}
+	}
+	for _, b := range w.braziers {
+		if !b.lit {
+			continue
+		}
+		d := dist(p, b.pos)
+		if d < fireRadius*1.1 {
+			best = math.Max(best, 1-d/(fireRadius*1.1))
+		}
+	}
+	return best
+}
+
+func dist(a, b core.Vec2) float64 {
+	dx, dy := a.X-b.X, a.Y-b.Y
+	return math.Hypot(dx, dy)
+}
+
+func sub(a, b core.Vec2) core.Vec2 { return core.Vec2{X: a.X - b.X, Y: a.Y - b.Y} }
+func add(a, b core.Vec2) core.Vec2 { return core.Vec2{X: a.X + b.X, Y: a.Y + b.Y} }
+func mul(a core.Vec2, s float64) core.Vec2 {
+	return core.Vec2{X: a.X * s, Y: a.Y * s}
+}
+func norm(a core.Vec2) core.Vec2 {
+	l := math.Hypot(a.X, a.Y)
+	if l < 1e-6 {
+		return core.Vec2{X: 0, Y: 1}
+	}
+	return core.Vec2{X: a.X / l, Y: a.Y / l}
+}
+func clampArena(p core.Vec2) core.Vec2 {
+	if p.X > arenaHalf {
+		p.X = arenaHalf
+	}
+	if p.X < -arenaHalf {
+		p.X = -arenaHalf
+	}
+	if p.Y > arenaHalf {
+		p.Y = arenaHalf
+	}
+	if p.Y < -arenaHalf {
+		p.Y = -arenaHalf
+	}
+	return p
+}
+
+// lcg is the game's only source of randomness: a 64-bit linear congruential
+// generator, seeded per run. math/rand would work too, but a generator this
+// small makes "same seed, same run" a property of the source, not of a version.
+type lcg struct{ s uint64 }
+
+func newLCG(seed uint64) *lcg { return &lcg{s: seed*6364136223846793005 + 1442695040888963407} }
+
+func (r *lcg) next() uint64 {
+	r.s = r.s*6364136223846793005 + 1442695040888963407
+	return r.s >> 17
+}
+
+func (r *lcg) float() float64 { return float64(r.next()%1_000_000) / 1_000_000 }
+
+func (r *lcg) rangeF(a, b float64) float64 { return a + (b-a)*r.float() }
+
+// resetRun puts the run back to frame zero: used by Reset and by "retry".
+func (w *World) resetRun() {
+	w.p = player{
+		pos:     core.Vec2{},
+		face:    core.Vec2{X: 0, Y: 1},
+		hp:      playerHP,
+		charges: fireCount,
+	}
+	w.fires = w.fires[:0]
+	w.shots = w.shots[:0]
+	w.mobs = w.mobs[:0]
+	w.sparks = w.sparks[:0]
+	w.braziers = w.braziers[:0]
+	for _, p := range brazierSpots {
+		w.braziers = append(w.braziers, brazier{pos: p, lit: true})
+	}
+	w.wave = -1
+	w.clock = 0
+	// Auto and capture runs skip the title: a harness should photograph the fight,
+	// not a menu.
+	if w.opts.Auto || w.opts.Deterministic {
+		w.state = statePlay
+	} else {
+		w.state = stateTitle
+	}
+	w.stateT = 0
+	w.kills = 0
+	w.hitstop = 0
+	w.flash = 0
+	w.shake = 0
+	w.banner = ""
+	w.bannerT = 0
+	w.rng = newLCG(w.opts.Seed)
+	if w.state == statePlay {
+		w.say(i18n.T("ember.controls"), 4.0)
+	}
+}
+
+// Six braziers: four corners and two on the long axis. The two in the middle are
+// what keep a fight in the centre of the room readable; the corners are the ones
+// the boss takes away.
+var brazierSpots = []core.Vec2{
+	{X: -6.4, Y: -6.4},
+	{X: 6.4, Y: -6.4},
+	{X: -6.4, Y: 6.4},
+	{X: 6.4, Y: 6.4},
+	{X: 0, Y: -5.6},
+	{X: 0, Y: 5.6},
+}
+
+// say raises a banner: the tutorial line, the wave title, the death line.
+func (w *World) say(text string, seconds float64) {
+	w.banner = text
+	w.bannerT = seconds
+}
+
+// stepSim advances the world by dt, which the player loop has already scaled by
+// hitstop. It returns nothing: the state lives on the World.
+func (w *World) stepSim(dt float64) {
+	w.clock += dt
+	w.bannerT = math.Max(0, w.bannerT-dt)
+	w.flash = math.Max(0, w.flash-dt*3)
+	w.shake = math.Max(0, w.shake-dt*22)
+
+	if w.state == stateDead {
+		w.stateT += dt
+		if w.stateT >= retryDelay {
+			w.retryWave()
+		}
+		w.stepSparks(dt)
+		return
+	}
+	if w.state == stateWon {
+		w.stateT += dt
+		w.stepSparks(dt)
+		return
+	}
+
+	w.stepPlayer(dt)
+	w.stepFires(dt)
+	w.stepShots(dt)
+	w.stepMobs(dt)
+	w.stepSparks(dt)
+	w.stepWaves()
+}
+
+func (w *World) stepPlayer(dt float64) {
+	p := &w.p
+	p.invuln = math.Max(0, p.invuln-dt)
+	p.hurtT = math.Max(0, p.hurtT-dt)
+	p.dashCD = math.Max(0, p.dashCD-dt)
+	p.dashT = math.Max(0, p.dashT-dt)
+	p.atkT = math.Max(0, p.atkT-dt)
+	p.atkWind = math.Max(0, p.atkWind-dt)
+
+	// Recharge: one charge at a time, so a player who throws everything is out of
+	// light for a while. That is the cost of the double resource.
+	if p.charges < fireCount {
+		p.chargeT += dt
+		if p.chargeT >= fireRecharge {
+			p.chargeT = 0
+			p.charges++
+		}
+	}
+
+	var move core.Vec2
+	if w.down("move.left") {
+		move.X--
+	}
+	if w.down("move.right") {
+		move.X++
+	}
+	if w.down("move.up") {
+		move.Y++
+	}
+	if w.down("move.down") {
+		move.Y--
+	}
+	if move.X != 0 || move.Y != 0 {
+		move = norm(move)
+		p.face = move
+	}
+
+	if p.dashT > 0 {
+		p.pos = clampArena(add(p.pos, mul(p.face, dashSpeed*dt)))
+	} else if move.X != 0 || move.Y != 0 {
+		p.pos = clampArena(add(p.pos, mul(move, playerSpeed*dt)))
+	}
+
+	if w.pressed("act.dash") && p.dashCD <= 0 {
+		p.dashT = dashTime
+		p.dashCD = dashCool
+		p.invuln = dashInvuln
+	}
+
+	if w.pressed("act.attack") && p.atkT <= 0 && p.atkWind <= 0 {
+		p.atkWind = atkWindup
+		p.atkT = atkWindup + atkActive
+		p.atkHit = false
+		w.slashAt(p.atkT - atkActive)
+	}
+
+	if w.pressed("act.fire") && p.charges > 0 {
+		p.charges--
+		p.chargeT = 0
+		dir := p.face
+		w.shots = append(w.shots, shot{
+			pos:  add(p.pos, mul(dir, 0.7)),
+			vel:  mul(dir, shotSpeed),
+			life: shotTravel,
+		})
+	}
+}
+
+// slashAt runs the dagger once, at the moment the swing becomes active: an arc
+// in front of the player, damage, knockback and the whole hit package.
+func (w *World) slashAt(float64) {
+	// The swing is one instant, not a sweep: a 0.13s window at this speed is a few
+	// pixels of travel, and resolving it once is what keeps it deterministic.
+	w.resolveSlash()
+}
+
+// resolveSlash hits every mob inside the arc.
+func (w *World) resolveSlash() {
+	hit := false
+	for _, m := range w.mobs {
+		if m.dead {
+			continue
+		}
+		d := sub(m.pos, w.p.pos)
+		dd := math.Hypot(d.X, d.Y)
+		if dd > atkReach+0.6 {
+			continue
+		}
+		dir := norm(d)
+		dot := dir.X*w.p.face.X + dir.Y*w.p.face.Y
+		if dd > 0.001 && math.Acos(math.Max(-1, math.Min(1, dot))) > atkArc {
+			continue
+		}
+		w.damageMob(m, atkDamage, dir, atkKnock)
+		hit = true
+	}
+	if hit {
+		w.hitstop = 0.075
+		w.shake = math.Max(w.shake, 0.9)
+		w.flash = math.Max(w.flash, 0.25)
+	}
+}
+
+func (w *World) damageMob(m *mob, n int, dir core.Vec2, knock float64) {
+	m.hp -= n
+	m.flash = 0.12
+	m.vel = add(m.vel, mul(dir, knock))
+	if m.hp <= 0 && !m.dead {
+		m.dead = true
+		w.kills++
+		if m.kind == kindBoss {
+			w.state = stateWon
+			w.stateT = 0
+			w.say("灯灭了，你还站着。", 6)
+		}
+		for i := 0; i < 14; i++ {
+			a := w.rng.rangeF(0, math.Pi*2)
+			sp := w.rng.rangeF(1.5, 5.5)
+			w.sparks = append(w.sparks, spark{
+				pos:  m.pos,
+				vel:  core.Vec2{X: math.Cos(a) * sp, Y: math.Sin(a) * sp},
+				life: w.rng.rangeF(0.25, 0.6),
+				max:  0.6,
+				size: w.rng.rangeF(0.9, 2.1),
+				col:  colEmberMid,
+			})
+		}
+	}
+}
+
+func (w *World) stepFires(dt float64) {
+	alive := w.fires[:0]
+	for _, f := range w.fires {
+		f.life -= dt
+		f.age += dt
+		if f.life > 0 {
+			alive = append(alive, f)
+		}
+	}
+	w.fires = alive
+
+	for i := range w.braziers {
+		b := &w.braziers[i]
+		if !b.lit {
+			b.relit -= dt
+			if b.relit <= 0 {
+				b.lit = true
+			}
+		}
+	}
+
+	// Fire burns. Every mob inside takes damage over time and is slowed; this is
+	// the "light is also a weapon" half of the double resource.
+	for _, m := range w.mobs {
+		if m.dead {
+			continue
+		}
+		if w.lightAt(m.pos) > 0.35 {
+			m.stun = math.Max(m.stun, 0.10)
+			m.hp -= int(fireBurn * dt * 10)
+			if m.hp <= 0 && !m.dead {
+				m.dead = true
+				w.kills++
+			}
+		}
+	}
+}
+
+func (w *World) stepShots(dt float64) {
+	alive := w.shots[:0]
+	for _, s := range w.shots {
+		s.life -= dt
+		s.pos = add(s.pos, mul(s.vel, dt))
+
+		// The mirror guard turns a shot around. It is the one enemy that punishes
+		// "throw first, look later".
+		if !s.hostile {
+			for _, m := range w.mobs {
+				if m.dead || m.kind != kindGuard {
+					continue
+				}
+				if dist(m.pos, s.pos) < 1.5 {
+					s.vel = mul(s.vel, -0.85)
+					s.hostile = true
+					w.sparks = append(w.sparks, spark{pos: s.pos, life: 0.2, max: 0.2, size: 2.0, col: colMirror})
+					break
+				}
+			}
+		}
+
+		if s.life > 0 && math.Abs(s.pos.X) < arenaHalf+0.5 && math.Abs(s.pos.Y) < arenaHalf+0.5 {
+			alive = append(alive, s)
+			continue
+		}
+		// Landing.
+		if s.hostile {
+			if dist(s.pos, w.p.pos) < 1.9 {
+				w.hurtPlayer(2, norm(sub(w.p.pos, s.pos)))
+			}
+			continue
+		}
+		w.fires = append(w.fires, fire{pos: s.pos, life: fireLife})
+		if len(w.fires) > 6 {
+			w.fires = w.fires[1:]
+		}
+		for i := 0; i < 8; i++ {
+			a := w.rng.rangeF(0, math.Pi*2)
+			w.sparks = append(w.sparks, spark{
+				pos:  s.pos,
+				vel:  core.Vec2{X: math.Cos(a) * 2.2, Y: math.Sin(a) * 2.2},
+				life: 0.35, max: 0.35, size: 1.4, col: colEmberMid,
+			})
+		}
+	}
+	w.shots = alive
+}
+
+func (w *World) stepMobs(dt float64) {
+	for _, m := range w.mobs {
+		if m.dead {
+			continue
+		}
+		m.cool = math.Max(0, m.cool-dt)
+		m.stun = math.Max(0, m.stun-dt)
+		m.flash = math.Max(0, m.flash-dt)
+		lit := w.lightAt(m.pos)
+		toP := sub(w.p.pos, m.pos)
+		d := math.Hypot(toP.X, toP.Y)
+		dir := norm(toP)
+
+		// stand is how close a mob wants to be. Without it every enemy ends up
+		// inside the player's silhouette and a fight reads as an empty room.
+		stand := 1.35
+		speed := 0.0
+		switch m.kind {
+		case kindBug:
+			speed = 1.35
+			if lit > 0.3 {
+				m.stun = math.Max(m.stun, 0.35)
+			}
+			// The bug's only move: a telegraphed hop. It waits at the edge of
+			// your reach, gathers itself, then throws itself at you.
+			if m.tele > 0 {
+				m.tele -= dt
+				speed = 0
+				if m.tele <= 0 {
+					m.charge = 0.20
+					m.vel = mul(dir, 7.4)
+				}
+			} else if m.charge > 0 {
+				m.charge -= dt
+				speed = 0
+			} else if d < 2.6 && d > 0.9 && m.cool <= 0.05 {
+				m.tele = 0.38
+			}
+		case kindHound:
+			stand = 1.5
+			speed = 2.55
+			if lit > 0.3 {
+				speed *= 0.45
+			}
+			if m.tele > 0 {
+				m.tele -= dt
+				speed = 0
+				if m.tele <= 0 {
+					m.charge = 0.30
+					m.vel = mul(dir, 9.2)
+				}
+			} else if m.charge > 0 {
+				m.charge -= dt
+				speed = 0
+			} else if d < 3.4 && d > 1.2 && lit < 0.3 {
+				m.tele = 0.45
+			}
+		case kindGuard:
+			stand = 1.6
+			speed = 1.25
+		case kindBoss:
+			stand = 1.8
+			speed = 1.05
+			if m.phase == 2 {
+				speed = 1.35
+			}
+			m.snuff -= dt
+			m.burst -= dt
+			if m.charge > 0 {
+				m.charge -= dt
+				speed = 0
+			} else if m.burst <= 0 {
+				m.charge = bossChargeDur
+				m.vel = mul(dir, bossChargeSpd)
+				m.burst = bossChargeCD
+			}
+			if m.snuff <= 0 {
+				m.snuff = bossSnuffCD
+				if m.phase == 1 && m.hp*2 <= m.maxHP {
+					m.phase = 2
+					w.dark = true
+					w.say(i18n.T("ember.snuff"), 3)
+					for i := range w.braziers {
+						w.braziers[i].lit = false
+						w.braziers[i].relit = 999
+					}
+				}
+				w.snuffFires()
+			}
+		}
+
+		if m.stun <= 0 && speed > 0 && m.charge <= 0 {
+			switch {
+			case d > stand:
+				m.pos = clampArena(add(m.pos, mul(dir, speed*dt)))
+			case m.kind != kindBoss:
+				// Close enough: circle instead of piling into the fox. The fox
+				// can then read three shapes around it and pick a gap.
+				side := core.Vec2{X: -dir.Y * m.side, Y: dir.X * m.side}
+				m.pos = clampArena(add(m.pos, mul(side, speed*0.55*dt)))
+			}
+		}
+		// Charge and knockback both live in vel: it decays fast, so a knockback
+		// reads as a shove and not as a slide.
+		if m.vel.X != 0 || m.vel.Y != 0 {
+			m.pos = clampArena(add(m.pos, mul(m.vel, dt)))
+			m.vel = mul(m.vel, math.Max(0, 1-dt*9))
+			if math.Hypot(m.vel.X, m.vel.Y) < 0.2 {
+				m.vel = core.Vec2{}
+			}
+		}
+
+		// Contact. The bug only lands its bite mid-hop, which is why its reach is
+		// generous: a whiffed hop should still feel like it nearly got you.
+		reach := 0.72
+		dmg := 1
+		if m.kind == kindBoss {
+			reach, dmg = 1.1, 2
+		} else if m.kind == kindGuard {
+			reach, dmg = 0.85, 2
+		}
+		if d < reach && m.cool <= 0 {
+			m.cool = 0.9
+			w.hurtPlayer(dmg, dir)
+		}
+	}
+	w.spread()
+}
+
+// snuffFires is the boss's whole identity: it does not take your health, it takes
+// your light.
+func (w *World) snuffFires() {
+	if len(w.fires) == 0 {
+		return
+	}
+	for _, f := range w.fires {
+		for i := 0; i < 6; i++ {
+			a := w.rng.rangeF(0, math.Pi*2)
+			w.sparks = append(w.sparks, spark{
+				pos:  f.pos,
+				vel:  core.Vec2{X: math.Cos(a) * 1.4, Y: math.Sin(a) * 1.4},
+				life: 0.5, max: 0.5, size: 1.3, col: color.RGBA{90, 84, 110, 255},
+			})
+		}
+	}
+	w.fires = w.fires[:0]
+	w.shake = math.Max(w.shake, 1.4)
+}
+
+func (w *World) hurtPlayer(n int, dir core.Vec2) {
+	if w.p.invuln > 0 || w.state != statePlay {
+		return
+	}
+	w.p.hp -= n
+	w.p.invuln = hurtInvuln
+	w.p.hurtT = 0.25
+	w.p.pos = clampArena(sub(w.p.pos, mul(dir, 0.35)))
+	w.hitstop = 0.09
+	w.shake = math.Max(w.shake, 1.6)
+	w.flash = 1
+	if w.p.hp <= 0 {
+		w.p.hp = 0
+		w.state = stateDead
+		w.stateT = 0
+		w.say(i18n.T("ember.dead"), 3)
+	}
+}
+
+func (w *World) stepSparks(dt float64) {
+	alive := w.sparks[:0]
+	for _, s := range w.sparks {
+		s.life -= dt
+		if s.life <= 0 {
+			continue
+		}
+		s.pos = add(s.pos, mul(s.vel, dt))
+		s.vel = mul(s.vel, math.Max(0, 1-dt*3.2))
+		alive = append(alive, s)
+	}
+	w.sparks = alive
+}
+
+// stepWaves spawns the next encounter when its clock comes up, and chains them so
+// a run always knows what it is doing next.
+func (w *World) stepWaves() {
+	next := w.wave + 1
+	if next < len(waves) && w.clock >= waves[next].at {
+		w.wave = next
+		def := waves[next]
+		w.say(waveTitle(next), 2.6)
+		for i := 0; i < def.bugs; i++ {
+			w.spawn(kindBug)
+		}
+		for i := 0; i < def.hounds; i++ {
+			w.spawn(kindHound)
+		}
+		for i := 0; i < def.guards; i++ {
+			w.spawn(kindGuard)
+		}
+		if def.boss {
+			w.spawnBoss()
+		}
+	}
+}
+
+// waveTitle is a switch and not a key built from the index, because the i18n gate
+// reads sources: a key assembled at run time is a key nobody can prove exists.
+func waveTitle(i int) string {
+	switch i {
+	case 0:
+		return i18n.T("ember.wave.1")
+	case 1:
+		return i18n.T("ember.wave.2")
+	case 2:
+		return i18n.T("ember.wave.3")
+	case 3:
+		return i18n.T("ember.wave.4")
+	default:
+		return i18n.T("ember.wave.5")
+	}
+}
+
+func (w *World) spawn(kind int) {
+	a := w.rng.rangeF(0, math.Pi*2)
+	r := w.rng.rangeF(5.6, 7.0)
+	pos := clampArena(core.Vec2{X: w.p.pos.X + math.Cos(a)*r, Y: w.p.pos.Y + math.Sin(a)*r})
+	m := &mob{kind: kind, pos: pos}
+	switch kind {
+	case kindBug:
+		m.hp, m.maxHP = 4, 4
+	case kindHound:
+		m.hp, m.maxHP = 6, 6
+	case kindGuard:
+		m.hp, m.maxHP = 11, 11
+	}
+	m.side = 1
+	if len(w.mobs)%2 == 1 {
+		m.side = -1
+	}
+	w.mobs = append(w.mobs, m)
+	w.spread()
+}
+
+// spread keeps two mobs from occupying the same point. Just enough so three
+// bugs around the fox read as three bugs.
+func (w *World) spread() {
+	for i := range w.mobs {
+		a := w.mobs[i]
+		if a.dead {
+			continue
+		}
+		for j := i + 1; j < len(w.mobs); j++ {
+			b := w.mobs[j]
+			if b.dead {
+				continue
+			}
+			d := sub(a.pos, b.pos)
+			dist := math.Hypot(d.X, d.Y)
+			if dist >= 1.0 {
+				continue
+			}
+			if dist < 0.01 {
+				d = core.Vec2{X: 1}
+				dist = 1
+			}
+			push := mul(norm(d), (1.0-dist)*0.5)
+			a.pos = clampArena(add(a.pos, push))
+			b.pos = clampArena(sub(b.pos, push))
+		}
+	}
+}
+
+func (w *World) spawnBoss() {
+	w.mobs = append(w.mobs, &mob{
+		kind:  kindBoss,
+		pos:   core.Vec2{X: 0, Y: 6.2},
+		hp:    60,
+		maxHP: 60,
+		phase: 1,
+		snuff: bossSnuffCD,
+		burst: bossChargeCD,
+	})
+}
+
+// retryWave restarts the encounter the player died in, with a full player and
+// the field cleared. The run's clock does not rewind: the wave's own `at` is
+// already past, so nothing respawns twice.
+func (w *World) retryWave() {
+	w.state = statePlay
+	w.stateT = 0
+	w.p.hp = playerHP
+	w.p.charges = fireCount
+	w.p.invuln = 0.8
+	w.fires = w.fires[:0]
+	w.shots = w.shots[:0]
+	w.sparks = w.sparks[:0]
+	for i := range w.braziers {
+		w.braziers[i].lit = true
+	}
+	w.dark = false
+	// Clear whatever is left and respawn this wave's cast, so a retry is the same
+	// fight and not the leftovers of the last attempt.
+	w.mobs = w.mobs[:0]
+	if w.wave >= 0 && w.wave < len(waves) {
+		def := waves[w.wave]
+		for i := 0; i < def.bugs; i++ {
+			w.spawn(kindBug)
+		}
+		for i := 0; i < def.hounds; i++ {
+			w.spawn(kindHound)
+		}
+		for i := 0; i < def.guards; i++ {
+			w.spawn(kindGuard)
+		}
+		if def.boss {
+			w.spawnBoss()
+		}
+	}
+	w.say("再来一次。", 1.6)
+}
