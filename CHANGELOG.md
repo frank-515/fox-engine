@@ -4,6 +4,40 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.12.0-lifecycle] - 2026-12-16
+
+第十二期：**启动链路与整个生命周期的审计**。11 条问题、修 10 条、1 条澄清。
+完整清单、证据与复跑命令见 `docs/AUDIT.md`；验收见 `docs/ACCEPTANCE.md` 第 ⑯ 节。
+
+### Added
+- `pkg/engine`：可选接口 `Closer`（`Close() error`，逆 Init 顺序执行一次）；`(*Engine).Close() error`（幂等、
+  `errors.Join` 汇总、关完 `bus.Reset()`）；`(*Engine).Err() error`（粘性失败原因）。
+- `engine.Config`：`CrashOnPanic`（零值 = 把 panic 收成错误）、`NoQuitKey`（把 Escape 让给游戏）。
+- `pkg/core`：`Bus.Reset()`。
+- `pkg/audio`：可选 `Closer`（voice 级）+ `(*System).Close() error`；所有丢弃点都会关 voice。
+- `pkg/pak`：`MaxEntryBytes`（256 MiB）、`MaxTotalBytes`（1 GiB），先按声明拒、再按 `io.LimitReader` 兜底、
+  读完二次校验真实长度。
+- `docs/AUDIT.md`：审计报告（问题表 + 修法 + 刻意不修 + 复跑命令）。
+- 测试：`pkg/engine/lifecycle_test.go`（10 个）、`pkg/audio/close_test.go`（5 个）、
+  `examples/topdown/game/lifecycle_test.go`（2 个）、`pkg/pak` 的体积上限 1 个。
+- `internal/headlesscheck`：44 → **48** 条（`reset` 连做 20 次后与全新世界同帧；`quit` 后退出码必须是 0）。
+
+### Changed
+- `(*Engine).prepare()`：Init 错误**粘性**（不再每帧重试）；已 Init 的模块**跳过**（晚加模块不再让全员重跑）；
+  Init 之前就记账，失败的模块也能被 Close 触达。
+- `(*Engine).Step()` 改成具名返回值，非 `CrashOnPanic` 时 `defer recover` 成粘性错误；`Render()` 同样。
+- `(*Engine).Run()`：`ebiten.Termination` → `nil`，随后 `Close()`。
+- `examples/topdown`：`game.Close()`（watcher + 音频）、`World.Close()`（引擎 + game + 素材源）、`Reset()` 先关。
+- `examples/platformer`：`World.Close()`、`Reset()` 先关、`main` 里 `defer w.Close()`。
+
+### Fixed
+- 正常退出打印 "Termination" 且**退出码 1**（每次 Esc 都像崩溃）。
+- 音频 voice 从不 Close：射手每分钟约 600 个 player 连同解码缓冲泄漏。
+- fsnotify watcher 从不 Close：每次 reset 漏 2 个 goroutine（实测 5 次 reset 4 → 14）。
+- 模块 panic 炸进程 → 收成 `Err()`，并保证 `Close` 仍执行。
+- `.pak` 无体积上限 → zip 炸弹能在报错前吃光内存。
+
+
 ## [v0.11.0-layered] - 2026-12-16
 
 第十一期：把无头模式从"能看一张图"推到"能解释这一帧、能点中它、能一边打一边拍、能量化改没改"。

@@ -197,6 +197,7 @@ func (w *World) Actions() []string {
 // what "start over" means. A fresh engine also guarantees no stale image or
 // event survives the reset.
 func (w *World) Reset() error {
+	_ = w.Close()
 	fresh := NewWorld(w.opts)
 	if len(w.extra) > 0 {
 		fresh.Add(w.extra...)
@@ -204,6 +205,9 @@ func (w *World) Reset() error {
 	*w = *fresh
 	return nil
 }
+
+// Close releases what the world opened: every module, in reverse Init order.
+func (w *World) Close() error { return w.eng.Close() }
 
 // Size is the logical canvas; the headless protocol reports it without drawing.
 func (w *World) Size() (int, int) {

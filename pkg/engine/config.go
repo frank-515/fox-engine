@@ -31,6 +31,14 @@ type Config struct {
 	// screenshots comparable and a captured run reproducible. It is for captures,
 	// replays and tests; a game you play should leave it off.
 	Deterministic bool
+	// CrashOnPanic re-raises a panic from Update or Draw instead of turning it
+	// into a sticky error. Off by default: a shipped game should show "the game
+	// hit a bug" and shut down cleanly rather than drop a stack dump on a player
+	// mid-frame. Tests and fuzzing turn it on to get the real panic.
+	CrashOnPanic bool
+	// NoQuitKey leaves the Escape key to the game. The engine quits on Escape by
+	// default, which is the wrong default for a game with a pause menu.
+	NoQuitKey bool
 }
 
 // withDefaults fills in every zero value with a sane one.

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -211,4 +212,42 @@ func repack(from, to, entry string, data []byte) error {
 		rc.Close()
 	}
 	return zw.Close()
+}
+
+// A pak is content, and content can be wrong. An entry that claims to be huge is
+// refused before it is read, so a zip bomb cannot eat the machine's memory
+// before anything gets a chance to complain.
+func TestOpenRefusesAnOversizedEntry(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "bomb.pak")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "huge.bin", Method: zip.Deflate})
+	if err != nil {
+		t.Fatalf("entry: %v", err)
+	}
+	// 300 MiB of zeros compresses to almost nothing: the point is the declared
+	// size, not the bytes on disk.
+	chunk := make([]byte, 1<<20)
+	for i := 0; i < 300; i++ {
+		if _, err := w.Write(chunk); err != nil {
+			t.Fatalf("write chunk %d: %v", i, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close file: %v", err)
+	}
+
+	_, err = Open(p)
+	if err == nil {
+		t.Fatal("a 300 MiB entry must be refused")
+	}
+	if !strings.Contains(err.Error(), "limit") {
+		t.Fatalf("the error must explain the limit: %v", err)
+	}
 }

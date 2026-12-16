@@ -15,6 +15,24 @@ type Voice interface {
 	IsPlaying() bool
 }
 
+// Closer is the optional half of a Voice: a backend that can hand its resource
+// back. Ebiten's audio.Player is one — it holds a decoded buffer — so a game that
+// fires ten shots a second leaks ten players a second if nobody closes them.
+//
+// A Voice without Close still works; it is simply reclaimed by the garbage
+// collector once the mixer drops it.
+type Closer interface {
+	Close() error
+}
+
+// closeVoice closes a voice if it can be closed. Errors are dropped on purpose:
+// a failing Close on an already-finished one-shot has nothing to tell anyone.
+func closeVoice(v Voice) {
+	if c, ok := v.(Closer); ok {
+		_ = c.Close()
+	}
+}
+
 // Backend creates voices. One method is enough: decoding, fading and mixing
 // decisions all happen in this package.
 type Backend interface {
@@ -162,6 +180,7 @@ func (s *System) PlayMusic(name string, fadeSeconds float64) error {
 	}
 	if s.music != nil {
 		s.music.Stop()
+		closeVoice(s.music)
 		s.music = nil
 	}
 	v, err := s.be.NewVoice(pcm)
@@ -246,6 +265,7 @@ func (s *System) Update(dt float64) {
 		s.music.SetVolume(s.mv * s.master)
 		if s.mv <= 0 && s.mt == 0 {
 			s.music.Stop()
+			closeVoice(s.music)
 			s.music = nil
 			s.musicName = ""
 		}
@@ -255,10 +275,15 @@ func (s *System) Update(dt float64) {
 	kept := s.sfxVoices[:0]
 	for _, v := range s.sfxVoices {
 		if !v.IsPlaying() {
+			closeVoice(v)
 			continue
 		}
 		v.SetVolume(s.sfxVol * s.master)
 		kept = append(kept, v)
+	}
+	// Clear the tail so the dropped voices are not kept alive by the slice.
+	for i := len(kept); i < len(s.sfxVoices); i++ {
+		s.sfxVoices[i] = nil
 	}
 	s.sfxVoices = kept
 }
@@ -267,13 +292,24 @@ func (s *System) Update(dt float64) {
 func (s *System) StopAll() {
 	if s.music != nil {
 		s.music.Stop()
+		closeVoice(s.music)
 		s.music, s.musicName = nil, ""
 		s.mv, s.mt = 0, 0
 	}
 	for _, v := range s.sfxVoices {
 		v.Stop()
+		closeVoice(v)
 	}
 	s.sfxVoices = nil
+}
+
+// Close stops and releases every voice this system owns, and forgets the loaded
+// clips. It is what a scene teardown or a shutdown calls; the System is usable
+// afterwards (loading a clip works, it just starts from empty).
+func (s *System) Close() error {
+	s.StopAll()
+	s.clips = make(map[string]*PCM)
+	return nil
 }
 
 // Stats is what a debug overlay prints: it answers "is the mixer alive?" without
@@ -310,7 +346,12 @@ func (s *System) pruneSfx() {
 	for _, v := range s.sfxVoices {
 		if v.IsPlaying() {
 			kept = append(kept, v)
+			continue
 		}
+		closeVoice(v)
+	}
+	for i := len(kept); i < len(s.sfxVoices); i++ {
+		s.sfxVoices[i] = nil
 	}
 	s.sfxVoices = kept
 }

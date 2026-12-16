@@ -278,6 +278,23 @@ func newGame(cam *camera.Camera, rd *render.Renderer, dd *debugdraw.Drawer, in *
 func (g *game) Name() string  { return "game.world" }
 func (g *game) Priority() int { return 10 }
 
+// Close releases what the game opened outside the module lifecycle: the hot
+// reload watcher and the audio voices. It makes *game an engine.Closer, so a
+// normal shutdown reaches it through Engine.Close.
+func (g *game) Close() error {
+	if g.watch != nil {
+		if err := g.watch.Close(); err != nil {
+			return err
+		}
+		g.watch = nil
+		g.hotMode = "poll"
+	}
+	if g.au != nil {
+		return g.au.Close()
+	}
+	return nil
+}
+
 func (g *game) Init(c *engine.Ctx) error {
 	var err error
 	g.bus = c.Events

@@ -351,9 +351,42 @@ MCP 侧（`/tmp/drive.py`，`initialize` → 4 个新工具 → `stop`）：`fox
 **怎么复跑**
 
 ```bash
-make headless-check        # 44 条（最后两条要能开窗口）
-make headless-check-fast   # 42 条，无显示环境
+make headless-check        # 48 条（最后两条要能开窗口）
+make headless-check-fast   # 46 条，无显示环境
 make headless              # 手工敲：hierarchy / pick x=24 y=230 / shot / diff
+```
+
+---
+
+## ⑯ 生命周期：关闭、退出、重开（v0.12.0）
+
+审计报告见 `docs/AUDIT.md`。这一节只放"能被机器判定的"那部分。
+
+| # | 断言 | 证据 |
+| --- | --- | --- |
+| 1 | `Close` 按**逆 Init 顺序**执行，且只执行一次 | `pkg/engine` · `TestCloseRunsInReverseInitOrder` / `TestCloseIsIdempotent` |
+| 2 | 关闭后再 `Step` 返回 `errClosed`（粘性） | `TestStepAfterCloseReportsClosed` |
+| 3 | 没跑过就关闭是安全的 | `TestCloseBeforePrepareIsSafe` |
+| 4 | 一个模块的 Close 报错不阻止其它模块关闭 | `TestCloseErrorsAreJoinedAndDoNotBlock` |
+| 5 | 晚加模块只 Init 它自己（不再全员重跑） | `TestLateModuleInitsOnlyItself` |
+| 6 | 模块 panic → 粘性错误 → 仍然 Cleanup | `TestPanicBecomesStickyErrorAndStillCloses` / `TestDrawPanicIsRecoveredToo` |
+| 7 | `CrashOnPanic` 时 panic 原样逃出（给 fuzz 用） | `TestCrashOnPanicEscapes` |
+| 8 | Init 失败只跑一次，失败的模块也会被 Close，后面的模块不会被 Init | `TestInitErrorIsStickyAndClosesTheBrokenModule` |
+| 9 | 一次性的 voice 播完会被 Close；`Play` 剪枝也关；`System.Close` 全关 | `pkg/audio` · `TestFinishedVoiceIsClosed` / `TestPruneOnPlayClosesAsWell` / `TestSystemCloseClosesEverything` |
+| 10 | 没有 `Closer` 的 voice 也不会炸 | `TestVoiceWithoutCloserIsFine` |
+| 11 | 5 次 reset 不漏 goroutine（修复前 4 → 14） | `examples/topdown/game` · `TestResetReleasesTheWatcher` |
+| 12 | 20 次 reset 后与全新世界同帧 | `headlesscheck` · `reset: twenty resets leave the same frame as a fresh world` |
+| 13 | `quit` 后退出码是 **0** | `headlesscheck` · `exit: quitting is a normal end, not a failure` |
+| 14 | 300 MiB 的 pak 条目在读完之前被拒 | `pkg/pak` · `TestOpenRefusesAnOversizedEntry` |
+
+**怎么复跑**
+
+```bash
+CGO_ENABLED=0 go test ./pkg/engine/ -run 'Close|Panic|Late|InitError' -v
+CGO_ENABLED=0 go test ./pkg/audio/ -run 'Close|Prune|Finished|Voice' -v
+CGO_ENABLED=0 go test ./examples/topdown/game/ -run 'Reset|Close' -v
+CGO_ENABLED=0 go test ./pkg/pak/ -run 'Oversized' -v
+make headless-check        # 48 条
 ```
 
 ---
@@ -362,8 +395,8 @@ make headless              # 手工敲：hierarchy / pick x=24 y=230 / shot / di
 
 ```bash
 export CGO_ENABLED=0
-make check        # 40 个包，329 个测试函数
-make headless-check  # 无头 44 条：确定性 + 输入 + 帧文件 + 层级/拾取/回放/差分 + 与窗口逐字节对比
+make check        # 40 个包，357 个测试函数
+make headless-check  # 无头 48 条：确定性 + 输入 + 帧文件 + 层级/拾取/回放/差分 + 与窗口逐字节对比
 make visreg       # 三条基线逐像素一致
 make playtest     # 机器人跑 300 帧，阈值判定 ok
 make bench        # 渲染 18.9 µs/帧；box2d 300 箱 0.574 ms/步、+1000 子弹 2.714 ms/步

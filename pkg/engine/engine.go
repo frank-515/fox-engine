@@ -8,6 +8,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -36,7 +37,25 @@ type Engine struct {
 
 	prepared bool
 	last     time.Time
+
+	// inited is keyed by module name (classify has already proved the names are
+	// unique). A module that was initialised is never initialised again, even if
+	// another module is added later, and even if its own Init failed.
+	inited map[string]bool
+	// order is every module Close has to reach, in Init order. It is not
+	// e.modules: a module may be registered and never initialised, and then it
+	// owns nothing to release.
+	order []Module
+	// prepErr is sticky: a broken Init is reported once, not retried every frame.
+	prepErr error
+	// failErr is a sticky failure from a module's Update or Draw, usually a
+	// recovered panic. Once it is set the engine stops doing work.
+	failErr error
+	closed  bool
 }
+
+// errClosed is what Step returns after Close.
+var errClosed = errors.New("engine: closed")
 
 // New creates an engine with the given configuration. Zero fields fall back to
 // defaults (480x270 logical, 3x window, 60 TPS, 1/60 fixed step).
@@ -53,6 +72,7 @@ func New(cfg Config) *Engine {
 		bus:    bus,
 		screen: screen,
 		stats:  stats,
+		inited: make(map[string]bool),
 	}
 	e.ctx = &Ctx{
 		Config: cfg,
@@ -92,11 +112,62 @@ func (e *Engine) Run() error {
 	ebiten.SetVsyncEnabled(!e.cfg.DisableVsync)
 
 	e.last = time.Now()
-	return ebiten.RunGame(&gameLoop{engine: e})
+	err := ebiten.RunGame(&gameLoop{engine: e})
+	// Esc and the close button are how a player leaves. That is not a failure,
+	// and a game that treats it as one exits with status 1 and a log line.
+	if errors.Is(err, ebiten.Termination) {
+		err = nil
+	}
+	if cerr := e.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// Close releases everything the modules hold — file handles, watchers, audio
+// voices — in reverse Init order, then empties the event bus. It is safe to call
+// more than once, and safe to call on an engine that never ran.
+//
+// One module's error does not stop the others: every Close runs, and the errors
+// come back joined.
+func (e *Engine) Close() error {
+	if e.closed {
+		return nil
+	}
+	e.closed = true
+
+	var errs []error
+	for i := len(e.order) - 1; i >= 0; i-- {
+		m := e.order[i]
+		c, ok := m.(Closer)
+		if !ok {
+			continue
+		}
+		if err := c.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("engine: close %s: %w", m.Name(), err))
+		}
+	}
+	e.order = nil
+	e.inited = make(map[string]bool)
+	e.prepared = false
+	e.bus.Reset()
+	return errors.Join(errs...)
+}
+
+// Err reports the sticky failure that stopped the engine: a failed Init, or a
+// panic recovered from Update or Draw. It is nil while the engine is healthy.
+func (e *Engine) Err() error {
+	if e.failErr != nil {
+		return e.failErr
+	}
+	return e.prepErr
 }
 
 // phases is the per-phase view of the registered modules.
 type phases struct {
+	// mods is every module in priority order, so prepare can walk modules and
+	// still see their identity (an Initializer alone has no Name).
+	mods    []Module
 	inits   []Initializer
 	fixeds  []FixedUpdater
 	updates []Updater
@@ -118,6 +189,7 @@ func classify(modules []Module) (phases, error) {
 		return sorted[i].Priority() < sorted[j].Priority()
 	})
 
+	p.mods = sorted
 	seen := make(map[string]bool, len(sorted))
 	for _, m := range sorted {
 		if seen[m.Name()] {
@@ -145,16 +217,34 @@ func classify(modules []Module) (phases, error) {
 // first frame rather than in Run, because allocating Ebiten images before the
 // game loop starts is not allowed.
 func (e *Engine) prepare() error {
+	if e.closed {
+		return errClosed
+	}
+	if e.prepErr != nil {
+		return e.prepErr
+	}
 	p, err := classify(e.modules)
 	if err != nil {
+		e.prepErr = err
 		return err
 	}
 	e.inits, e.fixeds, e.updates, e.draws = p.inits, p.fixeds, p.updates, p.draws
 
 	e.screen.ensure()
-	for _, m := range e.inits {
-		if err := m.Init(e.ctx); err != nil {
-			return fmt.Errorf("engine: init %T: %w", m, err)
+	for _, m := range p.mods {
+		if _, ok := m.(Initializer); !ok {
+			continue
+		}
+		if e.inited[m.Name()] {
+			continue
+		}
+		// Recorded before Init runs. A module that fails halfway still holds
+		// whatever it opened, so Close has to reach it.
+		e.inited[m.Name()] = true
+		e.order = append(e.order, m)
+		if err := m.(Initializer).Init(e.ctx); err != nil {
+			e.prepErr = fmt.Errorf("engine: init %T: %w", m, err)
+			return e.prepErr
 		}
 	}
 	log.Printf("engine: %d modules ready | logical %dx%d | %d TPS | fixed step %.4fs",
@@ -185,7 +275,7 @@ func (l *gameLoop) Update() error {
 	if _, err := e.Step(raw); err != nil {
 		return err
 	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+	if !e.cfg.NoQuitKey && inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
 		return ebiten.Termination
 	}
 	return nil
@@ -225,9 +315,28 @@ func (e *Engine) Prepare() error {
 //
 // Step does not draw and does not present. Call Render for the logical frame,
 // and Present through the Screen if there is a window.
-func (e *Engine) Step(dt float64) (int, error) {
+func (e *Engine) Step(dt float64) (steps int, err error) {
+	if e.closed {
+		return 0, errClosed
+	}
+	if e.failErr != nil {
+		return 0, e.failErr
+	}
 	if err := e.Prepare(); err != nil {
 		return 0, err
+	}
+	// A panic in game logic is a bug, but taking the process down with a stack
+	// dump — mid-save, mid-frame — makes it worse. Unless the game asks for the
+	// crash, it becomes a sticky error that the host can report and shut down
+	// cleanly.
+	if !e.cfg.CrashOnPanic {
+		defer func() {
+			if r := recover(); r != nil {
+				e.failErr = fmt.Errorf("engine: panic during step (frame %d): %v",
+					e.clock.TotalSteps, r)
+				steps, err = 0, e.failErr
+			}
+		}()
 	}
 	if dt <= 0 {
 		dt = e.clock.FixedStep
@@ -241,7 +350,6 @@ func (e *Engine) Step(dt float64) (int, error) {
 	}
 
 	start := time.Now()
-	steps := 0
 	for e.clock.NextStep() {
 		for _, m := range e.fixeds {
 			m.FixedUpdate(e.ctx, e.clock.FixedStep)
@@ -272,8 +380,19 @@ func (e *Engine) Step(dt float64) (int, error) {
 // returns it. The buffer belongs to the engine: copy it (or encode it) before
 // the next Render.
 func (e *Engine) Render() *ebiten.Image {
+	if e.closed {
+		return nil
+	}
 	if err := e.Prepare(); err != nil {
 		return nil
+	}
+	if !e.cfg.CrashOnPanic {
+		defer func() {
+			if r := recover(); r != nil {
+				e.failErr = fmt.Errorf("engine: panic during draw (frame %d): %v",
+					e.clock.TotalSteps, r)
+			}
+		}()
 	}
 	e.screen.Clear()
 

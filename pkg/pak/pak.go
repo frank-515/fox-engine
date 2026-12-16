@@ -31,6 +31,22 @@ import (
 	"time"
 )
 
+// Size limits. A game pak is tens of megabytes; these caps are not a constraint
+// on content, they are a stop for a truncated download, a zip bomb, or a file
+// someone edited by hand. Without them a 2 KB entry can expand until the machine
+// runs out of memory, and nothing gets a chance to complain first.
+const (
+	// MaxEntryBytes is the largest single asset.
+	MaxEntryBytes uint64 = 256 << 20 // 256 MiB
+	// MaxTotalBytes is the largest whole pak once decompressed.
+	MaxTotalBytes uint64 = 1 << 30 // 1 GiB
+)
+
+// sizeString renders a byte count for the error messages.
+func sizeString(n uint64) string {
+	return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+}
+
 // ManifestName and ChecksumName are reserved: they are written by Write and
 // never come from the asset directory (a manifest is copied, a checksum list is
 // generated).
@@ -197,15 +213,31 @@ func Open(p string) (*Reader, error) {
 		files: make(map[string][]byte, len(zr.File)),
 		mods:  make(map[string]time.Time, len(zr.File)),
 	}
+	var total uint64
 	for _, f := range zr.File {
+		// The declared size is checked first, because it is free. It is also
+		// only a claim, so the read itself is capped and the real length checked
+		// after: a header that lies must not be trusted.
+		if f.UncompressedSize64 > MaxEntryBytes {
+			return nil, fmt.Errorf("pak: entry %s declares %s, over the %s limit",
+				f.Name, sizeString(f.UncompressedSize64), sizeString(MaxEntryBytes))
+		}
+		total += f.UncompressedSize64
+		if total > MaxTotalBytes {
+			return nil, fmt.Errorf("pak: contents exceed the %s limit", sizeString(MaxTotalBytes))
+		}
 		rc, err := f.Open()
 		if err != nil {
 			return nil, fmt.Errorf("pak: entry %s: %w", f.Name, err)
 		}
-		data, err := io.ReadAll(rc)
+		data, err := io.ReadAll(io.LimitReader(rc, int64(MaxEntryBytes)+1))
 		rc.Close()
 		if err != nil {
 			return nil, fmt.Errorf("pak: read %s: %w", f.Name, err)
+		}
+		if uint64(len(data)) > MaxEntryBytes {
+			return nil, fmt.Errorf("pak: entry %s is larger than it declared, over the %s limit",
+				f.Name, sizeString(MaxEntryBytes))
 		}
 		name := clean(f.Name)
 		r.files[name] = data

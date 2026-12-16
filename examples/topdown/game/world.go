@@ -274,6 +274,11 @@ func (w *World) Actions() []string {
 // space, frame zero. Re-running construction is the only reset that cannot leave
 // a bullet or a stale sprite behind.
 func (w *World) Reset() error {
+	// Release first: a reset that leaks the watcher goroutine and the audio
+	// players turns "restart the level" into a slow leak, and a test host that
+	// resets in a loop notices.
+	_ = w.Close()
+
 	fresh, err := NewWorld(w.opts)
 	if err != nil {
 		return err
@@ -306,12 +311,24 @@ func (w *World) Menu() *menuModule          { return w.menu }
 
 // Close releases the asset source. The headless host calls it on the way out; a
 // pak keeps a file open.
+// Close releases everything a world owns: the engine's modules (in reverse Init
+// order), the game's watcher and mixer, and the asset source.
+//
+// The engine only knows modules that ran Init. Hot reload starts in newGame, not
+// in Init, so a world that was built and never stepped still owns a watcher — it
+// has to be closed here rather than left to the module list.
 func (w *World) Close() error {
+	err := w.eng.Close()
+	if w.g != nil {
+		if gErr := w.g.Close(); gErr != nil && err == nil {
+			err = gErr
+		}
+	}
 	if w.closeSrc != nil {
 		w.closeSrc()
 		w.closeSrc = nil
 	}
-	return nil
+	return err
 }
 
 // bindingDef is one action and the keys that produce it, listed once so the

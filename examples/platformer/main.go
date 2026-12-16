@@ -44,6 +44,7 @@ func main() {
 	if *capture != "" {
 		w.Add(game.NewCapture(w.Renderer(), w.Camera(), w.World(), *capture, *frame))
 	}
+	defer w.Close()
 	if err := w.Run(); err != nil {
 		log.Fatal(err)
 	}

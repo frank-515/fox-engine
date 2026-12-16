@@ -14,6 +14,7 @@ import (
 //	FixedUpdate   0..n times per frame at a fixed step (physics, deterministic logic)
 //	Update        exactly once per frame with variable delta time (AI, animation, UI)
 //	Draw          exactly once per frame, into the logical canvas
+//	Close         once, when the engine stops, in reverse Init order
 //
 // Keeping the phases separate is what makes "300 entities + 1000 bullets at
 // 60fps" achievable later: physics runs on a stable clock while rendering can
@@ -43,4 +44,13 @@ type FixedUpdater interface {
 // Drawer renders into the logical canvas.
 type Drawer interface {
 	Draw(*Ctx, *ebiten.Image)
+}
+
+// Closer releases what Init acquired: open files, watchers, goroutines, audio
+// voices. It is optional, and run once in reverse Init order — the engine calls
+// it on the way out of Run, and a harness calls it through Engine.Close.
+//
+// A module that never initialised is never closed: it has nothing to release.
+type Closer interface {
+	Close() error
 }

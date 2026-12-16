@@ -101,6 +101,20 @@ func (v *ebitenVoice) Stop() {
 	v.playing = false
 }
 
+// Close releases the player and the buffer it decoded. Without it every one-shot
+// keeps a player alive for the life of the process: at ten shots a second that is
+// six hundred a minute, each holding its clip in memory.
+func (v *ebitenVoice) Close() error {
+	if v.p == nil {
+		return nil
+	}
+	err := v.p.Close()
+	v.p = nil
+	v.playing = false
+	v.data = nil
+	return err
+}
+
 func (v *ebitenVoice) IsPlaying() bool {
 	if v.p == nil {
 		return false

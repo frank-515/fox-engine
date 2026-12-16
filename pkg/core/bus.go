@@ -81,6 +81,16 @@ func (b *Bus) Len() int {
 	return len(b.queue)
 }
 
+// Reset drops every queued event and every handler. It is the bus half of a
+// shutdown: after it, a stale closure can no longer be called by a late Flush,
+// and the closed-over world can be collected.
+func (b *Bus) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.handlers = make(map[reflect.Type][]any)
+	b.queue = nil
+}
+
 // Clear drops queued events without delivering them.
 func (b *Bus) Clear() {
 	b.mu.Lock()

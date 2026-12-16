@@ -51,6 +51,8 @@ func main() {
 	checkDiff()
 	checkFrameFiles()
 	checkErrorsAreNotFatal()
+	checkResetRepeated()
+	checkCleanExit()
 	if *parity {
 		checkParity("platformer", 200,
 			map[string]string{"FOX_AUTO": "run"},
@@ -356,6 +358,44 @@ func checkErrorsAreNotFatal() {
 	ok("errors: the world keeps running afterwards", rep.Ran == 10, fmt.Sprint(rep.Ran))
 }
 
+// checkResetRepeated is the host-level guard for "restart the level": twenty
+// resets must leave a world that still runs and still produces the same frame as
+// a world that was never reset. It is the acceptance test for the leak that
+// World.Reset used to hide — a watcher goroutine and an audio player per reset.
+func checkResetRepeated() {
+	a := start("reset-loop", "-game", "topdown", "-hud=false")
+	defer a.stop()
+
+	for i := 0; i < 20; i++ {
+		if rep := a.cmd(headless.Request{Cmd: "reset"}); !rep.OK {
+			fail("reset: twenty resets", fmt.Sprintf("reset %d: %s", i+1, rep.Error))
+			return
+		}
+	}
+	a.cmd(headless.Request{Cmd: "step", N: 10})
+	looped := a.cmd(headless.Request{Cmd: "frame", Path: filepath.Join(a.dir, "looped.png")}).Hash
+
+	b := start("reset-fresh", "-game", "topdown", "-hud=false")
+	defer b.stop()
+	b.cmd(headless.Request{Cmd: "step", N: 10})
+	fresh := b.cmd(headless.Request{Cmd: "frame", Path: filepath.Join(b.dir, "fresh.png")}).Hash
+
+	ok("reset: twenty resets leave the same frame as a fresh world",
+		looped != "" && looped == fresh, fmt.Sprintf("looped %s, fresh %s", looped, fresh))
+}
+
+// checkCleanExit is the guard for "quitting is not a crash": a player pressing
+// Esc, or a host told to quit, must exit with status 0 and no error line. The
+// engine used to hand Ebiten's Termination back to the main function, which
+// log.Fatal'd it.
+func checkCleanExit() {
+	h := start("clean-exit", "-game", "platformer", "-auto")
+	h.cmd(headless.Request{Cmd: "step", N: 5})
+	code := h.stopCode()
+	ok("exit: quitting is a normal end, not a failure", code == 0,
+		fmt.Sprintf("exit status %d", code))
+}
+
 // checkParity proves the headless world and the visible world are the same
 // program: capture N frames from a windowed run, step N frames headlessly, and
 // compare the PNGs byte for byte.
@@ -487,6 +527,28 @@ func (h *host) stop() {
 	if !*keep {
 		os.RemoveAll(h.dir)
 	}
+}
+
+// stopCode quits the host, waits for it, and reports its exit status. Unlike
+// stop it is the point of the check, so it does not assume the process ends well.
+func (h *host) stopCode() int {
+	h.cmd(headless.Request{Cmd: "quit"})
+	done := make(chan struct{})
+	go func() { h.proc.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		h.proc.Process.Kill()
+		<-done
+	}
+	code := -1
+	if st := h.proc.ProcessState; st != nil {
+		code = st.ExitCode()
+	}
+	if !*keep {
+		os.RemoveAll(h.dir)
+	}
+	return code
 }
 
 // digest steps n frames from wherever the world is and returns the frame hash.

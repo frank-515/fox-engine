@@ -1,10 +1,10 @@
 # Fox Engine 现状与下一步
 
-- 版本：`v0.9.0-systems`
+- 版本：`v0.12.0-lifecycle`
 - 日期：2026-12-16
 - 用途：一页看懂"现在有什么、缺什么、下一步做什么"。细节在 `docs/SUBSYSTEMS.md`（API）、
   `docs/ACCEPTANCE.md`（12 项验收，逐项证据+命令）、`docs/DEPENDENCIES.md`（依赖）、
-  `docs/DECISIONS.md`（每个决定的理由）、`PLAN.md`（原始路线图）。
+  `docs/DECISIONS.md`（每个决定的理由）、`docs/AUDIT.md`（启动链路与生命周期审计）、`PLAN.md`（原始路线图）。
 
 ---
 
