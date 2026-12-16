@@ -66,21 +66,37 @@ func TestMenuRowAtMatchesTheRowRect(t *testing.T) {
 	if got := m.RowAt(menuW/2, 10); got != -1 {
 		t.Errorf("click on the title hit row %d", got)
 	}
-	if got := m.RowAt(menuW/2, menuH-10); got != -1 {
+	h := menuHeight(len(m.rows))
+	if got := m.RowAt(menuW/2, h-10); got != -1 {
 		t.Errorf("click on the help line hit row %d", got)
 	}
 }
 
-// Rows must fit in the window they are drawn in: a sixth demo would be the one
-// that pushes the last row under the help line, and nothing would say so.
+// Rows must fit in the window they are drawn in, whatever the demo count is:
+// the height is derived from the rows, so a new demo can never push the last
+// row under the help line.
 func TestMenuRowsFitInTheWindow(t *testing.T) {
-	last := rowRect(len(demos.All()) - 1)
-	if last.Max.Y > menuH-40 {
-		t.Fatalf("last row ends at y=%d, leaving no room for the help line in a %d-high window",
-			last.Max.Y, menuH)
+	for n := 1; n <= 12; n++ {
+		h := menuHeight(n)
+		last := rowRect(n - 1)
+		if last.Max.Y > h-40 {
+			t.Fatalf("with %d rows the last ends at y=%d, leaving no room for the help line in a %d-high window",
+				n, last.Max.Y, h)
+		}
+		if last.Max.Y > h {
+			t.Fatalf("with %d rows the last ends at y=%d, past the bottom of a %d-high window", n, last.Max.Y, h)
+		}
+		if h < menuHeight(1) {
+			t.Fatalf("menuHeight(%d) = %d is shorter than a one-row window", n, h)
+		}
 	}
-	if last.Max.Y > menuH {
-		t.Fatalf("last row ends at y=%d, past the bottom of a %d-high window", last.Max.Y, menuH)
+	// The height tracks the row count: one more row adds exactly one row pitch.
+	if a, b := menuHeight(3), menuHeight(4); b-a != menuRowH+menuGap {
+		t.Errorf("menuHeight(4)-menuHeight(3) = %d, want %d", b-a, menuRowH+menuGap)
+	}
+	// The demo table itself, today, fits: the invariant above is not vacuous.
+	if last, h := rowRect(len(demos.All())-1), menuHeight(len(demos.All())); last.Max.Y > h-40 {
+		t.Fatalf("current table: last row ends at y=%d in a %d-high window", last.Max.Y, h)
 	}
 }
 

@@ -29,12 +29,26 @@ import (
 	"github.com/frank-515/fox-engine/pkg/ui"
 )
 
-// menuSize is the window's logical canvas. It fits six demo rows with room for
-// a title and a line of help, which is the whole content.
+// The window's logical width, and the vertical rhythm of the list: a title
+// band, rows of a fixed height with a gap, and a footer for the help line.
 const (
-	menuW = 660
-	menuH = 480
+	menuW      = 660
+	menuTop    = 108
+	menuRowH   = 46
+	menuGap    = 8
+	menuPad    = 26
+	menuFooter = 44
 )
+
+// menuHeight is the window height for n rows. It is computed, not written down:
+// adding a demo makes the picker a little taller instead of pushing the last
+// row under the help line.
+func menuHeight(n int) int {
+	if n < 1 {
+		n = 1
+	}
+	return menuTop + n*menuRowH + (n-1)*menuGap + menuFooter
+}
 
 // menuModel is the picker with no pixels in it: rows in, one row index out.
 //
@@ -83,9 +97,8 @@ func (m *menuModel) RowAt(x, y int) int {
 // rowRect is where row i is drawn. One function for drawing and hit testing, so
 // a click cannot land on a different row than the one under the mouse.
 func rowRect(i int) image.Rectangle {
-	const top, gap, h, pad = 108, 8, 46, 26
-	y := top + i*(h+gap)
-	return image.Rect(pad, y, menuW-pad, y+h)
+	y := menuTop + i*(menuRowH+menuGap)
+	return image.Rect(menuPad, y, menuW-menuPad, y+menuRowH)
 }
 
 // menuGame is the window around the model.
@@ -113,7 +126,7 @@ func (g *menuGame) Update() error {
 	// first. Both are one key, both work from the very first window, and neither
 	// needs the list to be on a particular row.
 	if inpututil.IsKeyJustPressed(ebiten.KeyF10) {
-		g.page = demohost.NewPage(menuW, menuH, g.small, demohost.Live(), nil)
+		g.page = demohost.NewPage(menuW, menuHeight(len(g.model.rows)), g.small, demohost.Live(), nil)
 		g.page.Path = demohost.SettingsPath()
 		return nil
 	}
@@ -158,12 +171,13 @@ func (g *menuGame) Update() error {
 
 func (g *menuGame) Draw(screen *ebiten.Image) {
 	t := g.theme
+	h := float32(menuHeight(len(g.model.rows)))
 	if g.page != nil {
-		vector.DrawFilledRect(screen, 0, 0, menuW, menuH, t.Panel, false)
+		vector.DrawFilledRect(screen, 0, 0, menuW, h, t.Panel, false)
 		g.page.Scene.Draw(screen)
 		return
 	}
-	vector.DrawFilledRect(screen, 0, 0, menuW, menuH, t.Panel, false)
+	vector.DrawFilledRect(screen, 0, 0, menuW, h, t.Panel, false)
 	g.big.Draw(screen, "FOX ENGINE", 26, 34, t.Accent)
 	g.big.Draw(screen, i18n.T("fox.menu.title"), 26, 58, t.Text)
 
@@ -185,10 +199,12 @@ func (g *menuGame) Draw(screen *ebiten.Image) {
 		g.small.Draw(screen, d.Name, float64(r.Min.X+12), float64(r.Min.Y+14), t.Accent)
 		g.small.Draw(screen, d.Summary, float64(r.Min.X+150), float64(r.Min.Y+14), t.TextDim)
 	}
-	g.small.Draw(screen, i18n.T("fox.menu.keys"), 26, menuH-28, t.TextDim)
+	g.small.Draw(screen, i18n.T("fox.menu.keys"), 26, float64(h)-28, t.TextDim)
 }
 
-func (g *menuGame) Layout(_, _ int) (int, int) { return menuW, menuH }
+func (g *menuGame) Layout(_, _ int) (int, int) {
+	return menuW, menuHeight(len(g.model.rows))
+}
 
 // runMenu opens the picker, then starts whatever was chosen as its own process.
 //
@@ -215,7 +231,7 @@ func runMenu() error {
 	model := newMenuModel(rows)
 	g := &menuGame{model: model, theme: ui.ThemeDark(), small: small, big: big}
 	ebiten.SetWindowTitle("Fox Engine — demos")
-	ebiten.SetWindowSize(menuW, menuH)
+	ebiten.SetWindowSize(menuW, menuHeight(len(rows)))
 	// The picker is the first window a player sees, so the player's preferences
 	// apply here: fullscreen already at the menu is what a console does, and it is
 	// the one place where applying them costs nothing (no baseline is captured).
