@@ -4,6 +4,34 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第三十二期：**运行时保障（R9）**。前两期把脚本层换成 Lua、把发行链路打通；这期回答"跑四个小时
+还是不是好的"：F3 有一栏内存、`make soak` 会为"每帧漏一点"变红、每个包有稳定级别、
+Windows 至少能编译。详见 `docs/DECISIONS.md` 四十五、`docs/ACCEPTANCE.md` ㊷、
+`docs/STABILITY.md`。
+
+### Added
+- `pkg/meminfo`（新包）：`Snapshot`/`Read()`/`Lines()`/`FrozenLines()` + `Trend`
+  （最近窗口的斜率，字节/千帧与对象/千帧，跳过启动台阶）。
+- `pkg/debug`：F3 的 `[mem]` 是**内建段**，任何游戏打开 F3 都有；F3 关着时不调
+  `ReadMemStats`（`ReadMemStats` 会短暂 stop-the-world，每 30 帧采一次）。
+- `pkg/headless`：`mem` 命令（`gc:true` 先强制回收），`Reply.Mem` 直接是 `meminfo.Snapshot`。
+- `internal/soak` + `make soak`：五个 demo 各 3000 帧，斜率超 24 KB/千帧或
+  2000 对象/千帧就红；`SOAK_FRAMES` 可调；全流程 `FOX_NO_AUDIO=1`。
+- `internal/stabilitycheck` + `docs/STABILITY.md` + `make stability`：43 个 `pkg/*`
+  每个一个级别（27 Stable / 15 Beta / 1 Experimental），新增包不写级别即红。
+- `make check-windows`：`GOOS=windows` 的 `build` + `vet` + 五个 demo。
+- `.github/workflows/ci.yml` 的 `windows` 作业（交叉编译 + vet）；nightly 增加 `make soak`。
+- `internal/headlesscheck` 的 `mem` 检查（5 条，含"强制回收后不大于回收前"）。
+
+### Changed
+- `make check` 增加 `stability` 一步：完整门禁现在是
+  fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability。
+
+### Fixed
+- **Windows 上整个仓库编译不过**：`internal/captureall` 直接用了 `syscall.Setpgid` 与
+  `syscall.Kill`。拆成 `kill_unix.go`/`kill_windows.go`：Unix 上照旧按进程组杀（`go run`
+  的孙进程一起走），Windows 上杀 wrapper，并把"可能漏一个孙进程"写进 `docs/STABILITY.md`。
+
 第三十一期：**发行链路（R8）**。上期把脚本层换成了 Lua 模块；这期解决"别人拿到手怎么跑"——
 一个能双击的 `.app`、一个 `.dmg`、一个能回答"这是哪次构建"的版本行，以及崩溃和日志终于落在
 用户机器上该落的地方（`~/Library`），而不是进程的工作目录。详见 `docs/DECISIONS.md` 四十四、

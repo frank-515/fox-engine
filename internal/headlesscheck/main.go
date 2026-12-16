@@ -63,6 +63,7 @@ func main() {
 	run("anim", checkAnim)
 	run("lights", checkLights)
 	run("lua", checkLua)
+	run("mem", checkMem)
 	run("story", checkStory)
 	run("edit", checkEdit)
 	run("inspect", checkInspect)

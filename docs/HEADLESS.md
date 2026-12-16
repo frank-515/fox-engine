@@ -131,6 +131,7 @@ type World interface {
 | `talk` | `target`（可省） | 打开最近的对话，或 `target` 指定的那个（`"owl"`）；回复 `dialogue`：`open`、`script`、`node`、`speaker`、`text`（**当前可见**的字符）、`typing`、`choices` |
 | `advance` | — | 说话键再按一次：先补完打字机，再前进；节点在等选择时**拒绝**（替玩家回答问题是错的） |
 | `choose` | `index`（0 起） | 按 `dialogue.choices` 的下标作答；和 `ui` 里的 `dlg.choice.N` 同一个编号。选择不是前进，打字中也能选 |
+| `mem` | `gc`（可选） | 内存读数：`mem` 里是 `heapAlloc`/`heapSys`/`heapObjects`/`stackInuse`/`gcCount`/`pauseMs`/`goroutines`。`gc:true` 先强制回收再读（soak 要"活对象"，不要"还没回收的垃圾"）；默认不回收，因为一个改变被测量帧的命令没法信 | 另外：**这个数字只对「发一条、读一条」的客户端成立**（D-401）。把一整批命令一次性灌进 stdin、中间不等回复，Ebiten 的图形命令队列就不会被排空，同一份二进制的 `heapAlloc` 会按 0.75 MB/帧线性涨（`diorama` 3000 帧实测 2304 MB，而同样 3000 帧发一条读一条是 184 MB 且不涨）。读数只跟一条 `step` 里连跑多少帧有关（100 帧 84 MB、250 帧 185 MB、1000 帧 648 MB），所以 `step n` 的 `n` 不要超过 250。
 | `overlay` | `visible`、`details`（都可省） | 读或拨 F1/F3 调试浮层：省参数 = 只读（`overlayShown`/`overlayDetail`/`overlay[]`）；给了开关就改，改完补跑一帧让文字与本帧一致；demo 没编进浮层时**改**会报错，**读**答"隐藏、0 行" |
 | `anim` | `key`、`value`（都可省） | 动画状态机：省参数 = 只读（`anim`：`state`、`time`、`clip`、`index`、`fading`、`params[]`、`samples[]`、`nodes[]`、`arrows[]`、`recent[]`）；给了 `key`/`value` 就写参数（数值与 `true`/`false` 按声明解释，其余当 trigger 拉一下），并补跑一帧让箭头真的走 |
 | `inspect` | — | 活状态的检视树：`tree[]`（类型、名字、字段）+ `paths[]`（可写的路径）+ `undoDepth` |

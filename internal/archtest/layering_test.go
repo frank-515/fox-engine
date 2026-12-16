@@ -116,6 +116,9 @@ var declaredEdges = map[string]string{
 	modulePath + "/pkg/light->" + modulePath + "/pkg/render": "a light map is an offscreen target: pkg/render already owns Target, Clear and the allocation counters, and re-implementing that here would be a second answer to the same question (D-372).",
 	modulePath + "/pkg/light->" + modulePath + "/pkg/shader": "the lighting is two Kage programs; light composes them and must be able to name them. Same leaf as render's edge, so no cycle (D-372).",
 
+	modulePath + "/pkg/debug->" + modulePath + "/pkg/meminfo":    "the F3 panel prints the memory block itself: meminfo is a leaf that reads runtime.MemStats and imports nothing internal, so every game gets the panel without registering a section (D-394).",
+	modulePath + "/pkg/headless->" + modulePath + "/pkg/meminfo": "the `mem` verb answers with meminfo's own snapshot type, so a tool and the panel report the same fields (D-394).",
+
 	modulePath + "/pkg/dialogue->" + modulePath + "/pkg/script": "a dialogue choice is gated by script.Cond; script is a leaf evaluator with no imports of its own.",
 	modulePath + "/pkg/trigger->" + modulePath + "/pkg/script":  "a zone fires on script.Cond for the same reason.",
 }

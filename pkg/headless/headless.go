@@ -30,6 +30,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +40,7 @@ import (
 
 	"github.com/frank-515/fox-engine/pkg/anim"
 	"github.com/frank-515/fox-engine/pkg/edit"
+	"github.com/frank-515/fox-engine/pkg/meminfo"
 )
 
 // Sized worlds can state their logical screen size, which lets hello and ping
@@ -129,6 +132,12 @@ type Request struct {
 	// X2 and Y2 are the release point for drag, the end of the gesture.
 	X2 float64 `json:"x2,omitempty"`
 	Y2 float64 `json:"y2,omitempty"`
+	// Path makes mem write a heap profile (implies a collection first). Same field
+	// the frame commands use for their output file.
+	// GC makes mem collect before reading (default false: the reading then
+	// includes garbage the collector has not reached, which is what a player's
+	// machine looks like).
+	GC bool `json:"gc,omitempty"`
 	// Text is what to type for the type command: a string, not a key name, so
 	// Chinese and emoji arrive as themselves instead of after five round trips
 	// through a key table.
@@ -201,6 +210,9 @@ type Reply struct {
 	Dialogue *DialogueState `json:"dialogue,omitempty"`
 	// Anim is the animation state machine's state (anim).
 	Anim *anim.Snapshot `json:"anim,omitempty"`
+	// Mem is the runtime's memory reading (mem): what F3's [mem] block shows,
+	// plus every number behind it.
+	Mem *meminfo.Snapshot `json:"mem,omitempty"`
 	// Overlay is the debug panel as lines, and its two switches (overlay).
 	Overlay       []string `json:"overlay,omitempty"`
 	OverlayShown  bool     `json:"overlayShown"`
@@ -239,7 +251,7 @@ type Reply struct {
 var Commands = []string{
 	"hello", "ping", "step", "input", "press", "hold", "state", "sprites",
 	"hierarchy", "pick", "shot", "diff", "frame", "actions", "reset", "quit",
-	"ui", "click", "hover", "drag", "scroll", "type", "overlay",
+	"ui", "click", "hover", "drag", "scroll", "type", "overlay", "mem",
 	"inspect", "get", "set", "call", "undo", "edit",
 	"talk", "advance", "choose",
 	"anim",
@@ -444,6 +456,35 @@ func (s *Session) handle(req Request) (rep Reply, quit bool) {
 
 	case "anim":
 		return s.handleAnim(req, &rep)
+
+	case "mem":
+		// A forced collection first, when asked: a soak wants "live objects", not
+		// "objects the GC has not got to yet". It costs ~10 ms and is never the
+		// default, because a debug command that changes the frame it measures is
+		// a command a tool cannot trust.
+		if req.GC || req.Path != "" {
+			runtime.GC()
+		}
+		// A number answers "how much"; a profile answers "of what". The path is the
+		// only way to find out why a demo's steady state is 185 MB, and it is one
+		// line here against re-running the whole thing under a profiler that cannot
+		// drive the game.
+		if req.Path != "" {
+			f, err := os.Create(req.Path)
+			if err != nil {
+				return s.fail(req, err), false
+			}
+			err = pprof.WriteHeapProfile(f)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				return s.fail(req, err), false
+			}
+		}
+		m := meminfo.Read()
+		rep.Mem = &m
+		rep.OK = true
 
 	case "overlay":
 		ov, ok := As[Overlay](s.World)

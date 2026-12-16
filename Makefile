@@ -238,7 +238,26 @@ shot-crates: ## Capture the sandbox with the solver wireframe on
 bench: ## Time the rigid body backend at the engine's performance target
 	$(GO) test ./pkg/physics/box2d -run XXX -bench . -benchtime 120x
 
+.PHONY: check-windows
+check-windows: ## Cross-compile and vet for Windows (build target, not a supported platform)
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build ./...
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) vet ./...
+	for d in platformer topdown uilab diorama enchant; do \
+		GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -o /tmp/fox-$$d.exe ./examples/$$d || exit 1; \
+	done
+	@echo "windows: builds, not run"
+
+.PHONY: stability
+stability: ## Every pkg/* is classified in docs/STABILITY.md
+	$(GO) run ./internal/stabilitycheck
+
+.PHONY: soak
+SOAK_FRAMES ?= 3000
+
 .PHONY: playtest
+soak: headless-build ## Run every demo for a long time and fail if memory climbs
+	$(GO) run ./internal/soak -frames $(SOAK_FRAMES)
+
 playtest: ## Let the top-down demo play itself, then judge the report
 	rm -rf dist/playtest
 	FOX_PLAYTEST=dist/playtest FOX_PLAYTEST_FRAMES=300 FOX_NO_AUDIO=1 $(GO) run $(EXAMPLE)
@@ -345,4 +364,4 @@ i18ncheck: ## Every translated key is used, and zh and en have the same keys
 	$(GO) run ./internal/i18ncheck
 
 .PHONY: check
-check: fmt-check vet arch test doccheck democheck i18ncheck ## The full gate: format, vet, layering, test, doc numbers, demo registry, translations
+check: fmt-check vet arch test doccheck democheck i18ncheck stability ## The full gate: format, vet, layering, test, doc numbers, demo registry, translations, stability table

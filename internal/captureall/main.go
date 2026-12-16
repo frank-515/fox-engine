@@ -12,7 +12,6 @@
 package main
 
 import (
-	"syscall"
 	"time"
 
 	"flag"
@@ -177,11 +176,10 @@ func run(s demos.Shot, out string, quiet bool, limit time.Duration) error {
 // turned into "the game is stuck". So the child gets its own process group and
 // a timeout, and the group is killed on both paths.
 func runKillable(cmd *exec.Cmd, limit time.Duration) error {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	ownProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	pgid := cmd.Process.Pid
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
@@ -193,6 +191,6 @@ func runKillable(cmd *exec.Cmd, limit time.Duration) error {
 	}
 	// Always take the group down: a well-behaved capture has already exited, and
 	// signalling a dead group is a no-op.
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	killGroup(cmd)
 	return err
 }

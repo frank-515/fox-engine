@@ -1906,3 +1906,48 @@ CFBundleIconFile              icon.icns
 NSHighResolutionCapable       true
 FoxCommit / FoxBuildDate      可追溯字段
 ```
+
+---
+
+## ㊷ R9：运行时保障（内存面板、soak、稳定性表、Windows 编译）
+
+### 它保证什么
+
+- **F3 有内存一栏，且是内建的**：打开 F3，`[mem]` 段在任何游戏里都在（`heap`/`sys`、`obj`/`gc`/`pause`、`stack`/`goroutines`），不需要游戏注册；F3 关着时零成本（不调 `ReadMemStats`），`Frozen` 时三行照样在但没有数字（基线不会因机器不同而红）。
+- **"漏没漏"是可计算的**：`meminfo.Trend` 用最近 8 个样本的斜率，跳过启动台阶；`+0 KB/千帧` 与 `+40 KB/千帧` 是两种命运，而一张快照分不出来。
+- **`make soak` 会红**：五个 demo 各 3000 帧，每 250 帧强制 GC 后采样，斜率超 24 KB/千帧或 2000 对象/千帧就失败。实测全部通过（`diorama` 稳态 184 MB、斜率负值——3D 缓冲是常驻不是泄漏）。
+- **`mem` 命令可信**：`headlesscheck` 断言"强制回收后不大于回收前"（否则说明命令在返回缓存）与"回答了"、"还在跑之后还回答"。
+- **没有包是未分类的**：`stabilitycheck` 在 `make check` 里跑，43 个 `pkg/*` 全部有级别（27 Stable / 15 Beta / 1 Experimental），表里出现不存在的包也红。
+- **Windows 至少能编译**：`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...` + 五个 demo + `go vet` 全绿（本机实测，CI 同命令）。这抓到了一个真问题：`internal/captureall` 的 `syscall.Setpgid`/`Kill` 让整个仓库在 Windows 上编译不过（`kill_unix.go`/`kill_windows.go` 拆开修好）。
+
+### 它不保证什么
+
+- **不保证 Windows 能跑**：只是编译通过。没人用 Windows 玩过 Fox，`docs/STABILITY.md` 明说。
+- **不保证"不卡"**：soak 只看内存。帧时间漂移是 `visreg` 与 `playtest` 的事，它们看的是不同的问题。
+- **不保证内存预算**：阈值是泄漏探测器不是预算表；`diorama` 的 184 MB 稳态没有超标，但它对一个 480×270 的陈列室来说不算小，这就是 3D CPU 光栅的现状。
+- **不保证稳定性表是对的**：`stabilitycheck` 只查完整性；一个包该是 Stable 还是 Beta 是人的判断。
+- **不保证"灌命令"也能读到同样的内存**：`mem` 的读数与客户端节奏有关（D-401）。发一条读一条时 `diorama` 3000 帧稳态 184 MB 不涨；把同一批命令一次性塞进 stdin，Ebiten 的图形命令队列不被排空，读数按 0.75 MB/帧线性涨（实测 2304 MB）。soak、`headless.Client`、`headlesscheck` 全是发一条读一条，所以它们看到的是前者；一个自己管道灌命令的脚本看到的是后者，且**不是引擎泄漏**。
+
+### 怎么验（不要声音）
+
+```bash
+export CGO_ENABLED=0
+make stability                      # stabilitycheck: 43 packages — 27 stable, 15 beta, 1 experimental
+make headless-build
+go run ./internal/headlesscheck -only mem -parity=false   # 5 条断言
+make soak                           # 12 秒，5 行 ok/LEAK
+make check-windows                 # GOOS=windows 的 build + vet + 五个 demo
+```
+
+F3 面板（`-overlay` 打开后 `overlay` 命令）：
+
+```
+FPS  60.0   steps 1
+...
+[mem]
+heap 38.2 MB   sys 71.4 MB
+obj 21k   gc 14   pause 0.31 ms
+stack 1.1 MB   goroutines 9
+[world]
+...
+```

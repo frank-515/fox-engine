@@ -76,3 +76,40 @@ jobs:
           go run ./cmd/fox-new -name smoke -remove
           git status --porcelain
           test -z "$(git status --porcelain -- examples internal/demos | grep -v '^?? examples/smoke')"
+
+  # Windows is a *build* target, not a supported platform: nobody has run a Fox
+  # game on Windows, so this job proves the code still compiles there and says
+  # nothing about whether it works. That distinction is the point — a compile that
+  # silently rots (a syscall, a path separator, an API that only exists on unix)
+  # is cheap to keep green and expensive to discover later.
+  #
+  # CGO is off on purpose: it is what makes a static binary cross-compilable from
+  # a Linux runner, and it is what the engine already asks of its macOS builds.
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: cross-compile every package and every demo
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: |
+          go build ./...
+          for d in platformer topdown uilab diorama enchant; do
+            go build -o "/tmp/fox-$d.exe" "./examples/$d"
+          done
+
+      - name: vet for windows
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: go vet ./...

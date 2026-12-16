@@ -11,6 +11,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
 	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/meminfo"
 )
 
 // Priority is high so the overlay draws above every other module.
@@ -55,6 +56,15 @@ type Overlay struct {
 	last      *engine.FrameStats
 	lastAlpha float64
 	lastScale int
+
+	// mem is the last memory sample and how often it refreshes. ReadMemStats
+	// stops the world for a few microseconds, which is invisible once a second
+	// and measurable sixty times a second — an instrument that changes the thing
+	// it measures.
+	mem      meminfo.Snapshot
+	memEvery int
+	memAt    int
+	memSeen  bool
 }
 
 // New creates an overlay that starts visible.
@@ -88,7 +98,33 @@ func (o *Overlay) Update(c *engine.Ctx) {
 	if inpututil.IsKeyJustPressed(ebiten.KeyF3) {
 		o.ToggleDetails()
 	}
+	// Memory is sampled only while the detail panel is open: closed panels must
+	// not cost anything, and a game that never presses F3 must never pay for
+	// ReadMemStats.
+	if o.Details && !o.Frozen {
+		every := o.memEvery
+		if every <= 0 {
+			every = 30
+		}
+		// c is always non-nil when the engine calls this; the tools construct the
+		// overlay directly and pass nil, and a nil frame number is simply "sample
+		// now".
+		frame := 0
+		if c != nil && c.Frame != nil {
+			frame = int(c.Frame.TotalSteps)
+		}
+		if !o.memSeen || frame-o.memAt >= every || frame < o.memAt {
+			o.mem = meminfo.Read()
+			o.mem.Frame = frame
+			o.memAt, o.memSeen = frame, true
+		}
+	}
 }
+
+// Memory is the last sample the panel took. Tools read it instead of calling
+// ReadMemStats themselves, so "what F3 shows" and "what the tool reports" are the
+// same reading.
+func (o *Overlay) Memory() meminfo.Snapshot { return o.mem }
 
 // Dump is what the panel is showing, as lines. It is the headless answer to
 // "what does F3 look like right now": a tool can read the same text a player sees
@@ -100,6 +136,16 @@ func (o *Overlay) Dump() []string {
 	out := append([]string(nil), o.timings()...)
 	if !o.Details {
 		return out
+	}
+	// Memory first and always: every game that presses F3 wants to know whether
+	// it is leaking, and none of them would remember to register the section.
+	out = append(out, "[mem]")
+	if o.Frozen {
+		out = append(out, meminfo.FrozenLines()...)
+	} else if o.memSeen {
+		out = append(out, o.mem.Lines()...)
+	} else {
+		out = append(out, meminfo.Read().Lines()...)
 	}
 	for _, s := range o.sections {
 		out = append(out, "["+s.Title+"]")

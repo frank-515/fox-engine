@@ -35,6 +35,11 @@ jobs:
       - name: automatic playtest
         run: make playtest
 
+      # Memory is the one failure a five-second smoke test cannot see: 40 KB per
+      # thousand frames is invisible in a frame and fatal in an hour.
+      - name: memory soak
+        run: make soak
+
       - name: race detector
         run: make race
 

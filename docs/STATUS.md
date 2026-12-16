@@ -49,6 +49,7 @@
 | 网络 | `pkg/lockstep`：**命令型 lockstep**（每 tick 每玩家 4 字节，不传状态）、输入延迟 + 预测 + 回滚重演、周期性交换校验和并报 tick + 双方哈希；传输层两实现（`InProc` 可注入延迟/丢包用于无时钟测试，`TCP` 走真 socket，读写各一个 goroutine、队列满报 `ErrBacklog` 而不是阻塞）；单线程 poll 驱动，无 goroutine（除 TCP 的读写泵）、无锁 |
 | AI 开发桥 | MCP over stdio，50 个工具 / 11 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** + **浮层文本 dump**；可托管的 demo 名单直接查注册表 |
 | **发行（R8）** | `make app` → 可双击的 `dist/Fox.app`（`Contents/{MacOS/fox, Info.plist, Resources/{game.pak, icon.icns, modules/}}`，ad-hoc 签名，`codesign --verify` 过）；`make dmg` → 14 MB 的 `dist/Fox.dmg`；`Fox -version` 与 `make version` 读同一份 `buildinfo`（来自 `git describe --tags`，无 tag 报 `dev`）；运行时不依赖 cwd（`appdir.Resources()` = `<exe>/../../Resources`，双击与从 `/` 启动都读包内资产）；日志 `~/Library/Logs/Fox/fox.log`（保留 3 份、开档轮转），崩溃包 `~/Library/Application Support/Fox/crash/`；`make notarize` 缺 secret 时跳过不红。详见 [docs/RELEASING.md](RELEASING.md) |
+| **运行时保障（R9）** | F3 内建 `[mem]` 一栏（heap/sys、obj/gc/pause、stack/goroutines；F3 关着时零成本，`Frozen` 时保持行数）；`pkg/meminfo.Trend` 给出**斜率**（字节与对象/千帧），跳过启动台阶；无头 `mem` 命令（可 `gc:true`）；`make soak` 五个 demo 各 3000 帧、斜率超阈值即红；`make check-windows` 与 CI 的 `windows` 作业（编译目标，不是支持平台）；`docs/STABILITY.md` + `make stability`：43 个包全部有名有姓（27 Stable / 15 Beta / 1 Experimental），新增包不写级别即红 |
 | **AI 操作器** | 替代可视化编辑器：`pkg/edit`（内容文档按路径读写，8 个动词，**类型不许变 + 错路径喊名字 + 先校验后换树**）、活状态 `inspect/get/set/call/undo`、崩溃包 `pkg/crash`（report/stack/scene/frame）+ `fox_crash`；见 [docs/OPERATOR.md](OPERATOR.md) |
 
 做不到（有意为之，不是漏做）：
@@ -63,8 +64,8 @@
 
 ## 二、代码地图
 
-**76 个包**（42 个 `pkg` + 18 个 `internal` + 5 个 `cmd` + 11 个示例包），约 72.8k 行 Go（含测试），
-**847 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
+**79 个包**（43 个 `pkg` + 20 个 `internal` + 5 个 `cmd` + 11 个示例包），约 73.6k 行 Go（含测试），
+**851 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
