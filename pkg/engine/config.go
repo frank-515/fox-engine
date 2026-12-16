@@ -1,0 +1,48 @@
+package engine
+
+import "github.com/frank515/fox-engine/pkg/core"
+
+// Config describes how the engine window and main loop behave.
+//
+// Width and Height are the logical resolution: every module draws into a
+// canvas of exactly that size, and the engine scales it up to the window with
+// an integer factor (see Screen). That is what keeps pixel art square.
+type Config struct {
+	// Title is the window title.
+	Title string
+	// Width and Height are the logical (pixel-art) resolution, e.g. 480x270.
+	Width, Height int
+	// WindowScale is the initial window size multiplier. Default 3.
+	WindowScale int
+	// TPS is the Ebiten update rate. Default 60.
+	TPS int
+	// FixedStep is the fixed logical step in seconds. Default 1/60.
+	FixedStep float64
+	// Resizable allows the user to resize the window. Default true.
+	Resizable bool
+	// Vsync enables vertical sync. Default true.
+	Vsync bool
+}
+
+// withDefaults fills in every zero value with a sane one.
+func (c Config) withDefaults() Config {
+	if c.Title == "" {
+		c.Title = "Fox Engine"
+	}
+	if c.Width <= 0 {
+		c.Width = 480
+	}
+	if c.Height <= 0 {
+		c.Height = 270
+	}
+	if c.WindowScale <= 0 {
+		c.WindowScale = 3
+	}
+	if c.TPS <= 0 {
+		c.TPS = 60
+	}
+	if c.FixedStep <= 0 {
+		c.FixedStep = core.DefaultFixedStep
+	}
+	return c
+}

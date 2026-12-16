@@ -1,0 +1,50 @@
+# golangci-lint v2 configuration.
+#
+# Install: brew install golangci-lint
+# Run:     golangci-lint run ./...
+#
+# The depguard rules mirror internal/archtest: the layering is enforced twice on
+# purpose, once as an installable linter and once as a plain `go test` that
+# works with no extra tooling.
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - depguard
+    - misspell
+    - unconvert
+    - unparam
+  settings:
+    depguard:
+      rules:
+        # core is the leaf of the dependency graph.
+        core-is-a-leaf:
+          files:
+            - "**/pkg/core/**"
+          deny:
+            - pkg: "github.com/frank515/fox-engine/pkg/"
+              desc: "pkg/core must not import any other engine package"
+            - pkg: "github.com/frank515/fox-engine/examples/"
+              desc: "pkg/core must not import examples"
+
+        # The facade composes modules through interfaces only.
+        engine-only-depends-on-core:
+          files:
+            - "**/pkg/engine/**"
+          deny:
+            - pkg: "github.com/frank515/fox-engine/examples/"
+              desc: "pkg/engine must not import examples"
+
+        # The library must never depend on the demos.
+        no-examples-from-pkg:
+          files:
+            - "**/pkg/**"
+          deny:
+            - pkg: "github.com/frank515/fox-engine/examples/"
+              desc: "engine packages must not import examples"
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
