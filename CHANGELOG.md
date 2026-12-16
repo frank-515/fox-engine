@@ -4,6 +4,37 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.11.0-layered] - 2026-12-16
+
+第十一期：把无头模式从"能看一张图"推到"能解释这一帧、能点中它、能一边打一边拍、能量化改没改"。
+逐项验收见 `docs/ACCEPTANCE.md` 第 ⑮ 节，协议细节见 `docs/HEADLESS.md`。
+
+### Added
+- `pkg/render`：`screen.go`（`screenRectOfTexture` / `screenRectOfWorld`）；`SpriteInfo` 增 `screen`；
+  `Draw` 在 blit 前用**同一份** `op.GeoM` 记录画布 AABB，剔除分支用相机矩阵近似。旋转精灵取外接矩形。
+- `pkg/headless`：`hierarchy.go`（`Node`/`Layer`/`CameraInfo`/`Hierarchy`、`GroupLayers`、可选接口 `Hierarchical`、
+  `Node.Point`、`DefaultPickLimit`）、`clip.go`（`Clip`+`Validate`+`MaxClipScale`、最近邻 `crop`、`Diff`）。
+- `pkg/headless` 新命令 4 个：`hierarchy`（相机 + 分层 + 绘制顺序）、`pick`（点 → 名字，最上面先）、
+  `shot`（跑脚本再抓帧，可裁剪放大）、`diff`（与 PNG 比，可写出标红图）。
+- `internal/mcpserver`：`fox_headless_hierarchy` / `fox_headless_pick` / `fox_headless_shot` / `fox_headless_diff`。
+  工具总数 31 → **35**。
+- `internal/headlesscheck`：25 → **44** 条（层级 6、拾取 4、回放截图 5、差分 6）。
+- 单测：`pkg/headless` 新增 11 个（`Point`、`GroupLayers`、层级/拾取/脚本/裁剪/最近邻放大）。
+
+### Changed
+- `hierarchy` 的层卷起来放在 `Session` 里算（`GroupLayers`），世界只交节点：世界算错层也不会和节点表对不上。
+- `fox_headless_sprites` 的输出同时打印 `world` 与 `screen`。
+
+### Fixed
+- `Request` 的 `X, Y float64` 共享一个 json tag 导致 `x`/`y` 被整体丢弃（`pick` 永远拿到 0,0）。**Go 的字段组
+  共享 tag**，拆成两个独立字段。
+- `ebiten.Image.ReadPixels` 在 v2 没有返回值，原写法编译不过。
+
+### Repo
+- 模块路径 `github.com/frank515/fox-engine` → **`github.com/frank-515/fox-engine`**（GitHub 上 `frank515`
+  是另一个账号，旧路径会让 `go get` 打到别人的命名空间）。63 个文件 127 处全量替换。
+- 仓库建好并推送：`https://github.com/frank-515/fox-engine`（private），含全部历史与 tag。
+
 ## [v0.10.0-headless] - 2026-12-16
 
 第十期：给引擎装一个**可以脚本化、可以逐字节验收**的无头模式（headless mode），并让 AI 通过 MCP 完整驱动它。

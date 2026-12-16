@@ -72,6 +72,10 @@ type World interface {
 
 可选接口 `Sized`（`Size() (int, int)`）：实现了，`hello`/`ping` 就能直接回答"一帧多大"，不用先画一帧。
 
+可选接口 `Hierarchical`（`Hierarchy() (Hierarchy, error)`）：实现了，`hierarchy` / `pick` 就能回答"这一帧是
+怎么叠出来的、这个像素底下是谁"。**故意做成可选**：世界可以无头但不必可解释，一个只有菜单、没有绘制顺序的
+世界拒绝这个命令比编一份假的层级要好。
+
 **为什么不用 `json.Decoder` 读命令流**：解码器遇到语法错误后可能不再消费后面的字节，于是下一条完整命令被当成坏行的尾巴吞掉，甚至把 `quit` 也吞掉，服务端就吊在那里。这里用 `bufio.Reader.ReadBytes('\n')` 逐行读、逐行 `json.Unmarshal`，坏行只坏它自己。
 
 **为什么 `handle` 用具名返回值**：`defer recover` 只有在函数有具名返回值时才能改写"将要返回的东西"。用匿名返回值时，一个 panic 会被吞成一条空回复，调用方看到的是"成功但什么都没有"。
@@ -112,7 +116,11 @@ type World interface {
 | `press` | `action` | **排队一个"点按"**：下一帧按下、该帧结束松开 |
 | `hold` | `action`、`n` | 按下 → 跑 n 帧 → 抬起（失败也抬起，避免卡键） |
 | `state` | — | `Snapshot()` 的 JSON（相机、玩家、计数器……） |
-| `sprites` | `limit`、`all` | 上一帧的绘制列表：名字、层、排序键、位置、包围盒、是否被剔除 |
+| `sprites` | `limit`、`all` | 上一帧的绘制列表：名字、层、排序键、位置、`world` 与 `screen` 两套包围盒、是否被剔除 |
+| `hierarchy` | — | 相机 + 分层统计 + 按**绘制顺序**的节点：`order`、`layer`、`world`、`screen`、`culled` |
+| `pick` | `x`、`y`、`limit`（默认 8） | 画布点 → 名下的节点，**最上面先**；`count` 是全部命中数，`hits` 被 `limit` 截断 |
+| `shot` | `script`、`clip`、`path` | 先跑一段脚本，再抓那一帧；`clip` 裁剪放大，`ran` 报告跑了几步 |
+| `diff` | `path`、`out` | 和磁盘上的 PNG 比：`changed/total/ratio/maxDelta/box`，`out` 写出把差异标红的图 |
 | `frame` | `path` | 写 PNG；路径语义见下 |
 | `actions` | — | 可用 action 列表 |
 | `reset` | — | 回到第 0 帧（重建世界） |
@@ -123,6 +131,25 @@ type World interface {
 **`press` 为什么需要一个队列。** 输入映射是**轮询式**的：`Update` 里问"这一帧 `JustPressed(jump)` 吗"。如果 `SetAction(true)` 紧跟 `SetAction(false)` 都发生在两次采样之间，游戏什么都没看见——第一版就是这样，`press jump` 之后狐狸纹丝不动。现在 `press` 把 action 放进 `pending`，`step` 的**第一帧**按下、该帧结束松开：刚好一帧的"按下"，正是 `JustPressed` 的定义。
 
 **`frame` 的路径规则。** 以 `.png` 结尾（大小写不敏感）就是那个文件；其他一切（空、以 `/` 结尾、已存在的目录、一个裸名字）都当成抓帧目录，写 `frame.png` + `scene.json`。和 `FOX_CAPTURE=dir` 的产物一致，所以两边的帧可以直接比字节。
+
+**`hierarchy` 为什么要两个矩形。** `world` 是游戏自己的坐标（AABB，包围盒），推理关卡、算距离用它；
+`screen` 是把相机、pivot、旋转、整数吸附全算进去之后的画布坐标，点选用它。平台示例开局相机跟随，
+同一个精灵可以是 `world [231,224,16x16]` / `screen [263,224,16x16]`——两者差 32 像素，谁也别拿另一个凑合。
+
+`screen` 在 `pkg/render` 里算：那是唯一拿得到"最终矩阵"的地方，在 blit **之前**用同一份 `op.GeoM` 求外接矩形。
+旋转精灵取外接矩形是刻意的——点"狐狸中间"不该落进两条腿之间那 1 像素缝里。被剔除的精灵没有最终矩阵，
+用相机矩阵投影 `world bounds` 近似，保留"它本来会出现在哪"。
+
+**`pick` 为什么最上面先。** 渲染器按绘制顺序记录，最后画的就是最前面的。所以 `hits[0]` 是"你在这个像素上
+看到的东西"，`hits[len-1]` 是最底下的背景。被剔除的节点**不参与拾取**：它没画到屏幕上，点它等于点空气。
+
+**`shot` 的脚本为什么复用 `Request`。** 只允许 `step` / `press` / `hold` / `input`，其它一律报错。这样
+"按一下跳、等 6 帧、截图"是**一次调用一条时间规则**，不受客户端往返抖动影响——分开发三条命令，中间隔多久
+取决于网络，抓到的帧就对不上了。被拒绝的 verb 里最要紧的是 `quit`（脚本不该能关掉宿主）和 `frame`
+（截图只发生在最后，避免一段脚本写出一堆中间帧）。
+
+**`clip` 的放大是最近邻。** 像素画放大必须脆：插值会凭空造出源图里没有的颜色，然后你就开始对着一个
+不存在的中间色怀疑素材。`MaxClipScale=16`，越界报错而不是静默裁到边界。
 
 **`step` 有上限。** 默认 200000 帧，超了直接拒绝且**不推进世界**。一个从 stdin 来的 `n: 1e9` 不应该把机器锁死。
 
@@ -160,7 +187,7 @@ fmt.Println(rep.Hash, rep.Width, rep.Height, rep.Bytes)
 
 ### 给 AI（MCP）
 
-`internal/mcpserver/tools_headless.go` 暴露 12 个工具，一个回合大概长这样：
+`internal/mcpserver/tools_headless.go` 暴露 16 个工具，一个回合大概长这样：
 
 ```
 fox_headless_start   game=platformer auto=true     # 起子进程（必要时先 go build）
@@ -170,6 +197,10 @@ fox_headless_step    n=6
 fox_headless_state                                 # 玩家 y 变了吗？grounded?
 fox_headless_frame   path=dist/ai-shot             # 内联返回 PNG，模型直接看见
 fox_headless_sprites limit=8                       # 谁在画、谁被剔除
+fox_headless_hierarchy                             # 相机 + 分层 + 按绘制顺序的节点
+fox_headless_pick    x=264 y=232                   # 这个像素底下是谁（最上面先）
+fox_headless_shot    script=[press jump, step 6] clip={x:0,y:180,w:80,h:60,scale:3}
+fox_headless_diff    path=/tmp/ref1/frame.png out=/tmp/diff.png
 fox_headless_stop
 ```
 
@@ -182,8 +213,8 @@ fox_headless_stop
 ## 五、验收
 
 ```bash
-make headless-check        # 25 条，需要能开窗口（最后两条要和窗口版比像素）
-make headless-check-fast   # 23 条，跳过窗口对比
+make headless-check        # 44 条，需要能开窗口（最后两条要和窗口版比像素）
+make headless-check-fast   # 42 条，跳过窗口对比
 ```
 
 实跑输出（2026-12-16）：
@@ -204,6 +235,27 @@ ok    sprites: the list is non-empty
 ok    sprites: every entry is named
 ok    sprites: culling is visible in the data
 ok    sprites: limit trims the list
+ok    hierarchy: the world describes its frame
+ok    hierarchy: nodes are in draw order
+ok    hierarchy: drawn + culled equals the sprite count
+ok    hierarchy: visible nodes all carry a screen rect
+ok    hierarchy: layers read bottom to top
+ok    hierarchy: the camera comes with the frame
+ok    pick: the point under the fox answers
+ok    pick: the fox is the topmost hit at its own centre
+ok    pick: the reply counts every hit, not just the listed ones
+ok    pick: a far corner is not the fox
+ok    shot: the script runs and the frame is written
+ok    shot: the clip is magnified to 160x120
+ok    shot: the tape advanced the world
+ok    shot: the state in the reply is the frame that was photographed
+ok    shot: a clipped frame is not the whole frame
+ok    diff: comparing a frame with itself works
+ok    diff: an untouched frame is identical
+ok    diff: comparing after a jump works
+ok    diff: the jump changed pixels
+ok    diff: the change is localised to a box
+ok    diff: a diff image is written on request
 ok    frame: a file path writes that PNG
 ok    frame: a directory path writes frame.png
 ok    frame: a directory path also writes scene.json

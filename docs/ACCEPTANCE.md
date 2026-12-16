@@ -297,12 +297,73 @@ make headless              # 手工敲 JSON：step / press jump / state / frame
 
 ---
 
+## ⑮ 画面层级 + 交互回放 + 截图反馈（P11）
+
+**目标**：让 AI 不只看得到一张图，还能**解释**这一帧是怎么叠出来的、**点中**画面里的东西、
+**一边打一遍拍**、并且能**量化**"改了没有"。这是"AI 原生开发"缺的最后一段：之前只能看像素，
+说不清"这个像素底下是谁"，也没法把"按一下跳、等 6 帧"变成一次原子调用。
+
+**做了什么**
+
+- `pkg/render/screen.go`：`screenRectOfTexture` / `screenRectOfWorld`，把最终矩阵（`op.GeoM`）换算成画布 AABB。
+- `pkg/render`：`SpriteInfo` 增 `screen [4]float64`；`Draw` 在 blit **之前**用同一份矩阵 `record`；剔除分支用
+  相机矩阵投影 `world bounds` 近似（保留"它本来会在哪"）。旋转精灵取外接矩形（刻意的：点狐狸中间不该落进腿缝）。
+- `pkg/headless/hierarchy.go`：`Node` / `Layer` / `CameraInfo` / `Hierarchy` 纯数据类型、`GroupLayers`（层卷起来只
+  有一个实现，世界算错了也不会和节点表对不上）、可选接口 `Hierarchical`、`Node.Point`、`DefaultPickLimit=8`。
+- `pkg/headless/clip.go`：`Clip`（`Validate` 越界报错、`MaxClipScale=16`）、`crop`（**最近邻**手写循环）、
+  `Diff`、`Session.pixels/diffFrames`。
+- `pkg/headless`：新命令 `hierarchy` / `pick` / `shot` / `diff`；`shot` 的 `script` 复用 `Request`
+  （只允许 `step`/`press`/`hold`/`input`，`quit` 与 `frame` 一律拒绝）。
+- 两个 demo 各写一份 `Hierarchy()`（`pkg/headless` 不 import `pkg/render`，`internal/archtest` 的子系统互引规则）；
+  `headlessSprites` 补 `Order`（= 切片下标，渲染器就是按绘制顺序记录的）与 `Screen`。
+- MCP 新增 4 个工具：`fox_headless_hierarchy` / `pick` / `shot` / `diff`（`shot` 默认把 PNG **内联**返回，
+  模型看不见文件路径）。工具总数 31 → **35**，provider 仍是 9。
+- `internal/headlesscheck`：25 → **44** 条（新增 21 条：层级 6、拾取 4、回放截图 5、差分 6）。
+
+**证据（2026-12-16，Mac mini，实跑）**
+
+```
+$ ./dist/fox-headless -game platformer -quiet     # step 120 → hierarchy
+hierarchy: sprites 20, drawn 9, culled 11, layers [(-1,5),(0,15)]
+camera: ortho at (240,135) zoom 1 rotation 0 view [0,0,480x270]
+node  5 'fox' layer 0 world [231,224,16x16] screen [263,224,16x16]   ← 相机跟随，两套矩形不同
+
+$ pick x=24 y=230    → [(5,'fox',224)]
+$ pick x=240 y=200   → [(2,'block',200)]
+
+$ shot script=[press jump, step 6] clip=80x60@3
+   → 240x180, 949 B, sha 706d7ec9193b7986, ran 6, state.player [24, 206.0833]   ← 起跳生效
+
+$ diff 同帧 vs 自身        → changed 0
+$ diff 跳起 6 帧 vs 同帧   → changed 176 / 129600 (0.136%), maxDelta 194, box [26,207,11,32]
+```
+
+MCP 侧（`/tmp/drive.py`，`initialize` → 4 个新工具 → `stop`）：`fox_headless_shot` 返回 1 个 `image/png` 内联块
+（`320x240, 1019 B, sha c7964c8e5eb52b2e`），`fox_headless_diff` 对一张完全不同的旧参考图给出
+`1273/129600 (0.982%), box [5,7,471x263]`——说明比较逻辑对"整张都不一样"也不会崩。
+
+**过程中修掉的两个实现级 bug**
+
+1. `Request` 里 `X, Y float64 \`json:"x,omitempty"\`` —— Go 的字段组**共享同一个 tag**，`x`/`y` 在 `encoding/json`
+   里重名而被整体丢弃：`pick` 永远拿到 (0,0)、返回 0 命中。拆成两个独立字段，注释写明原因。
+2. `ebiten.Image.ReadPixels` 在 v2 **没有返回值**，按 `if err := ...` 写直接编译失败；改为直接调用 + nil 兜住。
+
+**怎么复跑**
+
+```bash
+make headless-check        # 44 条（最后两条要能开窗口）
+make headless-check-fast   # 42 条，无显示环境
+make headless              # 手工敲：hierarchy / pick x=24 y=230 / shot / diff
+```
+
+---
+
 ## 复跑全部验收
 
 ```bash
 export CGO_ENABLED=0
 make check        # 40 个包，329 个测试函数
-make headless-check  # 无头 25 条：确定性 + 输入 + 帧文件 + 与窗口逐字节对比
+make headless-check  # 无头 44 条：确定性 + 输入 + 帧文件 + 层级/拾取/回放/差分 + 与窗口逐字节对比
 make visreg       # 三条基线逐像素一致
 make playtest     # 机器人跑 300 帧，阈值判定 ok
 make bench        # 渲染 18.9 µs/帧；box2d 300 箱 0.574 ms/步、+1000 子弹 2.714 ms/步

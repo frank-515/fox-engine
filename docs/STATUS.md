@@ -37,7 +37,7 @@
 | 音频 | WAV/OGG/MP3 按魔数嗅探解码、按名播放、BGM 交叉淡变、静音、`nil` 后端可无头跑 |
 | UI | ebitenui 包装：主题从游戏字体长出来、居中菜单（键盘 + 鼠标共享高亮）、半透明遮罩 |
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
-| AI 开发桥 | MCP over stdio，31 个工具 / 9 个 provider，9 个固定任务，抓帧 + 场景快照契约 + 无头控制 |
+| AI 开发桥 | MCP over stdio，35 个工具 / 9 个 provider，9 个固定任务，抓帧 + 场景快照契约 + 无头控制 |
 
 做不到（有意为之，不是漏做）：
 
@@ -76,9 +76,9 @@
 | `headless` | 无头协议（12 命令）、会话、客户端；**只依赖 ebiten + 标准库** | ebiten |
 | `tilemap` | Tiled 加载 + 剔除渲染 | go-tiled / core |
 | `internal/atlasgen` `pakgen` | 图集打包、`.pak` 生成 | 标准库 |
-| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、31 个工具（9 个 provider） | 标准库 |
+| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、35 个工具（9 个 provider） | 标准库 |
 | `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空 | `pkg/headless`、两个 demo |
-| `internal/headlesscheck` | 无头验收（25 条：确定性、输入、帧文件、与窗口逐字节对比） | 标准库 + `pkg/headless` |
+| `internal/headlesscheck` | 无头验收（44 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、与窗口逐字节对比） | 标准库 + `pkg/headless` |
 | `internal/archtest` | 分层规则（`go list` 真实 import 图） | 标准库 |
 | `internal/visreg` / `playtest` | 逐像素回归比对、机器人报告判定 | 标准库 |
 
@@ -99,7 +99,7 @@
 | 素材目录 / `.pak` | 7.8 MB → **840 KB**；`game.pak` **324 KB**（源的 35%） | `make pak` |
 | 视觉回归 | 3 张基线 **129600 px 完全一致** | `make visreg` |
 | playtest | 300 帧 = 535 单位 / 34 发 / 6 破坏 / 13 伤害 / 209 实体 / 49.5 fps | `make playtest` |
-| 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧同样相同 | `make headless-check`（25 条全过） |
+| 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧同样相同 | `make headless-check`（44 条全过） |
 | 无头吞吐 | `step 600` ≈ 数十毫秒（命令排空，不等 60 次 tick） | `fox_headless_step` 实测 180 帧 6.1 ms |
 | 测试 | 329 个函数 + 3 基准，`make check` ≈ 7s（缓存热），40 包全绿 | `go test ./...` |
 | 数据竞争 | `make race` 35 包全 ok | `make race` |

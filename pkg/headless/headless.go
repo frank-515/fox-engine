@@ -50,11 +50,14 @@ type Sized interface {
 // should not drag the renderer in just to describe a rectangle. The JSON field
 // names are the contract, so a tool reads both identically.
 type Sprite struct {
+	// Order is the draw index: 0 was painted first.
+	Order  int        `json:"order"`
 	Name   string     `json:"name"`
 	Layer  int        `json:"layer"`
 	SortY  float64    `json:"sortY"`
 	Pos    [2]float64 `json:"pos"`
 	Bounds [4]float64 `json:"bounds"`
+	Screen [4]float64 `json:"screen"`
 	Culled bool       `json:"culled"`
 }
 
@@ -96,10 +99,25 @@ type Request struct {
 	Action string `json:"action,omitempty"`
 	// Down is the state for input; nil means "not given" (an error).
 	Down *bool `json:"down,omitempty"`
-	// Path is the output file or directory for frame.
+	// Path is the output file or directory for frame and shot, and the reference
+	// PNG for diff.
 	Path string `json:"path,omitempty"`
 	// Limit caps the list length for sprites (0 = all).
 	Limit int `json:"limit,omitempty"`
+	// X is the canvas x for pick.
+	X float64 `json:"x,omitempty"`
+	// Y is the canvas y for pick. Declared separately: a grouped
+	// "X, Y float64 `json:"x"`" would give both fields the same JSON name and
+	// encoding/json would silently drop the pair.
+	Y float64 `json:"y,omitempty"`
+	// Clip crops and magnifies the written frame (frame, shot). Optional.
+	Clip *Clip `json:"clip,omitempty"`
+	// Script is a tape of step/press/hold/input operations run by shot, in order,
+	// before the frame is taken. It exists so "jump, wait 6 frames, look" is one
+	// call with one timing rule instead of three round trips that can drift.
+	Script []Request `json:"script,omitempty"`
+	// Out is the diff image path for diff. Optional.
+	Out string `json:"out,omitempty"`
 }
 
 // Reply is one answer line. OK=false carries Error and nothing else matters.
@@ -125,6 +143,12 @@ type Reply struct {
 	Sprites []Sprite `json:"sprites,omitempty"`
 	// Count is len(Sprites) before Limit, so truncation is visible.
 	Count int `json:"count,omitempty"`
+	// Hierarchy is the frame as layers and ordered nodes (hierarchy).
+	Hierarchy *Hierarchy `json:"hierarchy,omitempty"`
+	// Hits are the nodes under the picked point, topmost first (pick).
+	Hits []Node `json:"hits,omitempty"`
+	// Diff is how the canvas differs from a reference PNG (diff).
+	Diff *Diff `json:"diff,omitempty"`
 	// Commands lists the accepted verbs (hello).
 	Commands []string `json:"commands,omitempty"`
 	// Actions lists the accepted input names (hello, actions).
@@ -141,7 +165,7 @@ type Reply struct {
 // Commands is the accepted verb list, in documentation order.
 var Commands = []string{
 	"hello", "ping", "step", "input", "press", "hold", "state", "sprites",
-	"frame", "actions", "reset", "quit",
+	"hierarchy", "pick", "shot", "diff", "frame", "actions", "reset", "quit",
 }
 
 // Session owns a world and serves commands against it. It is not safe for
@@ -337,8 +361,52 @@ func (s *Session) handle(req Request) (rep Reply, quit bool) {
 		rep.OK = true
 		rep.Sprites = all
 
+	case "hierarchy":
+		h, err := s.hierarchy()
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.Hierarchy = &h
+		rep.Count = len(h.Nodes)
+
+	case "pick":
+		hits, total, err := s.pick(req.X, req.Y, req.Limit)
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.Hits = hits
+		rep.Count = total
+
+	case "shot":
+		ran, err := s.runScript(req.Script)
+		rep.Ran = ran
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		path, w, h, n, hash, err := s.writeFrame(req.Path, req.Clip)
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		state, err := s.World.Snapshot()
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.State = state
+		rep.FramePath, rep.Width, rep.Height, rep.Bytes, rep.Hash = path, w, h, n, hash
+
+	case "diff":
+		d, err := s.diffFrames(req.Path, req.Out)
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.Diff = &d
+
 	case "frame":
-		path, w, h, n, hash, err := s.writeFrame(req.Path)
+		path, w, h, n, hash, err := s.writeFrame(req.Path, req.Clip)
 		if err != nil {
 			return s.fail(req, err), false
 		}
@@ -447,7 +515,7 @@ func (s *Session) maxStep() int {
 // file; anything else (empty, a separator, an existing directory, a bare name) is
 // a capture directory and gets frame.png plus scene.json. The scene next to the PNG is the same JSON "state"
 // returns, so a screenshot and the numbers describing it never drift apart.
-func (s *Session) writeFrame(path string) (string, int, int, int, string, error) {
+func (s *Session) writeFrame(path string, clip *Clip) (string, int, int, int, string, error) {
 	img, err := s.World.Frame()
 	if err != nil {
 		return "", 0, 0, 0, "", err
@@ -486,14 +554,29 @@ func (s *Session) writeFrame(path string) (string, int, int, int, string, error)
 		}
 	}
 
-	bounds := img.Bounds()
+	// A clip needs pixels; a plain frame goes straight from the logical canvas to
+	// the encoder, because that is the picture the window shows and the one the
+	// baselines were made from.
+	var out image.Image = img
+	if clip != nil {
+		px, err := s.pixels(img)
+		if err != nil {
+			return "", 0, 0, 0, "", err
+		}
+		if err := clip.Validate(px.Rect.Dx(), px.Rect.Dy()); err != nil {
+			return "", 0, 0, 0, "", err
+		}
+		out = crop(px, *clip)
+	}
+
+	bounds := out.Bounds()
 	sum := sha256.New()
 	f, err := os.Create(file)
 	if err != nil {
 		return "", 0, 0, 0, "", err
 	}
 	defer f.Close()
-	if err := png.Encode(io.MultiWriter(f, sum), img); err != nil {
+	if err := png.Encode(io.MultiWriter(f, sum), out); err != nil {
 		return "", 0, 0, 0, "", err
 	}
 	st, err := f.Stat()
@@ -515,6 +598,76 @@ func (s *Session) writeScene(path string) error {
 		return err
 	}
 	return os.WriteFile(path, append(data, '\n'), 0o644)
+}
+
+// runScript executes a tape of step / press / hold / input operations in order and
+// returns how many fixed steps it advanced.
+//
+// The point is timing: "press jump, step 6, screenshot" through three round trips
+// depends on the client sending them in time and on nothing else running in
+// between. As one command the frames are counted here and nowhere else, so the
+// same tape always photographs the same frame.
+func (s *Session) runScript(script []Request) (int, error) {
+	total := 0
+	for i, op := range script {
+		switch op.Cmd {
+		case "", "step":
+			n := op.N
+			if n <= 0 {
+				n = 1
+			}
+			if max := s.maxStep(); n > max {
+				return total, fmt.Errorf("script[%d]: step %d exceeds MaxStep %d", i, n, max)
+			}
+			ran, err := s.runSteps(n, op.DT)
+			total += ran
+			if err != nil {
+				return total, fmt.Errorf("script[%d]: %w", i, err)
+			}
+
+		case "press":
+			if op.Action == "" {
+				return total, fmt.Errorf("script[%d]: press needs \"action\"", i)
+			}
+			s.pending = append(s.pending, op.Action)
+
+		case "hold":
+			if op.Action == "" {
+				return total, fmt.Errorf("script[%d]: hold needs \"action\"", i)
+			}
+			n := op.N
+			if n <= 0 {
+				n = 1
+			}
+			if max := s.maxStep(); n > max {
+				return total, fmt.Errorf("script[%d]: hold %d exceeds MaxStep %d", i, n, max)
+			}
+			if err := s.World.SetAction(op.Action, true); err != nil {
+				return total, fmt.Errorf("script[%d]: %w", i, err)
+			}
+			ran, err := s.runSteps(n, op.DT)
+			total += ran
+			// Release even on failure: a half-held key poisons every later check.
+			if rerr := s.World.SetAction(op.Action, false); rerr != nil && err == nil {
+				err = rerr
+			}
+			if err != nil {
+				return total, fmt.Errorf("script[%d]: %w", i, err)
+			}
+
+		case "input":
+			if op.Down == nil {
+				return total, fmt.Errorf("script[%d]: input needs \"down\": true or false", i)
+			}
+			if err := s.World.SetAction(op.Action, *op.Down); err != nil {
+				return total, fmt.Errorf("script[%d]: %w", i, err)
+			}
+
+		default:
+			return total, fmt.Errorf("script[%d]: %q is not allowed (step, press, hold, input only)", i, op.Cmd)
+		}
+	}
+	return total, nil
 }
 
 // Client is the other end: one request line, one reply line, one call at a time.

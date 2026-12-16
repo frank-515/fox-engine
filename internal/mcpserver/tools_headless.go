@@ -135,6 +135,62 @@ func (p *headlessProvider) Tools() []*Tool {
 			Handler: s.toolHeadlessFrame,
 		},
 		{
+			Name:  "fox_headless_hierarchy",
+			Title: "Read the draw hierarchy",
+			Description: "The frame as a stack: the camera, the layers bottom-up, and every node in draw order with " +
+				"both its world rect and the canvas rect it covered. This is how a caller learns what is on screen, " +
+				"what is on top of what, and which canvas rectangle belongs to which object.",
+			Schema: objSchema(map[string]any{
+				"nodes":  boolProp("list the nodes in draw order", true),
+				"layers": boolProp("roll the nodes up per layer", true),
+				"limit":  intProp("maximum nodes to list", 60),
+				"json":   boolProp("return the hierarchy as raw JSON instead of a table", false),
+			}),
+			Handler: s.toolHeadlessHierarchy,
+		},
+		{
+			Name:  "fox_headless_pick",
+			Title: "Pick what is under a point",
+			Description: "Canvas point in, nodes out, topmost first: the last thing painted is the thing in front. " +
+				"Use it to answer \"what is the fox standing next to\" or to aim a description at a rectangle instead of guessing.",
+			Schema: objSchema(map[string]any{
+				"x":     numProp("canvas x, 0..479"),
+				"y":     numProp("canvas y, 0..269"),
+				"limit": intProp("maximum hits", 8),
+				"json":  boolProp("return the hits as raw JSON", false),
+			}),
+			Handler: s.toolHeadlessPick,
+		},
+		{
+			Name:  "fox_headless_shot",
+			Title: "Act, then look",
+			Description: "Run a script of step/press/hold/input, then capture the frame — one call, one timing rule. " +
+				"A clip crops and magnifies it (a 40x40 region at 8x shows the fox; the whole frame does not). " +
+				"Example: script=[{\"cmd\":\"press\",\"action\":\"jump\"},{\"cmd\":\"step\",\"n\":6}], " +
+				"clip={\"x\":0,\"y\":180,\"w\":80,\"h\":60,\"scale\":4}.",
+			Schema: objSchema(map[string]any{
+				"script": scriptProp("tape of {cmd,n,action,down}; only step, press, hold and input are allowed"),
+				"frames": intProp("shorthand: advance this many frames after the script", 0),
+				"clip":   clipProp(),
+				"path":   strProp("where to write; default a temp dir"),
+				"inline": boolProp("return the PNG itself, not just its path", true),
+			}),
+			Handler: s.toolHeadlessShot,
+		},
+		{
+			Name:  "fox_headless_diff",
+			Title: "Measure a frame against a reference",
+			Description: "Compare the current canvas with a PNG: how many pixels differ, by how much, and in which box. " +
+				"\"It looks the same\" is not a test result; 176 pixels in an 11x32 box at (26,207) is.",
+			Schema: objSchema(map[string]any{
+				"path":   strProp("the reference PNG, usually a frame written earlier"),
+				"out":    strProp("write a diff image here: the frame with changed pixels in red"),
+				"inline": boolProp("return the diff image", false),
+				"json":   boolProp("return the numbers as raw JSON", false),
+			}),
+			Handler: s.toolHeadlessDiff,
+		},
+		{
 			Name:        "fox_headless_actions",
 			Title:       "List actions",
 			Description: "The action names the running game accepts, so a caller does not have to guess.",
@@ -483,9 +539,10 @@ func (s *Server) toolHeadlessSprites(_ context.Context, args map[string]any) (*c
 		if name == "" {
 			name = "(unnamed)"
 		}
-		fmt.Fprintf(&b, "  %3d  %-14s layer %2d sortY %6.1f pos (%.0f, %.0f) bounds [%.0f, %.0f, %.0fx%.0f]",
-			i, name, sp.Layer, sp.SortY, sp.Pos[0], sp.Pos[1],
-			sp.Bounds[0], sp.Bounds[1], sp.Bounds[2], sp.Bounds[3])
+		fmt.Fprintf(&b, "  %3d  %-14s layer %2d sortY %6.1f world [%.0f, %.0f, %.0fx%.0f] screen [%.0f, %.0f, %.0fx%.0f]",
+			i, name, sp.Layer, sp.SortY,
+			sp.Bounds[0], sp.Bounds[1], sp.Bounds[2], sp.Bounds[3],
+			sp.Screen[0], sp.Screen[1], sp.Screen[2], sp.Screen[3])
 		if sp.Culled {
 			b.WriteString("  culled")
 		}
@@ -528,6 +585,192 @@ func (s *Server) toolHeadlessFrame(_ context.Context, args map[string]any) (*cal
 		return errorResult("the host wrote a frame the server cannot read: %v", rerr), nil
 	}
 	return imageResult(caption, png), nil
+}
+
+func (s *Server) toolHeadlessHierarchy(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	rep, err := callWithTimeout(sess, headless.Request{Cmd: "hierarchy"})
+	if err != nil {
+		return s.headlessFailure(sess, "hierarchy", err), nil
+	}
+	if !rep.OK || rep.Hierarchy == nil {
+		return errorResult("hierarchy refused: %s", rep.Error), nil
+	}
+	h := *rep.Hierarchy
+	if argBool(args, "json", false) {
+		return textResult("%s", compactJSON(h)), nil
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "frame %d: %d sprite(s), %d drawn, %d culled, %d layer(s)\n",
+		h.Frame, h.Sprites, h.Drawn, h.Culled, len(h.Layers))
+	fmt.Fprintf(&b, "camera %s at (%.1f, %.1f) zoom %.2f rotation %.3f, view [%.0f, %.0f, %.0fx%.0f]\n",
+		h.Camera.Projection, h.Camera.Pos[0], h.Camera.Pos[1], h.Camera.Zoom, h.Camera.Rotation,
+		h.Camera.View[0], h.Camera.View[1], h.Camera.View[2], h.Camera.View[3])
+
+	if argBool(args, "layers", true) {
+		b.WriteString("layers, bottom to top:\n")
+		for _, l := range h.Layers {
+			names := l.Names
+			if len(names) > 6 {
+				names = append(names[:6:6], fmt.Sprintf("+%d", len(l.Names)-6))
+			}
+			fmt.Fprintf(&b, "  %4d  %2d drawn  %2d culled  %s\n",
+				l.Layer, l.Drawn, l.Culled, strings.Join(names, " "))
+		}
+	}
+
+	if argBool(args, "nodes", true) {
+		limit := argInt(args, "limit", 60)
+		b.WriteString("nodes, in draw order (last is on top):\n")
+		shown := 0
+		for _, n := range h.Nodes {
+			if shown >= limit {
+				fmt.Fprintf(&b, "  ... %d more\n", len(h.Nodes)-shown)
+				break
+			}
+			shown++
+			name := n.Name
+			if name == "" {
+				name = "(unnamed)"
+			}
+			fmt.Fprintf(&b, "  %3d  %-14s layer %4d  world [%.0f, %.0f, %.0fx%.0f]  screen [%.0f, %.0f, %.0fx%.0f]",
+				n.Order, name, n.Layer,
+				n.World[0], n.World[1], n.World[2], n.World[3],
+				n.Screen[0], n.Screen[1], n.Screen[2], n.Screen[3])
+			if n.Culled {
+				b.WriteString("  culled")
+			}
+			b.WriteString("\n")
+		}
+	}
+	return textResult("%s", b.String()), nil
+}
+
+func (s *Server) toolHeadlessPick(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	x, y := argFloat(args, "x", -1), argFloat(args, "y", -1)
+	if x < 0 || y < 0 {
+		return errorResult("pick needs x and y in canvas pixels"), nil
+	}
+	rep, err := callWithTimeout(sess, headless.Request{
+		Cmd: "pick", X: x, Y: y, Limit: argInt(args, "limit", headless.DefaultPickLimit),
+	})
+	if err != nil {
+		return s.headlessFailure(sess, "pick", err), nil
+	}
+	if !rep.OK {
+		return errorResult("pick refused: %s", rep.Error), nil
+	}
+	if argBool(args, "json", false) {
+		return textResult("%s", compactJSON(rep.Hits)), nil
+	}
+	if len(rep.Hits) == 0 {
+		return textResult("point (%.0f, %.0f): nothing there (%d node(s) on the canvas at all)",
+			x, y, rep.Count), nil
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "point (%.0f, %.0f): %d node(s) under it, topmost first\n", x, y, rep.Count)
+	for _, n := range rep.Hits {
+		name := n.Name
+		if name == "" {
+			name = "(unnamed)"
+		}
+		fmt.Fprintf(&b, "  %3d  %-14s layer %4d  screen [%.0f, %.0f, %.0fx%.0f]  world [%.0f, %.0f, %.0fx%.0f]\n",
+			n.Order, name, n.Layer,
+			n.Screen[0], n.Screen[1], n.Screen[2], n.Screen[3],
+			n.World[0], n.World[1], n.World[2], n.World[3])
+	}
+	return textResult("%s", b.String()), nil
+}
+
+func (s *Server) toolHeadlessShot(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	dir := argString(args, "path", "")
+	if dir == "" {
+		tmp, err := os.MkdirTemp("", "fox-headless-shot-")
+		if err != nil {
+			return errorResult("temp dir: %v", err), nil
+		}
+		dir = tmp
+	}
+
+	script := scriptArg(args)
+	if n := argInt(args, "frames", 0); n > 0 {
+		script = append(script, headless.Request{Cmd: "step", N: n})
+	}
+
+	rep, err := callWithTimeout(sess, headless.Request{
+		Cmd: "shot", Script: script, Clip: clipArg(args), Path: dir,
+	})
+	if err != nil {
+		return s.headlessFailure(sess, "shot", err), nil
+	}
+	if !rep.OK {
+		return errorResult("shot refused: %s", rep.Error), nil
+	}
+
+	caption := fmt.Sprintf("frame %d after %d scripted step(s): %dx%d, %d bytes, sha %s\n%s\n%s",
+		rep.Frame, rep.Ran, rep.Width, rep.Height, rep.Bytes, rep.Hash, rep.FramePath, s.headlessSummary(sess))
+	if !argBool(args, "inline", true) {
+		return textResult("%s", caption), nil
+	}
+	data, rerr := os.ReadFile(rep.FramePath)
+	if rerr != nil {
+		return errorResult("the host wrote a frame the server cannot read: %v", rerr), nil
+	}
+	return imageResult(caption, data), nil
+}
+
+func (s *Server) toolHeadlessDiff(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	ref := argString(args, "path", "")
+	if ref == "" {
+		return errorResult("diff needs path: the reference PNG to compare against"), nil
+	}
+	rep, err := callWithTimeout(sess, headless.Request{Cmd: "diff", Path: ref, Out: argString(args, "out", "")})
+	if err != nil {
+		return s.headlessFailure(sess, "diff", err), nil
+	}
+	if !rep.OK || rep.Diff == nil {
+		return errorResult("diff refused: %s", rep.Error), nil
+	}
+	d := *rep.Diff
+	if argBool(args, "json", false) {
+		return textResult("%s", compactJSON(d)), nil
+	}
+
+	caption := fmt.Sprintf("diff vs %s\n  %d of %d pixels differ (%.3f%%), max channel delta %d",
+		ref, d.Changed, d.Total, d.Ratio*100, d.MaxDelta)
+	if d.Changed > 0 {
+		caption += fmt.Sprintf("\n  changed box [%d, %d, %dx%d]", d.Box[0], d.Box[1], d.Box[2], d.Box[3])
+	} else {
+		caption += "\n  identical"
+	}
+	if d.Path != "" {
+		caption += "\n  diff image " + d.Path
+	}
+	if d.Path != "" && argBool(args, "inline", false) {
+		data, rerr := os.ReadFile(d.Path)
+		if rerr != nil {
+			return errorResult("diff image unreadable: %v", rerr), nil
+		}
+		return imageResult(caption, data), nil
+	}
+	return textResult("%s", caption), nil
 }
 
 func (s *Server) toolHeadlessActions(_ context.Context, _ map[string]any) (*callResult, error) {
@@ -651,4 +894,115 @@ func compactJSON(v any) string {
 		return "(unencodable)"
 	}
 	return truncate(string(data), 0, 900)
+}
+
+// argFloat reads a number argument, accepting both 240 and 240.0.
+func argFloat(args map[string]any, key string, def float64) float64 {
+	v, ok := args[key]
+	if !ok || v == nil {
+		return def
+	}
+	switch n := v.(type) {
+	case float64:
+		return n
+	case int:
+		return float64(n)
+	case string:
+		var f float64
+		if _, err := fmt.Sscanf(n, "%g", &f); err == nil {
+			return f
+		}
+	}
+	return def
+}
+
+// number turns a decoded JSON value into an int, for nested objects.
+func number(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	}
+	return 0
+}
+
+// clipArg reads the crop either as a nested object or as flat x/y/w/h/scale.
+func clipArg(args map[string]any) *headless.Clip {
+	if m, ok := args["clip"].(map[string]any); ok {
+		return &headless.Clip{
+			X: number(m["x"]), Y: number(m["y"]),
+			W: number(m["w"]), H: number(m["h"]),
+			Scale: number(m["scale"]),
+		}
+	}
+	w, h := argInt(args, "w", 0), argInt(args, "h", 0)
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	return &headless.Clip{X: argInt(args, "x", 0), Y: argInt(args, "y", 0), W: w, H: h, Scale: argInt(args, "scale", 1)}
+}
+
+// scriptArg reads the shot tape: a list of {cmd, n, action, down} objects.
+func scriptArg(args map[string]any) []headless.Request {
+	list, ok := args["script"].([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]headless.Request, 0, len(list))
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		req := headless.Request{
+			Cmd:    strOf(m["cmd"]),
+			N:      number(m["n"]),
+			Action: strOf(m["action"]),
+		}
+		if v, ok := m["down"].(bool); ok {
+			down := v
+			req.Down = &down
+		}
+		out = append(out, req)
+	}
+	return out
+}
+
+func strOf(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+
+// scriptProp and clipProp describe the nested object arguments for tools/list.
+func scriptProp(desc string) map[string]any {
+	return map[string]any{
+		"type":        "array",
+		"description": desc,
+		"items": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"cmd":    map[string]any{"type": "string", "description": "step, press, hold or input"},
+				"n":      map[string]any{"type": "integer", "description": "frames for step/hold"},
+				"action": map[string]any{"type": "string", "description": "action name for press/hold/input"},
+				"down":   map[string]any{"type": "boolean", "description": "state for input"},
+			},
+		},
+	}
+}
+
+func clipProp() map[string]any {
+	return map[string]any{
+		"type":        "object",
+		"description": "crop of the canvas: {x, y, w, h, scale}; scale magnifies with nearest neighbour",
+		"properties": map[string]any{
+			"x":     map[string]any{"type": "integer"},
+			"y":     map[string]any{"type": "integer"},
+			"w":     map[string]any{"type": "integer"},
+			"h":     map[string]any{"type": "integer"},
+			"scale": map[string]any{"type": "integer"},
+		},
+	}
 }

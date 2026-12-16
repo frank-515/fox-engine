@@ -23,6 +23,23 @@ type fake struct {
 
 func newFake() *fake { return &fake{down: map[string]bool{}} }
 
+// frameFake is the fake plus a frame structure: a world that implements the
+// optional Hierarchical half. The plain fake deliberately does not, so the
+// "cannot describe its draw order" path stays covered.
+type frameFake struct {
+	*fake
+	hier *Hierarchy
+}
+
+func newFrameFake() *frameFake { return &frameFake{fake: newFake()} }
+
+func (f *frameFake) Hierarchy() (Hierarchy, error) {
+	if f.hier == nil {
+		return Hierarchy{}, errors.New("frameFake: no hierarchy set")
+	}
+	return *f.hier, nil
+}
+
 func (f *fake) Name() string { return "fake" }
 func (f *fake) Step(float64) (int, error) {
 	if f.panics {

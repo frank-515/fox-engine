@@ -45,6 +45,10 @@ func main() {
 	checkReset()
 	checkInput()
 	checkSprites()
+	checkHierarchy()
+	checkPick()
+	checkShot()
+	checkDiff()
 	checkFrameFiles()
 	checkErrorsAreNotFatal()
 	if *parity {
@@ -153,6 +157,168 @@ func checkSprites() {
 	ok("sprites: culling is visible in the data", culled >= 0 && culled < len(rep.Sprites),
 		fmt.Sprintf("%d culled of %d", culled, len(rep.Sprites)))
 	ok("sprites: limit trims the list", len(h.cmd(headless.Request{Cmd: "sprites", Limit: 2}).Sprites) == 2, "")
+}
+
+// checkHierarchy proves the frame can be explained, not just photographed.
+func checkHierarchy() {
+	h := start("hierarchy", "-game", "platformer", "-auto")
+	defer h.stop()
+
+	h.cmd(headless.Request{Cmd: "step", N: 60})
+	rep := h.cmd(headless.Request{Cmd: "hierarchy"})
+	if !ok("hierarchy: the world describes its frame", rep.OK && rep.Hierarchy != nil, rep.Error) {
+		return
+	}
+	fr := *rep.Hierarchy
+	ok("hierarchy: nodes are in draw order", ordered(fr.Nodes), fmt.Sprintf("%d nodes", len(fr.Nodes)))
+	ok("hierarchy: drawn + culled equals the sprite count",
+		fr.Drawn+fr.Culled == fr.Sprites, fmt.Sprintf("%d + %d vs %d", fr.Drawn, fr.Culled, fr.Sprites))
+
+	visible := 0
+	for _, n := range fr.Nodes {
+		if n.Culled {
+			continue
+		}
+		visible++
+		if n.Screen[2] <= 0 || n.Screen[3] <= 0 {
+			fail("hierarchy: every visible node has a screen rect", fmt.Sprintf("%s has %v", n.Name, n.Screen))
+			return
+		}
+	}
+	ok("hierarchy: visible nodes all carry a screen rect", visible > 0, fmt.Sprint(visible))
+
+	ascending := true
+	for i := 1; i < len(fr.Layers); i++ {
+		if fr.Layers[i].Layer < fr.Layers[i-1].Layer {
+			ascending = false
+		}
+	}
+	ok("hierarchy: layers read bottom to top", ascending, fmt.Sprint(len(fr.Layers)))
+	ok("hierarchy: the camera comes with the frame",
+		fr.Camera.View[2] == 480 && fr.Camera.View[3] == 270,
+		fmt.Sprintf("%v %s", fr.Camera.View, fr.Camera.Projection))
+}
+
+// checkPick turns a canvas point into names: the thing an agent needs before it
+// can describe what it sees.
+func checkPick() {
+	h := start("pick", "-game", "platformer")
+	defer h.stop()
+
+	h.cmd(headless.Request{Cmd: "step", N: 60})
+	fr := h.cmd(headless.Request{Cmd: "hierarchy"})
+	if fr.Hierarchy == nil {
+		fail("pick: hierarchy available", "no hierarchy")
+		return
+	}
+	var fox *headless.Node
+	for i := range fr.Hierarchy.Nodes {
+		if fr.Hierarchy.Nodes[i].Name == "fox" {
+			fox = &fr.Hierarchy.Nodes[i]
+			break
+		}
+	}
+	if fox == nil {
+		fail("pick: the fox is in the hierarchy", "no node named fox")
+		return
+	}
+	cx := fox.Screen[0] + fox.Screen[2]/2
+	cy := fox.Screen[1] + fox.Screen[3]/2
+
+	rep := h.cmd(headless.Request{Cmd: "pick", X: cx, Y: cy})
+	if !ok("pick: the point under the fox answers", rep.OK, rep.Error) {
+		return
+	}
+	top := ""
+	if len(rep.Hits) > 0 {
+		top = rep.Hits[0].Name
+	}
+	ok("pick: the fox is the topmost hit at its own centre", top == "fox", fmt.Sprintf("got %q at (%.0f, %.0f)", top, cx, cy))
+	ok("pick: the reply counts every hit, not just the listed ones", rep.Count == len(rep.Hits) || rep.Count > 0,
+		fmt.Sprintf("count %d, listed %d", rep.Count, len(rep.Hits)))
+
+	// A corner of the canvas should not claim to be the fox.
+	corner := h.cmd(headless.Request{Cmd: "pick", X: 479, Y: 0})
+	if len(corner.Hits) > 0 && corner.Hits[0].Name == "fox" {
+		fail("pick: a far corner is not the fox", "topmost hit at the corner was the fox")
+		return
+	}
+	fmt.Println("ok    pick: a far corner is not the fox")
+}
+
+// checkShot proves act-then-look is one atomic step: the tape runs, the frame is
+// taken afterwards, and a clip really crops.
+func checkShot() {
+	h := start("shot", "-game", "platformer")
+	defer h.stop()
+
+	h.cmd(headless.Request{Cmd: "step", N: 120})
+	before := h.player()
+
+	script := []headless.Request{
+		{Cmd: "press", Action: "jump"},
+		{Cmd: "step", N: 6},
+	}
+	clip := &headless.Clip{X: 0, Y: 180, W: 80, H: 60, Scale: 2}
+	rep := h.cmd(headless.Request{Cmd: "shot", Script: script, Clip: clip, Path: filepath.Join(h.dir, "clip")})
+	if !ok("shot: the script runs and the frame is written", rep.OK, rep.Error) {
+		return
+	}
+	ok("shot: the clip is magnified to 160x120", rep.Width == 160 && rep.Height == 120,
+		fmt.Sprintf("%dx%d", rep.Width, rep.Height))
+	ok("shot: the tape advanced the world", rep.Ran == 6, fmt.Sprint(rep.Ran))
+
+	var st struct {
+		World struct {
+			Player [2]float64 `json:"player"`
+		} `json:"world"`
+	}
+	b, _ := json.Marshal(rep.State)
+	_ = json.Unmarshal(b, &st)
+	ok("shot: the state in the reply is the frame that was photographed",
+		st.World.Player[1] < before[1]-2, fmt.Sprintf("y %.2f -> %.2f", before[1], st.World.Player[1]))
+
+	// Same tape, no clip: a different picture by construction.
+	full := h.cmd(headless.Request{Cmd: "frame", Path: filepath.Join(h.dir, "full.png")})
+	ok("shot: a clipped frame is not the whole frame", rep.Hash != full.Hash, rep.Hash+" vs "+full.Hash)
+}
+
+// checkDiff makes "nothing moved" and "something moved" measurable.
+func checkDiff() {
+	h := start("diff", "-game", "platformer")
+	defer h.stop()
+
+	h.cmd(headless.Request{Cmd: "step", N: 120})
+	ref := filepath.Join(h.dir, "ref.png")
+	h.cmd(headless.Request{Cmd: "frame", Path: ref})
+
+	same := h.cmd(headless.Request{Cmd: "diff", Path: ref})
+	if !ok("diff: comparing a frame with itself works", same.OK && same.Diff != nil, same.Error) {
+		return
+	}
+	ok("diff: an untouched frame is identical", same.Diff.Changed == 0, fmt.Sprint(same.Diff.Changed))
+
+	h.cmd(headless.Request{Cmd: "press", Action: "jump"})
+	h.cmd(headless.Request{Cmd: "step", N: 6})
+	moved := h.cmd(headless.Request{Cmd: "diff", Path: ref, Out: filepath.Join(h.dir, "diff.png")})
+	if !ok("diff: comparing after a jump works", moved.OK && moved.Diff != nil, moved.Error) {
+		return
+	}
+	d := *moved.Diff
+	ok("diff: the jump changed pixels", d.Changed > 0, fmt.Sprint(d.Changed))
+	ok("diff: the change is localised to a box", d.Box[2] > 0 && d.Box[2] < 480 && d.Box[3] < 270,
+		fmt.Sprintf("box %v", d.Box))
+	ok("diff: a diff image is written on request", d.Path != "", d.Path)
+}
+
+// ordered reports whether n[i].Order == i: the draw sequence has no holes.
+func ordered(nodes []headless.Node) bool {
+	for i, n := range nodes {
+		if n.Order != i {
+			return false
+		}
+	}
+	return len(nodes) > 0
 }
 
 func checkFrameFiles() {

@@ -22,6 +22,12 @@ func strProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
 }
 
+// numProp is a number with no default: the caller must supply it. Used for
+// coordinates, where 0 is a real position and cannot stand for "missing".
+func numProp(desc string) map[string]any {
+	return map[string]any{"type": "number", "description": desc}
+}
+
 func intProp(desc string, def int) map[string]any {
 	return map[string]any{"type": "integer", "description": desc, "default": def}
 }

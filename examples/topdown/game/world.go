@@ -380,9 +380,52 @@ func headlessSprites(in []render.SpriteInfo) []headless.Sprite {
 	out := make([]headless.Sprite, len(in))
 	for i, s := range in {
 		out[i] = headless.Sprite{
-			Name: s.Name, Layer: s.Layer, SortY: s.SortY,
-			Pos: s.Pos, Bounds: s.Bounds, Culled: s.Culled,
+			// Order is the slice index: the renderer records in draw order, so
+			// position in the snapshot *is* paint order.
+			Order: i,
+			Name:  s.Name, Layer: s.Layer, SortY: s.SortY,
+			Pos: s.Pos, Bounds: s.Bounds, Screen: s.Screen, Culled: s.Culled,
 		}
 	}
 	return out
+}
+
+// Hierarchy implements headless.Hierarchical: the frame as a stack of layers and
+// ordered nodes, each with the world rect it was drawn from and the canvas rect
+// it covered.
+//
+// The two rects are the whole point. A tool can ask "what is under the mouse at
+// (240, 160)" and get names, and it can ask "where is the fox" and get a world
+// position it can compare with the game's own state.
+func (w *World) Hierarchy() (headless.Hierarchy, error) {
+	sprites := headlessSprites(w.rd.Snapshot())
+	nodes := make([]headless.Node, len(sprites))
+	for i, s := range sprites {
+		nodes[i] = headless.Node{
+			Order: s.Order, Name: s.Name, Layer: s.Layer, SortY: s.SortY,
+			World: s.Bounds, Screen: s.Screen, Culled: s.Culled,
+		}
+	}
+
+	cam := headless.CameraInfo{}
+	if w.cam != nil {
+		v := w.cam.ViewRect()
+		cam = headless.CameraInfo{
+			Pos:        [2]float64{w.cam.Pos.X, w.cam.Pos.Y},
+			Zoom:       w.cam.ZoomOrOne(),
+			Rotation:   w.cam.Rotation,
+			Projection: w.cam.Projection.String(),
+			View:       [4]float64{v.X, v.Y, v.W, v.H},
+		}
+	}
+
+	return headless.Hierarchy{
+		Camera:  cam,
+		Layers:  headless.GroupLayers(nodes),
+		Nodes:   nodes,
+		Sprites: len(nodes),
+		Drawn:   w.rd.Drawn,
+		Culled:  w.rd.Culled,
+		Frame:   w.frames,
+	}, nil
 }

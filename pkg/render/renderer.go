@@ -119,7 +119,7 @@ func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 		if hasCam && !s.Bounds().Intersects(view) {
 			r.Culled++
 			if r.TrackLastFrame {
-				r.record(s, true)
+				r.record(s, screenRectOfWorld(camM, s.Bounds()), true)
 			}
 			continue
 		}
@@ -153,11 +153,12 @@ func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 				snapTranslation(&op.GeoM)
 			}
 		}
+		if r.TrackLastFrame {
+			// Recorded before the blit, from the very matrix the blit will use.
+			r.record(s, screenRectOfTexture(op.GeoM, tex.Bounds()), false)
+		}
 		dst.DrawImage(tex, op)
 		r.Drawn++
-		if r.TrackLastFrame {
-			r.record(s, false)
-		}
 	}
 
 	r.q.Reset()
@@ -187,8 +188,8 @@ func snapTranslation(m *ebiten.GeoM) {
 	m.Translate(dx, dy)
 }
 
-// record appends one sprite to the frame snapshot.
-func (r *Renderer) record(s *Sprite, culled bool) {
+// record appends one sprite to the frame snapshot, in draw order.
+func (r *Renderer) record(s *Sprite, screen [4]float64, culled bool) {
 	b := s.Bounds()
 	r.last = append(r.last, SpriteInfo{
 		Name:   s.Name,
@@ -196,6 +197,7 @@ func (r *Renderer) record(s *Sprite, culled bool) {
 		SortY:  s.SortY,
 		Pos:    [2]float64{s.Pos.X, s.Pos.Y},
 		Bounds: [4]float64{b.X, b.Y, b.W, b.H},
+		Screen: screen,
 		Culled: culled,
 	})
 }

@@ -75,7 +75,7 @@ enough to orient without guessing.
 
 ## The tools
 
-Thirty-one tools in nine providers. `fox_status` prints exactly this grouping, so
+Thirty-five tools in nine providers. `fox_status` prints exactly this grouping, so
 an agent can rediscover it at runtime instead of trusting a stale list.
 
 | Provider | Tool | What it does | Notable arguments |
@@ -104,6 +104,10 @@ an agent can rediscover it at runtime instead of trusting a stale list.
 | headless | `fox_headless_hold` | Press, step n frames, release | `action`, `frames` |
 | headless | `fox_headless_state` | The game's own JSON snapshot (camera, player, counters) | — |
 | headless | `fox_headless_sprites` | The last frame's draw list: name, layer, position, culled | `limit`, `all` |
+| headless | `fox_headless_hierarchy` | Camera, layer roll-up and the nodes in draw order (world + screen rects) | — |
+| headless | `fox_headless_pick` | Canvas point → names, topmost first; culled nodes are not pickable | `x`, `y`, `limit` |
+| headless | `fox_headless_shot` | Run a tape (`step`/`press`/`hold`/`input`), then grab that frame; optional nearest-neighbour clip | `script`, `clip`, `path`, `inline` |
+| headless | `fox_headless_diff` | Compare the current frame against a PNG on disk; optionally write a red-marked diff | `path`, `out` |
 | headless | `fox_headless_frame` | Grab a frame, default inline as a PNG image block | `path`, `inline` |
 | headless | `fox_headless_actions` | The action names this game exposes | — |
 | headless | `fox_headless_reset` | Rebuild the world at frame 0 | — |
