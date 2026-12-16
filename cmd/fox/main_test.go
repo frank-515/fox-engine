@@ -83,6 +83,18 @@ func TestLauncherWritesRunnableScripts(t *testing.T) {
 			t.Errorf("index.html does not point at %s.command", d.Name)
 		}
 	}
+	// The picker script is what a first-time visitor should double-click, so it
+	// has to exist and be executable like the rest.
+	info, err := os.Stat(filepath.Join(out, "fox-menu.command"))
+	if err != nil {
+		t.Fatalf("fox-menu.command: %v", err)
+	}
+	if info.Mode()&0o111 == 0 {
+		t.Errorf("fox-menu.command is not executable (mode %v)", info.Mode())
+	}
+	if !strings.Contains(string(html), "fox-menu.command") {
+		t.Error("index.html does not mention the picker")
+	}
 }
 
 // A launcher regenerated over an old one must not accumulate: same inputs, same
@@ -99,12 +111,12 @@ func TestLauncherIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := len(demos.All()) + 1; len(entries) != want {
+	if want := len(demos.All()) + 2; len(entries) != want {
 		names := make([]string, 0, len(entries))
 		for _, e := range entries {
 			names = append(names, e.Name())
 		}
-		t.Fatalf("after two runs there are %d files, want %d (%d demos + index.html): %v",
+		t.Fatalf("after two runs there are %d files, want %d (%d demos + picker + index.html): %v",
 			len(entries), want, len(demos.All()), names)
 	}
 }

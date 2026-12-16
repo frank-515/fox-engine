@@ -46,14 +46,21 @@ registers modules, it does not own them.
 ## Quick start
 
 ```bash
+go run ./cmd/fox                       # the picker: one window, every demo, Enter to play
 go run ./cmd/fox list                  # every demo, its directory, what it is
 go run ./cmd/fox run diorama -menu     # start one, flags passed through
 go run ./cmd/fox launcher              # ~/Desktop/fox-launcher: double-clickable .command files + index.html
 ```
 
+Every one of those opens a real window. A hidden window is opt-in only
+(`FOX_HIDDEN=1`, or a capture via `FOX_CAPTURE`) and the run says so on stderr
+when it happens — "no window appeared" and "there is no window" must not look
+the same from the outside.
+
 `fox launcher` is the "one entry point" answer for a person at this machine: a
 browser cannot start a process, so each card in the generated `index.html`
-corresponds to a `.command` file that Finder opens on double-click. Regenerate
+corresponds to a `.command` file that Finder opens on double-click — including
+`fox-menu.command`, the picker, which is the one to double-click first. Regenerate
 anything time the demo table changes; the files carry the absolute repository
 path and fail loudly if the repository moved.
 

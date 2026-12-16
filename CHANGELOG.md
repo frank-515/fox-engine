@@ -9,6 +9,10 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 7 张基线）。另加 `cmd/fox`：一个入口列出/启动/生成双击启动器。
 
 ### Added
+- `cmd/fox` 的**选单窗口**：`fox`（无参数）或 `fox menu` 打开一个 `pkg/ui` 画的窗口，
+  列出全部 demo，上下键/1-5/点击选择，Enter 进入；选中的 demo 以子进程启动（D-291）。
+  模型（行、光标、命中测试）与像素分离，5 条测试不碰窗口。
+- `fox launcher` 一并生成 `fox-menu.command`，index.html 的第一张卡就是它。
 - `cmd/fox`：`list`（表驱动的 demo 清单）、`run <demo> [args…]`（参数直通 `main`）、
   `launcher [-out DIR]`（生成 `~/Desktop/fox-launcher/` 下的 `.command` 与 `index.html`）；5 个测试。
 - `make arch`：`go test -count=1 ./internal/archtest`，并接进 `make check`。
@@ -21,6 +25,9 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 - `internal/doccheck` 的报错说清是哪一位数字错了（`[hundreds] says 1, tree has 5 (claim: "约 52.1k 行 Go")`）。
 
 ### Fixed
+- 隐藏窗口不再可能是"默默发生的默认"：只有 `FOX_HIDDEN=1` 或 `FOX_CAPTURE` 才会隐藏，
+  且发生时会往 stderr 写一行说明（D-292）。
+- 选单的帮助行原来写 `↑↓`，像素字体没有这两个字形，画成两个空心方块；改成"上下键"。
 - 架构测试被 Go 测试缓存长期缓存为绿：它用 `exec` 读外面的世界，缓存看不见答案变化。
   仓库搬家让缓存失效时才暴露——四期前就已经红了。
 - README 的旧数字：`75 acceptance checks` → 155，`seven committed baselines` → 14，

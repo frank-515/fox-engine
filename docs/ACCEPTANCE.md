@@ -634,6 +634,17 @@ make pak          # dist/game.pak 324 KB
   拒答（"this world has no scroll support"）。这不是新功能缺失，是旧缺口——`enchant` 有、`uilab` 没有。
   现在两个示例行为一致，且 `checkChat` 用"滚完可见带像素必须变化"堵住回归。
 
+### 补：有头是默认，选单是入口（P23.1）
+
+- `fox`（无参数）= `fox menu`：一个 `pkg/ui` 画的窗口列出 5 个 demo，上下键 / 1-5 / 点击选择，
+  Enter 进入。窗口截图见本轮实测（`go build -o /tmp/foxprobe ./cmd/fox && /tmp/foxprobe menu`）。
+- 选中的 demo 以子进程启动（`go run ./examples/<name>`），自己的窗口、自己的崩溃包。
+- 隐藏窗口只能显式：`FOX_HIDDEN=1` 或 `FOX_CAPTURE`，且 `FOX_HIDDEN` 会在 stderr 说明是哪个窗口被藏了。
+- 选单模型与像素分离，`cmd/fox/menu_test.go` 5 条：行=demo 表、光标双向绕行、点击命中行矩形、
+  6 个 demo 也仍能塞进窗口、空表不 panic。
+- 实测：`/tmp/foxprobe run diorama` 打开 `Fox Engine - Diorama` 窗口（3D 大厅 + 菜单），
+  `engine: 1 modules ready | logical 480x270 | 60 TPS`。
+
 ### 复跑
 
 ```bash
@@ -686,6 +697,17 @@ Makefile 17 处、headlesscheck main + per-demo、parity 列表）。
   `"state"`，因为验收文档里写着 `scene.json["world"]["level"]`——文档里的路径读不到正是这一期要消灭的静默失败。
   保留键 `game/frame/screen/ui` 优先，快照伪造不了信封（`TestDocumentShape` 里放了一个 `"frame":999` 的贼）。
 
+### 补：有头是默认，选单是入口（P23.1）
+
+- `fox`（无参数）= `fox menu`：一个 `pkg/ui` 画的窗口列出 5 个 demo，上下键 / 1-5 / 点击选择，
+  Enter 进入。窗口截图见本轮实测（`go build -o /tmp/foxprobe ./cmd/fox && /tmp/foxprobe menu`）。
+- 选中的 demo 以子进程启动（`go run ./examples/<name>`），自己的窗口、自己的崩溃包。
+- 隐藏窗口只能显式：`FOX_HIDDEN=1` 或 `FOX_CAPTURE`，且 `FOX_HIDDEN` 会在 stderr 说明是哪个窗口被藏了。
+- 选单模型与像素分离，`cmd/fox/menu_test.go` 5 条：行=demo 表、光标双向绕行、点击命中行矩形、
+  6 个 demo 也仍能塞进窗口、空表不 panic。
+- 实测：`/tmp/foxprobe run diorama` 打开 `Fox Engine - Diorama` 窗口（3D 大厅 + 菜单），
+  `engine: 1 modules ready | logical 480x270 | 60 TPS`。
+
 ### 复跑
 
 ```bash
@@ -735,6 +757,17 @@ grep -rn "snapshotMap" examples/ | wc -l    # 0：裸 map 快照已不存在
   `sandbox.Snapshot()` 返回类型化 `cratesScene`。顺手补了 `sandbox.Size()`，`scene.json.screen` 从 `0x0` 变成
   `{480,270,3}`。
 - **五份 `schema_test.go` 的同一段断言** → `internal/demohost/schematest.Check`，每个示例剩 5 行。
+
+### 补：有头是默认，选单是入口（P23.1）
+
+- `fox`（无参数）= `fox menu`：一个 `pkg/ui` 画的窗口列出 5 个 demo，上下键 / 1-5 / 点击选择，
+  Enter 进入。窗口截图见本轮实测（`go build -o /tmp/foxprobe ./cmd/fox && /tmp/foxprobe menu`）。
+- 选中的 demo 以子进程启动（`go run ./examples/<name>`），自己的窗口、自己的崩溃包。
+- 隐藏窗口只能显式：`FOX_HIDDEN=1` 或 `FOX_CAPTURE`，且 `FOX_HIDDEN` 会在 stderr 说明是哪个窗口被藏了。
+- 选单模型与像素分离，`cmd/fox/menu_test.go` 5 条：行=demo 表、光标双向绕行、点击命中行矩形、
+  6 个 demo 也仍能塞进窗口、空表不 panic。
+- 实测：`/tmp/foxprobe run diorama` 打开 `Fox Engine - Diorama` 窗口（3D 大厅 + 菜单），
+  `engine: 1 modules ready | logical 480x270 | 60 TPS`。
 
 ### 复跑
 
@@ -788,6 +821,17 @@ make doccheck                                # 53 包 / 472 测试 / 41 工具 /
 | 14 | 新版本存档要拒绝 | 文件 `version` 高于本构建 → `ErrNewer`，不半读再写回 | `TestNewerVersionRefused` |
 | 15 | 迁移链断了要指名 | 缺哪一步就报 `version 1 to 2`，不静默 | `TestMissingStepIsNamed` |
 
+### 补：有头是默认，选单是入口（P23.1）
+
+- `fox`（无参数）= `fox menu`：一个 `pkg/ui` 画的窗口列出 5 个 demo，上下键 / 1-5 / 点击选择，
+  Enter 进入。窗口截图见本轮实测（`go build -o /tmp/foxprobe ./cmd/fox && /tmp/foxprobe menu`）。
+- 选中的 demo 以子进程启动（`go run ./examples/<name>`），自己的窗口、自己的崩溃包。
+- 隐藏窗口只能显式：`FOX_HIDDEN=1` 或 `FOX_CAPTURE`，且 `FOX_HIDDEN` 会在 stderr 说明是哪个窗口被藏了。
+- 选单模型与像素分离，`cmd/fox/menu_test.go` 5 条：行=demo 表、光标双向绕行、点击命中行矩形、
+  6 个 demo 也仍能塞进窗口、空表不 panic。
+- 实测：`/tmp/foxprobe run diorama` 打开 `Fox Engine - Diorama` 窗口（3D 大厅 + 菜单），
+  `engine: 1 modules ready | logical 480x270 | 60 TPS`。
+
 ### 复跑
 
 ```bash
@@ -833,6 +877,17 @@ make playtest           # 300 帧 "the run still plays"
 | 11 | **render 补测** | `screen_test.go`：纹理矩形随平移/缩放、旋转取包围盒、子矩形用自己的尺寸、世界矩形过相机投影、等距压扁、`CullPadding` 恰好保住边缘精灵 | `go test ./pkg/render -v`（12 条） |
 | 12 | **两张新基线** | `enchant-ember.png`（ember 皮肤 + 设置窗口）、`diorama-ember.png`（3D 展品换材质）；旧的 11 张逐字节未变 | `make baseline` 后 `git status docs/img/baselines` 只多两个 `??` |
 | 13 | 分层规则不再说谎 | `archtest` 原本**在 HEAD 上就是红的**：`internal/demos` 依赖 examples、`pkg/ui` 依赖 `pkg/text`。现在两条都写成明列的允许边，理由写在注释里 | `go test ./internal/archtest -v` |
+
+### 补：有头是默认，选单是入口（P23.1）
+
+- `fox`（无参数）= `fox menu`：一个 `pkg/ui` 画的窗口列出 5 个 demo，上下键 / 1-5 / 点击选择，
+  Enter 进入。窗口截图见本轮实测（`go build -o /tmp/foxprobe ./cmd/fox && /tmp/foxprobe menu`）。
+- 选中的 demo 以子进程启动（`go run ./examples/<name>`），自己的窗口、自己的崩溃包。
+- 隐藏窗口只能显式：`FOX_HIDDEN=1` 或 `FOX_CAPTURE`，且 `FOX_HIDDEN` 会在 stderr 说明是哪个窗口被藏了。
+- 选单模型与像素分离，`cmd/fox/menu_test.go` 5 条：行=demo 表、光标双向绕行、点击命中行矩形、
+  6 个 demo 也仍能塞进窗口、空表不 panic。
+- 实测：`/tmp/foxprobe run diorama` 打开 `Fox Engine - Diorama` 窗口（3D 大厅 + 菜单），
+  `engine: 1 modules ready | logical 480x270 | 60 TPS`。
 
 ### 复跑
 
@@ -899,6 +954,17 @@ go run ./cmd/fox-new -name smoke && go build ./... && go run ./cmd/fox-new -name
 | 16 | **`world.dlg` 进快照**：`open/script/node/speaker/text/typing/choices`，`world.zones.near/fired`、`world.anim_events` | `{"cmd":"state"}` 与 `docs/HEADLESS.md` 的字段表 |
 | 17 | **新基线 `platformer-story.png`**（第 14 张）：对话框 + 完整一行 + 画像 + 前进按钮；旧的 13 张里 12 张逐字节未变，`platformer.png` 因关卡里多了木牌/猫头鹰/钥匙而更新 | `make visreg` → `14 baselines match` |
 
+### 补：有头是默认，选单是入口（P23.1）
+
+- `fox`（无参数）= `fox menu`：一个 `pkg/ui` 画的窗口列出 5 个 demo，上下键 / 1-5 / 点击选择，
+  Enter 进入。窗口截图见本轮实测（`go build -o /tmp/foxprobe ./cmd/fox && /tmp/foxprobe menu`）。
+- 选中的 demo 以子进程启动（`go run ./examples/<name>`），自己的窗口、自己的崩溃包。
+- 隐藏窗口只能显式：`FOX_HIDDEN=1` 或 `FOX_CAPTURE`，且 `FOX_HIDDEN` 会在 stderr 说明是哪个窗口被藏了。
+- 选单模型与像素分离，`cmd/fox/menu_test.go` 5 条：行=demo 表、光标双向绕行、点击命中行矩形、
+  6 个 demo 也仍能塞进窗口、空表不 panic。
+- 实测：`/tmp/foxprobe run diorama` 打开 `Fox Engine - Diorama` 窗口（3D 大厅 + 菜单），
+  `engine: 1 modules ready | logical 480x270 | 60 TPS`。
+
 ### 复跑
 
 ```bash
@@ -963,6 +1029,17 @@ make playtest           # 300 帧 "the run still plays"
 灯笼是 glTF 加载进来的：木格纹理来自 16×16 PNG，暖色光池来自它体内的点光源（4× 放大）。
 
 ![灯笼](../docs/img/p22-lantern.png)
+
+### 补：有头是默认，选单是入口（P23.1）
+
+- `fox`（无参数）= `fox menu`：一个 `pkg/ui` 画的窗口列出 5 个 demo，上下键 / 1-5 / 点击选择，
+  Enter 进入。窗口截图见本轮实测（`go build -o /tmp/foxprobe ./cmd/fox && /tmp/foxprobe menu`）。
+- 选中的 demo 以子进程启动（`go run ./examples/<name>`），自己的窗口、自己的崩溃包。
+- 隐藏窗口只能显式：`FOX_HIDDEN=1` 或 `FOX_CAPTURE`，且 `FOX_HIDDEN` 会在 stderr 说明是哪个窗口被藏了。
+- 选单模型与像素分离，`cmd/fox/menu_test.go` 5 条：行=demo 表、光标双向绕行、点击命中行矩形、
+  6 个 demo 也仍能塞进窗口、空表不 panic。
+- 实测：`/tmp/foxprobe run diorama` 打开 `Fox Engine - Diorama` 窗口（3D 大厅 + 菜单），
+  `engine: 1 modules ready | logical 480x270 | 60 TPS`。
 
 ### 复跑
 
@@ -1031,6 +1108,17 @@ go run ./cmd/fox launcher              # ~/Desktop/fox-launcher/：5 个 .comman
 浏览器不能起进程，所以"HTML 里点一下就跑"做不到；`.command` 是 Finder 双击就执行的等价物
 （D-289）。5 个测试守着它：清单指向的目录真实存在、脚本可执行、`sh -n` 能解析、带绝对路径、
 跑两遍不产生垃圾、从子目录也能找到模块根、未知 demo 会报错并列出全部候选。
+
+### 补：有头是默认，选单是入口（P23.1）
+
+- `fox`（无参数）= `fox menu`：一个 `pkg/ui` 画的窗口列出 5 个 demo，上下键 / 1-5 / 点击选择，
+  Enter 进入。窗口截图见本轮实测（`go build -o /tmp/foxprobe ./cmd/fox && /tmp/foxprobe menu`）。
+- 选中的 demo 以子进程启动（`go run ./examples/<name>`），自己的窗口、自己的崩溃包。
+- 隐藏窗口只能显式：`FOX_HIDDEN=1` 或 `FOX_CAPTURE`，且 `FOX_HIDDEN` 会在 stderr 说明是哪个窗口被藏了。
+- 选单模型与像素分离，`cmd/fox/menu_test.go` 5 条：行=demo 表、光标双向绕行、点击命中行矩形、
+  6 个 demo 也仍能塞进窗口、空表不 panic。
+- 实测：`/tmp/foxprobe run diorama` 打开 `Fox Engine - Diorama` 窗口（3D 大厅 + 菜单），
+  `engine: 1 modules ready | logical 480x270 | 60 TPS`。
 
 ### 复跑
 

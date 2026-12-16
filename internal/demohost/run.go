@@ -1,6 +1,9 @@
 package demohost
 
 import (
+	"fmt"
+	"os"
+
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"github.com/frank-515/fox-engine/pkg/crash"
@@ -32,7 +35,13 @@ func Run(w Runnable) error {
 	// kills the run with exit 0 and no frame.png, which looks exactly like a
 	// broken baseline and is the reason `make visreg` could fail while the
 	// capture itself was fine.
-	if Asked() || EnvBool("FOX_HIDDEN", false) {
+	if EnvBool("FOX_HIDDEN", false) {
+		// Say it out loud: a hidden window and a window stuck behind the terminal
+		// look identical from the outside, and only one of them is on purpose.
+		fmt.Fprintf(os.Stderr, "fox: %s window hidden (FOX_HIDDEN=1)\n", w.Name())
+		ebiten.SetWindowVisible(false)
+	} else if Asked() {
+		// A capture is a tool call; it stays quiet.
 		ebiten.SetWindowVisible(false)
 	}
 	return crash.Guard(w.Name(), "", func() any {
