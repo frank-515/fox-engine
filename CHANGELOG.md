@@ -16,6 +16,8 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 - `pkg/lockstep` 新增 `Session.Confirmed(tick)`：哪一 tick 已经不可能再改。比较两个 peer 必须先问它，
   否则比的是预测。
 - `internal/archtest` 声明 `pkg/netgame -> pkg/lockstep` 这条边（带理由、参与环检测）。
+- `cmd/fox-arena`：两个进程、一个房间码就能对打的小游戏（WASD/方向键 + 空格；`-seconds N` 无窗口跑完并打印世界哈希）；
+  `make arena` 起房主。
 
 ### Fixed
 - 中继把 `ErrBacklog` 当致命错误：一个 guest 短暂慢于线路就会让整局断开。改为丢这一份，

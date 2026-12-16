@@ -1324,3 +1324,36 @@ go test -count=1 ./internal/archtest     # netgame -> lockstep 这条边必须�
 | `-race` 报 `Room.started` 数据竞争 | 测试在 goroutine 里跑 `WaitReady`，主 goroutine 同时调 `Session`；房间本身也没有锁 | `Room` 内部加锁、监听器常驻 goroutine、`Session` 在锁内读 `started`；并明确"一个 goroutine 拥有房间" |
 | 第三个 peer 加入已满的房间只能等到自己超时 | `Accept` 满员就返回，之后再没人读 listener，"房间满了"被翻译成"网络卡了" | 监听器常驻、满员也回 `deny`（D-312） |
 | 快照恢复后的"续跑"对不上 | 测试拿已经跑过 10 tick 的 a 和刚恢复的 b 比——比的是两个不同的时刻 | 换成两份都从快照恢复的世界再比（测试写错，不是引擎错） |
+
+### 能看到什么（两个进程真打）
+
+`cmd/fox-arena` 是这一层唯一的示例：一个窗口一个玩家，房间码是人说的，没有美术。
+
+```sh
+# 终端 A
+make arena                          # 打印 "room 1A2B3C at 127.0.0.1:51234 — waiting for 1 guest(s)"
+# 终端 B
+make arena ARENA_ARGS="-join 127.0.0.1:51234 -code 1A2B3C"
+```
+
+WASD 或方向键飞，空格开火。两边的窗口画的是同一个世界，因为两边跑的是同一串命令。
+
+没有显示器也能验（这条是本期的实际验收记录）：
+
+```sh
+/tmp/fox-arena -host -addr 127.0.0.1:58123 -seconds 3 > host.log 2>&1 &
+/tmp/fox-arena -join 127.0.0.1:58123 -code <CODE> -seconds 3 > guest.log 2>&1
+```
+
+```
+--- host ---
+room 506307 at 127.0.0.1:58123 — waiting for 1 guest(s)
+everyone is here; starting
+host: 180 ticks, hash 8705c7b1eaf2941e
+--- guest ---
+seated at slot 1 of 2; press Enter when the others are ready
+guest 1: 180 ticks, hash 8705c7b1eaf2941e
+```
+
+两行哈希相同，是同一句话：两个进程在 tick 180 上处于同一个世界。窗口关掉时若还挂着 desync，
+进程以非 0 退出并打印它——脚本能抓到，人不会漏看。

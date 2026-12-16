@@ -53,13 +53,13 @@
 - 触屏 / 虚拟摇杆（用户已否决）
 - 多平台发行（只保证 macOS 本机 `CGO_ENABLED=0` 构建）
 - **可视化编辑器**（拖拽、面板、属性检查器窗口）：替代品是 AI 操作器（`fox_inspect` / `fox_edit` / `fox_crash`，见 `docs/OPERATOR.md`）；地图仍用 Tiled 或代码，UI 仍是代码，素材仍用脚本
-- 网络同步**到大厅为止**：`pkg/lockstep` 有命令型 lockstep、预测、回滚、校验和交换；`pkg/netgame` 有 60 Hz 逻辑时钟、四字节输入编码、参考世界（`Arena`，定长快照 + 1/256 精度校验和）、每帧门面（`Match`）、房间码大厅（`Room`/`Client`）和 N 人星形中继（`relay`）。**没有**匹配服务、NAT 穿透、中继服务器、加密、运行中重连、服务端权威模拟；**没有任何示例联网**，`examples/` 仍是单机
+- 网络同步**到大厅为止**：`pkg/lockstep` 有命令型 lockstep、预测、回滚、校验和交换；`pkg/netgame` 有 60 Hz 逻辑时钟、四字节输入编码、参考世界（`Arena`，定长快照 + 1/256 精度校验和）、每帧门面（`Match`）、房间码大厅（`Room`/`Client`）和 N 人星形中继（`relay`）。**没有**匹配服务、NAT 穿透、中继服务器、加密、运行中重连、服务端权威模拟；`examples/` 五个示例仍是单机，但有了 `cmd/fox-arena`：两个人（最多八个）开两个进程、一个房间码就能对打，无窗口模式（`-seconds N`）连开箱脚本都能验
 - 回放录制：没有录制/回放文件格式，`lockstep` 的帧日志可以为它将来的落点
 - 脚本 VM **没有**函数、闭包、数组/表、`break`/`continue`、字符串库；`yield` 是唯一的并发原语；本期没有任何示例使用它（示例本期删除）
 
 ## 二、代码地图
 
-**65 个包**（36 个 `pkg` + 14 个 `internal` + 4 个 `cmd` + 11 个示例包），约 58.5k 行 Go（含测试），
+**66 个包**（36 个 `pkg` + 14 个 `internal` + 5 个 `cmd` + 11 个示例包），约 58.8k 行 Go（含测试），
 **686 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck）全绿。
 
 | 包 | 干什么 | 依赖 |

@@ -124,6 +124,10 @@ DIORAMA ?= ./examples/diorama
 DET = FOX_DET=1 FOX_DEBUG=0 FOX_HUD=0
 BASELINE_DIR ?= docs/img/baselines
 
+.PHONY: arena
+arena: ## Two-process netplay proof: `make arena` hosts; `make arena ARENA_ARGS="-join ADDR -code CODE"` joins
+	$(GO) run ./cmd/fox-arena $(ARENA_ARGS)
+
 .PHONY: run-platformer
 run-platformer: ## Run the platformer demo
 	$(GO) run $(PLATFORMER)
