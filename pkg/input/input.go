@@ -34,7 +34,13 @@ type Action string
 type binding struct {
 	keys    []ebiten.Key
 	buttons []ebiten.GamepadButton
+	// repeatDelay and repeatRate arm hold-to-repeat when both are positive:
+	// JustPressed fires again that long after the press, then at that cadence.
+	repeatDelay float64
+	repeatRate  float64
 }
+
+func (b *binding) repeats() bool { return b.repeatDelay > 0 && b.repeatRate > 0 }
 
 // Source is where raw device state comes from. Production uses Ebiten; tests
 // inject a fake so input logic can be tested without a window.
@@ -51,6 +57,8 @@ type Map struct {
 	bindings      map[Action]*binding
 	pressed       map[Action]bool
 	previous      map[Action]bool
+	fired         map[Action]bool    // held actions that repeated this frame
+	held          map[Action]float64 // seconds the action has been held (repeat clock)
 	device        Device
 	gamepad       ebiten.GamepadID
 	deadZone      float64
@@ -73,6 +81,8 @@ func NewWithSource(src Source) *Map {
 		bindings: make(map[Action]*binding),
 		pressed:  make(map[Action]bool),
 		previous: make(map[Action]bool),
+		fired:    make(map[Action]bool),
+		held:     make(map[Action]float64),
 		device:   Keyboard,
 		deadZone: DeadZone,
 	}
@@ -99,9 +109,26 @@ func (m *Map) binding(a Action) *binding {
 	return b
 }
 
+// SetRepeat arms hold-to-repeat on an action: JustPressed reports the action
+// again after delay seconds of holding, then every rate seconds until it is
+// released. Movement pads and menus use it so a held direction walks instead
+// of taking one step. A non-positive delay or rate turns repeat off.
+func (m *Map) SetRepeat(a Action, delay, rate float64) {
+	b := m.binding(a)
+	b.repeatDelay, b.repeatRate = delay, rate
+}
+
 // Update samples the devices and recomputes the action state. Call it once per
-// frame before the systems that read actions.
-func (m *Map) Update() {
+// frame before the systems that read actions. It assumes the engine's fixed
+// 60 Hz step; a world with its own delta should call UpdateAfter instead.
+func (m *Map) Update() { m.UpdateAfter(1.0 / 60.0) }
+
+// UpdateAfter is Update with the frame's delta in seconds, which is what the
+// repeat clock counts.
+func (m *Map) UpdateAfter(dt float64) {
+	if dt < 0 {
+		dt = 0
+	}
 	for a := range m.bindings {
 		m.previous[a] = m.pressed[a]
 	}
@@ -123,6 +150,23 @@ func (m *Map) Update() {
 			}
 		}
 		m.pressed[a] = down
+		m.fired[a] = false
+		switch {
+		case !b.repeats():
+			m.held[a] = 0
+		case !down:
+			m.held[a] = 0
+		case !m.previous[a]:
+			// First frame of a press: JustPressed reports the edge itself, and
+			// the repeat clock starts from zero.
+			m.held[a] = 0
+		default:
+			m.held[a] += dt
+			if m.held[a] >= b.repeatDelay {
+				m.held[a] -= b.repeatRate
+				m.fired[a] = true
+			}
+		}
 	}
 
 	// The active device follows whoever was touched last. Heat-of-the-moment
@@ -162,11 +206,27 @@ func (m *Map) padTouched() bool {
 // Pressed reports whether the action is held this frame.
 func (m *Map) Pressed(a Action) bool { return m.pressed[a] }
 
-// JustPressed reports the frame an action went down.
-func (m *Map) JustPressed(a Action) bool { return m.pressed[a] && !m.previous[a] }
+// JustPressed reports the frame an action went down — or, for an action armed
+// with SetRepeat, each frame its repeat fires while it stays held.
+func (m *Map) JustPressed(a Action) bool {
+	return (m.pressed[a] && !m.previous[a]) || m.fired[a]
+}
 
 // JustReleased reports the frame an action came up.
 func (m *Map) JustReleased(a Action) bool { return !m.pressed[a] && m.previous[a] }
+
+// Reset drops every edge, repeat clock and held state, for a scene restart
+// that must not replay a key still down from the old scene. Bindings and the
+// active device stay as they were.
+func (m *Map) Reset() {
+	for a := range m.bindings {
+		m.pressed[a] = false
+		m.previous[a] = false
+		m.fired[a] = false
+		m.held[a] = 0
+	}
+	m.stickActivity = false
+}
 
 // Device returns the device that produced the most recent input.
 func (m *Map) Device() Device { return m.device }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/frank-515/fox-engine/internal/demos"
@@ -56,11 +55,7 @@ func TestMenuCursorWrapsBothWays(t *testing.T) {
 func TestMenuRowAtMatchesTheRowRect(t *testing.T) {
 	m := newMenuModel(demos.All())
 	for i := range m.rows {
-		// Walk the cursor there first: rows outside the viewport are clipped, and
-		// a click on a clipped row must not count.
-		m.cursor = i
-		m.scrollIntoView()
-		r := rowScreen(i, m.scroll)
+		r := rowRect(i)
 		mid := r.Min.Add(r.Max).Div(2)
 		if got := m.RowAt(mid.X, mid.Y); got != i {
 			t.Errorf("click at %v (middle of row %d) hit row %d", mid, i, got)
@@ -71,43 +66,37 @@ func TestMenuRowAtMatchesTheRowRect(t *testing.T) {
 	if got := m.RowAt(menuW/2, 10); got != -1 {
 		t.Errorf("click on the title hit row %d", got)
 	}
-	if got := m.RowAt(menuW/2, menuH-10); got != -1 {
+	h := menuHeight(len(m.rows))
+	if got := m.RowAt(menuW/2, h-10); got != -1 {
 		t.Errorf("click on the help line hit row %d", got)
 	}
 }
 
-// The list scrolls, so the invariant is not "everything fits" but "what is drawn
-// fits, and the cursor is one of the rows that is drawn". The sixth demo is what
-// turned the old assert into this one.
-func TestMenuKeepsTheCursorInTheViewport(t *testing.T) {
-	if visibleRows() < 1 {
-		t.Fatalf("visibleRows() = %d: no room for a single row", visibleRows())
+// Rows must fit in the window they are drawn in, whatever the demo count is:
+// the height is derived from the rows, so a new demo can never push the last
+// row under the help line.
+func TestMenuRowsFitInTheWindow(t *testing.T) {
+	for n := 1; n <= 12; n++ {
+		h := menuHeight(n)
+		last := rowRect(n - 1)
+		if last.Max.Y > h-40 {
+			t.Fatalf("with %d rows the last ends at y=%d, leaving no room for the help line in a %d-high window",
+				n, last.Max.Y, h)
+		}
+		if last.Max.Y > h {
+			t.Fatalf("with %d rows the last ends at y=%d, past the bottom of a %d-high window", n, last.Max.Y, h)
+		}
+		if h < menuHeight(1) {
+			t.Fatalf("menuHeight(%d) = %d is shorter than a one-row window", n, h)
+		}
 	}
-	for _, n := range []int{1, visibleRows(), visibleRows() + 1, 40} {
-		rows := make([]demos.Demo, n)
-		for i := range rows {
-			rows[i] = demos.Demo{Name: fmt.Sprintf("d%d", i)}
-		}
-		m := newMenuModel(rows)
-		// Visit every row the way a player would, in both directions.
-		for k := 0; k < n*2; k++ {
-			m.Move(1)
-			top := rowScreen(m.cursor, m.scroll).Min.Y
-			bottom := rowScreen(m.cursor, m.scroll).Max.Y
-			if top < rowTop || bottom > listBottom {
-				t.Fatalf("%d rows, cursor %d, scroll %d: cursor row is at %d..%d, outside %d..%d",
-					n, m.cursor, m.scroll, top, bottom, rowTop, listBottom)
-			}
-		}
-		for k := 0; k < n*2; k++ {
-			m.Move(-1)
-			top := rowScreen(m.cursor, m.scroll).Min.Y
-			bottom := rowScreen(m.cursor, m.scroll).Max.Y
-			if top < rowTop || bottom > listBottom {
-				t.Fatalf("%d rows, cursor %d, scroll %d: cursor row is at %d..%d, outside %d..%d",
-					n, m.cursor, m.scroll, top, bottom, rowTop, listBottom)
-			}
-		}
+	// The height tracks the row count: one more row adds exactly one row pitch.
+	if a, b := menuHeight(3), menuHeight(4); b-a != menuRowH+menuGap {
+		t.Errorf("menuHeight(4)-menuHeight(3) = %d, want %d", b-a, menuRowH+menuGap)
+	}
+	// The demo table itself, today, fits: the invariant above is not vacuous.
+	if last, h := rowRect(len(demos.All())-1), menuHeight(len(demos.All())); last.Max.Y > h-40 {
+		t.Fatalf("current table: last row ends at y=%d in a %d-high window", last.Max.Y, h)
 	}
 }
 
