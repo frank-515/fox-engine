@@ -351,8 +351,8 @@ MCP 侧（`/tmp/drive.py`，`initialize` → 4 个新工具 → `stop`）：`fox
 **怎么复跑**
 
 ```bash
-make headless-check        # 48 条（最后两条要能开窗口）
-make headless-check-fast   # 46 条，无显示环境
+make headless-check        # 62 条（最后三条要能开窗口）
+make headless-check-fast   # 59 条，无显示环境
 make headless              # 手工敲：hierarchy / pick x=24 y=230 / shot / diff
 ```
 
@@ -386,8 +386,52 @@ CGO_ENABLED=0 go test ./pkg/engine/ -run 'Close|Panic|Late|InitError' -v
 CGO_ENABLED=0 go test ./pkg/audio/ -run 'Close|Prune|Finished|Voice' -v
 CGO_ENABLED=0 go test ./examples/topdown/game/ -run 'Reset|Close' -v
 CGO_ENABLED=0 go test ./pkg/pak/ -run 'Oversized' -v
-make headless-check        # 48 条
+make headless-check        # 62 条
 ```
+
+---
+
+## ⑰ UI 控件层（v0.13.0）
+
+要求原文：「先补 UI 层级（让菜单也可拾取、可点），至少让这个引擎能够达到可用水平的 UI 设计支持，
+并做一个复杂 demo 展示这个。」
+
+| # | 断言 | 证据 |
+| --- | --- | --- |
+| 1 | 控件层**不读设备**：只吃 `ui.Input`，窗口/测试/无头各喂一份 | `pkg/ui` · `node.go` 无 `ebiten/inpututil` 引用（`go list -deps` 可验） |
+| 2 | 面板与文字**不可拾取**，只有按钮/开关/滑块/选项可拾取 | `TestPickSkipsPanelsAndLabels` |
+| 3 | 后加的控件赢得共享区域；被隐藏的不可拾取、不可聚焦 | `TestPickPrefersTheTopmostControl` / `TestHiddenAndDisabledNodes` |
+| 4 | 按钮在**抬起**时触发，按下不触发；移出后在别处松开不触发 | `TestClickPressesOnRelease` / `TestClickOutsideReleasesNothing` |
+| 5 | 滑块按下即定位，跟随拖动并夹紧在 0..1 | `TestSliderDragMapsThroughTheVisibleTrack` / `TestSliderValueClampsAndFiresChanged` |
+| 6 | 滑块的点击映射与绘制共用同一条轨道（点中点 = 50%） | `TestSliderDragMapsThroughTheVisibleTrack` 断言 `sliderTrack()` |
+| 7 | `Changed` 只在值真的变化时回调（同一点连点两次不重复触发） | `TestSliderValueClampsAndFiresChanged` / `TestNudgeStepsAndClamps` |
+| 8 | 开关的方向键是定向的（右=开、左=关） | `TestNudgeStepsAndClamps` |
+| 9 | 键盘焦点循环，`FocusOn` 按名字定位；失败不移动焦点 | `TestKeyboardFocusWraps` / `TestFocusOnByName` |
+| 10 | 模态组拦住下层：点击与键盘都进不去；清掉后恢复 | `TestModalBlocksWhatIsBehindIt` |
+| 11 | toast 到帧数自动消失；空场景一切操作安全 | `TestToastExpires` / `TestEmptySceneIsSafe` |
+| 12 | 无控件世界对 `ui` **报错**而不是回空列表 | `pkg/headless` · `TestUIWithoutSupportIsAnError`；`headlesscheck` · `ui: a sprite-only world refuses to list widgets` |
+| 13 | `ui` 按绘制顺序列出，`limit` 截断但 `count` 是全量 | `TestUIReportsWidgetsInDrawOrder` / `TestUILimitTruncatesButCountStaysWhole` |
+| 14 | `click` 报告命中控件、新值、焦点，并**恰好步进一帧** | `TestClickReportsTheWidgetAndStepsAFrame` / `TestClickCarriesTheWidgetValue` |
+| 15 | 点空不是错误（`hit` 为空）；控件的错会变成失败命令 | `TestClickOnNothingIsStillOK` / `TestClickErrorBecomesAFailedCommand` |
+| 16 | `hover` 只移指针，报告指针下的控件，也步进一帧 | `TestHoverMovesThePointerAndStepsOnce` |
+| 17 | 脚本里可以 `click`/`hover`，未知 verb 报错并列出允许项 | `TestRunScriptClicksAndHovers` / `TestRunScriptRejectsAnUnknownVerbByNamingTheAllowedOnes` |
+| 18 | 端到端：点页签换页、点选项行改值、点空无副作用、悬停有回应 | `headlesscheck` · `ui:` 前 8 条 |
+| 19 | 弹窗：打开后焦点落在"取消"，下层点不穿，取消后原页仍在 | `headlesscheck` · `ui: reset opens…` / `ui: the page behind a dialog cannot be clicked` / `ui: cancelling leaves the page as it was` |
+| 20 | **任意两个可聚焦控件不重叠**（footer 三按钮曾经叠在一起） | `headlesscheck` · `ui: no two controls overlap` |
+| 21 | UI 页第 20 帧：窗口版与无头版**逐字节相同** | `headlesscheck` · `parity:uilab: frame 20 is byte-identical to the window` |
+| 22 | 视觉基线：`docs/img/baselines/uilab.png` 逐像素一致 | `make visreg`（4 张基线全部 129600 px 一致） |
+
+**怎么复跑**
+
+```bash
+CGO_ENABLED=0 go test ./pkg/ui/ -v              # 21 个测试（含旧的 4 个菜单状态测试）
+CGO_ENABLED=0 go test ./pkg/headless/ -run 'UI|Click|Hover|Script' -v
+make headless-check                              # 62 条，其中 ui: 13 条
+make shot-ui                                     # 四张证据图（三页 + 弹窗）
+make visreg                                      # 含 uilab 基线
+```
+
+页面证据图：`docs/img/ui-audio.png`、`docs/img/ui-video.png`、`docs/img/ui-dialog.png`。
 
 ---
 
@@ -395,9 +439,9 @@ make headless-check        # 48 条
 
 ```bash
 export CGO_ENABLED=0
-make check        # 40 个包，357 个测试函数
-make headless-check  # 无头 48 条：确定性 + 输入 + 帧文件 + 层级/拾取/回放/差分 + 与窗口逐字节对比
-make visreg       # 三条基线逐像素一致
+make check        # 42 个包，386 个测试函数
+make headless-check  # 无头 62 条：确定性 + 输入 + 帧文件 + 层级/拾取/回放/差分 + 控件点选/模态 + 与窗口逐字节对比
+make visreg       # 四条基线逐像素一致（含 uilab）
 make playtest     # 机器人跑 300 帧，阈值判定 ok
 make bench        # 渲染 18.9 µs/帧；box2d 300 箱 0.574 ms/步、+1000 子弹 2.714 ms/步
 make race         # 数据竞争检测，35 个包全 ok

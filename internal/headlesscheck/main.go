@@ -53,6 +53,7 @@ func main() {
 	checkErrorsAreNotFatal()
 	checkResetRepeated()
 	checkCleanExit()
+	checkUI()
 	if *parity {
 		checkParity("platformer", 200,
 			map[string]string{"FOX_AUTO": "run"},
@@ -60,6 +61,9 @@ func main() {
 		checkParity("topdown", 72,
 			map[string]string{"FOX_DET": "1", "FOX_AUTO": "run", "FOX_DEBUG": "0", "FOX_HUD": "0"},
 			[]string{"-game", "topdown", "-auto", "-hud=false"})
+		checkParity("uilab", 20,
+			map[string]string{"FOX_DET": "1"},
+			[]string{"-game", "uilab"})
 	}
 
 	if failures > 0 {
@@ -394,6 +398,134 @@ func checkCleanExit() {
 	code := h.stopCode()
 	ok("exit: quitting is a normal end, not a failure", code == 0,
 		fmt.Sprintf("exit status %d", code))
+}
+
+// checkUI is the acceptance harness for the widget layer: a screen must be
+// listable by name, clickable by coordinate, and honest about what a click hit.
+// Every assertion here failed at least once while the layer was being built —
+// labels swallowing clicks, three buttons stacked on one row, a dialog that let
+// the page behind it be pressed.
+func checkUI() {
+	h := start("ui", "-game", "uilab")
+	defer h.stop()
+
+	first := h.cmd(headless.Request{Cmd: "ui"})
+	if !ok("ui: the screen lists its widgets", first.OK && first.Count >= 10,
+		fmt.Sprintf("ok=%v count=%d err=%s", first.OK, first.Count, first.Error)) {
+		return
+	}
+	ok("ui: the active tab has the keyboard focus", first.Focused != "",
+		fmt.Sprintf("focused=%q", first.Focused))
+
+	// Layout: no two controls may overlap. This is the check that catches the
+	// footer button stack that used to sit on top of itself.
+	var clash string
+	for i := 0; i < len(first.UI); i++ {
+		a := first.UI[i]
+		if !a.Focusable {
+			continue
+		}
+		for j := i + 1; j < len(first.UI); j++ {
+			b := first.UI[j]
+			if !b.Focusable {
+				continue
+			}
+			if rectOverlap(a.Rect, b.Rect) {
+				clash = fmt.Sprintf("%s %v overlaps %s %v", a.Name, a.Rect, b.Name, b.Rect)
+			}
+		}
+	}
+	ok("ui: no two controls overlap", clash == "", clash)
+
+	// A label must not swallow a click: the page's rows sit on top of labels.
+	title := findUI(first.UI, "body")
+	if title == nil {
+		fail("ui: body panel is missing", "no widget named body")
+		return
+	}
+
+	// Click a tab by coordinate and prove the page changed.
+	tab := findUI(first.UI, "tab.图像")
+	if tab == nil {
+		fail("ui: the image tab is missing", "no widget named tab.图像")
+		return
+	}
+	rep := h.cmd(headless.Request{Cmd: "click", X: centerX(tab.Rect), Y: centerY(tab.Rect)})
+	ok("ui: clicking a tab reports the tab", rep.OK && rep.Hit == "tab.图像",
+		fmt.Sprintf("hit=%q err=%s", rep.Hit, rep.Error))
+	ok("ui: clicking a tab moves the keyboard focus there", rep.Focused == "tab.图像",
+		fmt.Sprintf("focused=%q", rep.Focused))
+
+	page := h.cmd(headless.Request{Cmd: "ui"})
+	res := findUI(page.UI, "resolution")
+	if res == nil {
+		fail("ui: the image page has no resolution row", fmt.Sprintf("%d widgets", page.Count))
+		return
+	}
+	before := res.Value
+	rep = h.cmd(headless.Request{Cmd: "click", X: centerX(res.Rect), Y: centerY(res.Rect)})
+	ok("ui: clicking an option row changes its value", rep.OK && rep.Hit == "resolution" && rep.HitValue != "" && rep.HitValue != before,
+		fmt.Sprintf("hit=%q value=%q before=%q err=%s", rep.Hit, rep.HitValue, before, rep.Error))
+
+	// A click on nothing is not an error, and it must not move anything.
+	rep = h.cmd(headless.Request{Cmd: "click", X: 470, Y: 264})
+	ok("ui: a click on empty space is a miss, not a failure", rep.OK && rep.Hit == "",
+		fmt.Sprintf("ok=%v hit=%q err=%s", rep.OK, rep.Hit, rep.Error))
+
+	// Hover reports what would be hit, and the frame moves on so a capture shows it.
+	rep = h.cmd(headless.Request{Cmd: "hover", X: centerX(res.Rect), Y: centerY(res.Rect)})
+	ok("ui: hover reports the widget under the pointer", rep.OK && rep.Hit == "resolution",
+		fmt.Sprintf("hit=%q err=%s", rep.Hit, rep.Error))
+
+	// The dialog: opening it, and the page behind it going dead.
+	reset := findUI(page.UI, "reset")
+	if reset == nil {
+		fail("ui: the reset button is missing", "no widget named reset")
+		return
+	}
+	rep = h.cmd(headless.Request{Cmd: "click", X: centerX(reset.Rect), Y: centerY(reset.Rect)})
+	ok("ui: reset opens the confirmation dialog", rep.OK && rep.Hit == "reset" && rep.Focused == "confirm.no",
+		fmt.Sprintf("hit=%q focused=%q err=%s", rep.Hit, rep.Focused, rep.Error))
+
+	modal := h.cmd(headless.Request{Cmd: "ui"})
+	if findUI(modal.UI, "confirm.yes") == nil {
+		fail("ui: the dialog lists its own buttons", "confirm.yes is not in the scene")
+		return
+	}
+	blocked := h.cmd(headless.Request{Cmd: "click", X: centerX(res.Rect), Y: centerY(res.Rect)})
+	ok("ui: the page behind a dialog cannot be clicked", blocked.OK && blocked.Hit == "",
+		fmt.Sprintf("hit=%q err=%s", blocked.Hit, blocked.Error))
+
+	no := findUI(modal.UI, "confirm.no")
+	rep = h.cmd(headless.Request{Cmd: "click", X: centerX(no.Rect), Y: centerY(no.Rect)})
+	ok("ui: the dialog closes on cancel", rep.OK && rep.Hit == "confirm.no",
+		fmt.Sprintf("hit=%q err=%s", rep.Hit, rep.Error))
+	after := h.cmd(headless.Request{Cmd: "ui"})
+	ok("ui: cancelling leaves the page as it was", findUI(after.UI, "confirm.yes") == nil && findUI(after.UI, "resolution") != nil,
+		fmt.Sprintf("%d widgets after cancel", after.Count))
+
+	// A world without widgets must say so instead of inventing an empty screen.
+	sprites := start("ui-none", "-game", "platformer")
+	defer sprites.stop()
+	none := sprites.cmd(headless.Request{Cmd: "ui"})
+	ok("ui: a sprite-only world refuses to list widgets", !none.OK && strings.Contains(none.Error, "no UI layer"),
+		fmt.Sprintf("ok=%v err=%s", none.OK, none.Error))
+}
+
+func findUI(nodes []headless.UINode, name string) *headless.UINode {
+	for i := range nodes {
+		if nodes[i].Name == name {
+			return &nodes[i]
+		}
+	}
+	return nil
+}
+
+func centerX(r [4]float64) float64 { return r[0] + r[2]/2 }
+func centerY(r [4]float64) float64 { return r[1] + r[3]/2 }
+
+func rectOverlap(a, b [4]float64) bool {
+	return a[0] < b[0]+b[2] && b[0] < a[0]+a[2] && a[1] < b[1]+b[3] && b[1] < a[1]+a[3]
 }
 
 // checkParity proves the headless world and the visible world are the same

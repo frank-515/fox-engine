@@ -407,3 +407,40 @@ cmd/fox-headless（隐形窗口进程）      internal/mcpserver（12 个 fox_he
 - `pkg/headless` **不 import `pkg/render`**（子系统不互引）。协议有自己的 `Sprite`，字段同名，demo 里做一次转换。
 - `World.Step` 必须"步进 + 渲染"一起做。只步进不画，模块 `Push` 的精灵会堆在队列里，画面出残影。
 - 需要确定性的三样东西必须关：热重载、声卡、帧时间 overlay。`WorldOptions` 把它们做成显式开关，零值即关。
+
+---
+
+## 九、UI 控件层（`v0.13.0-ui`）
+
+`pkg/ui` 里现在**两套**东西，职责不同，都保留：
+
+| | `ui.New` / `Menu`（ebitenui 包装） | `ui.NewScene` / `Node`（自持输入） |
+| --- | --- | --- |
+| 输入从哪来 | ebitenui 自己从 Ebiten 读鼠标键盘 | 调用方每个 `Update` 交一个 `ui.Input` |
+| 能谁驱动 | 只有真实设备 | 鼠标、测试代码、无头协议、录像 |
+| 控件 | 主题化按钮/标签/输入框/多行文本（富控件） | 面板/文字/按钮/开关/滑块/选项行（够做设置页、暂停菜单、商店） |
+| 拾取 | ebitenui 内部 | `Scene.Pick(x, y)` → 节点，可被外部查询 |
+
+```go
+s := ui.NewScene(480, 270, ui.DefaultPalette(), face.Face(), line)
+s.Add(&ui.Node{Kind: ui.Button, Name: "apply", Text: "应用",
+    Rect: image.Rect(288, 230, 344, 246), Press: apply})
+s.Add(&ui.Node{Kind: ui.Slider, Name: "vol", Text: "主音量", Value: 0.8,
+    Rect: image.Rect(18, 74, 238, 90), Changed: func(n *ui.Node) { mixer.Set(n.Value) }})
+
+hit := s.Update(ui.Input{Mouse: pt, Pressed: true, Released: true}) // 谁吃了这一帧
+s.Draw(dst)
+```
+
+四条语义（每条都有测试钉住）：
+
+- **可拾取的是四种控件**，面板和文字不参与拾取——它们够大，会盖住真正要点的东西（D-182）。
+- **按钮在抬起触发，滑块在按下抓住**。这样按钮能"按错了拖走再松手"，滑块能"点哪去哪"（D-186）。
+- **模态组是一个下标**：`SetModal(len(nodes))` 之后只有该下标往上的节点能被拾取、能进键盘导航（D-183），
+  并且弹窗背后画一层 scrim，视觉上也真的挡住了（D-184）。
+- **不读设备**：`node.go` 里没有任何 `ebiten/inpututil` 引用。窗口适配层把真实鼠标键盘翻译成 `ui.Input`，
+  无头宿主把协议里的 `x`/`y` 翻译成同一个结构——**一份点选逻辑，三个宿主**。
+
+无头侧对应 `headless.Interactive`（`UINodes` / `UIClick` / `UIHover`）与三个命令 `ui` / `click` / `hover`；
+验收脚本 `internal/headlesscheck` 里有 13 条 UI 断言，其中一条是"任意两个可聚焦控件不重叠"——
+那条曾经抓出 footer 三个按钮叠在同一行的布局 bug。

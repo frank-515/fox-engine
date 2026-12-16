@@ -37,8 +37,12 @@ import (
 
 	"github.com/frank-515/fox-engine/examples/platformer/game"
 	topdown "github.com/frank-515/fox-engine/examples/topdown/game"
+	uilab "github.com/frank-515/fox-engine/examples/uilab/game"
 	"github.com/frank-515/fox-engine/pkg/headless"
 )
+
+// uilabFont is the pixel font the UI demo lays out against.
+const uilabFont = "examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf"
 
 func main() {
 	var (
@@ -116,8 +120,17 @@ func newWorld(name string, auto bool, assetsDir string, hud bool) (headless.Worl
 			Deterministic: true,
 		})
 
+	case "uilab":
+		// The UI demo exists to be clicked. It loads a font and nothing else, so
+		// there is no asset directory, no hot reload and no sound to switch off —
+		// only determinism, which every headless world gets.
+		return uilab.NewWorld(uilab.Options{
+			FontPath:      uilabFont,
+			Deterministic: true,
+		})
+
 	default:
-		return nil, fmt.Errorf("unknown game %q (have: platformer, topdown)", name)
+		return nil, fmt.Errorf("unknown game %q (have: platformer, topdown, uilab)", name)
 	}
 }
 

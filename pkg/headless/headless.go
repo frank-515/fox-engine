@@ -147,6 +147,14 @@ type Reply struct {
 	Hierarchy *Hierarchy `json:"hierarchy,omitempty"`
 	// Hits are the nodes under the picked point, topmost first (pick).
 	Hits []Node `json:"hits,omitempty"`
+	// UI is the widget list in draw order (ui).
+	UI []UINode `json:"ui,omitempty"`
+	// Hit names the widget a click landed on, empty when it hit nothing (click).
+	Hit string `json:"hit,omitempty"`
+	// HitValue is that widget's value after the click: "on", "80%", "English".
+	HitValue string `json:"hitValue,omitempty"`
+	// Focused names the widget the keyboard is on, after any UI command.
+	Focused string `json:"focused,omitempty"`
 	// Diff is how the canvas differs from a reference PNG (diff).
 	Diff *Diff `json:"diff,omitempty"`
 	// Commands lists the accepted verbs (hello).
@@ -166,6 +174,7 @@ type Reply struct {
 var Commands = []string{
 	"hello", "ping", "step", "input", "press", "hold", "state", "sprites",
 	"hierarchy", "pick", "shot", "diff", "frame", "actions", "reset", "quit",
+	"ui", "click", "hover",
 }
 
 // Session owns a world and serves commands against it. It is not safe for
@@ -369,6 +378,46 @@ func (s *Session) handle(req Request) (rep Reply, quit bool) {
 		rep.OK = true
 		rep.Hierarchy = &h
 		rep.Count = len(h.Nodes)
+
+	case "ui":
+		nodes, err := s.uiNodes()
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		total := len(nodes)
+		if req.Limit > 0 && len(nodes) > req.Limit {
+			nodes = nodes[:req.Limit]
+		}
+		rep.OK = true
+		rep.UI = nodes
+		rep.Count = total
+		rep.Focused = s.focusedWidget()
+
+	case "click":
+		hit, err := s.uiClick(req.X, req.Y)
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.Hit = hit
+		rep.HitValue = s.widgetValue(hit)
+		rep.Focused = s.focusedWidget()
+
+	case "hover":
+		ui, err := s.interactive()
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		if err := ui.UIHover(req.X, req.Y); err != nil {
+			return s.fail(req, err), false
+		}
+		// One frame so the world can pick up the hover and draw it: a tool that
+		// hovers then captures expects the highlight to be in the picture.
+		if _, err := s.World.Step(1); err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.Hit = s.hoveredWidget()
 
 	case "pick":
 		hits, total, err := s.pick(req.X, req.Y, req.Limit)
@@ -663,8 +712,25 @@ func (s *Session) runScript(script []Request) (int, error) {
 				return total, fmt.Errorf("script[%d]: %w", i, err)
 			}
 
+		case "click":
+			// A click steps one frame of its own, so "click Apply, wait 6, look"
+			// covers the panel that opens on the press.
+			if _, err := s.uiClick(op.X, op.Y); err != nil {
+				return total, fmt.Errorf("script[%d]: %w", i, err)
+			}
+			total++
+
+		case "hover":
+			ui, err := s.interactive()
+			if err != nil {
+				return total, fmt.Errorf("script[%d]: %w", i, err)
+			}
+			if err := ui.UIHover(op.X, op.Y); err != nil {
+				return total, fmt.Errorf("script[%d]: %w", i, err)
+			}
+
 		default:
-			return total, fmt.Errorf("script[%d]: %q is not allowed (step, press, hold, input only)", i, op.Cmd)
+			return total, fmt.Errorf("script[%d]: %q is not allowed (step, press, hold, input, click, hover only)", i, op.Cmd)
 		}
 	}
 	return total, nil

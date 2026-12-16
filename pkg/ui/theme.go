@@ -22,6 +22,9 @@ type Palette struct {
 	Panel color.Color
 	// PanelBorder is the one-pixel frame around them.
 	PanelBorder color.Color
+	// PanelHover is the body colour of a hovered or focused row, a touch lighter
+	// than Panel so the highlight reads without a border.
+	PanelHover color.Color
 	// Scrim dims the game behind an open menu; the alpha is what matters.
 	Scrim color.Color
 }
@@ -35,6 +38,7 @@ func DefaultPalette() Palette {
 		Accent:      color.RGBA{R: 240, G: 186, B: 96, A: 255},
 		Panel:       color.RGBA{R: 32, G: 30, B: 34, A: 235},
 		PanelBorder: color.RGBA{R: 96, G: 88, B: 78, A: 255},
+		PanelHover:  color.RGBA{R: 54, G: 48, B: 44, A: 240},
 		Scrim:       color.RGBA{R: 8, G: 8, B: 10, A: 160},
 	}
 }

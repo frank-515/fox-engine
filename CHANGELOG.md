@@ -4,6 +4,37 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.13.0-ui] - 2026-12-16
+
+第十三期：**UI 控件层**。菜单第一次能被名字列出来、被坐标点到、被脚本驱动——而且窗口版与无头版用的是
+同一份点选逻辑。验收见 `docs/ACCEPTANCE.md` 第 ⑰ 节。
+
+### Added
+- `pkg/ui/node.go`：自持输入的控件层。`Scene`（`NewScene`/`Add`/`Nodes`/`Size`/`SetModal`/`Modal`/`Say`/
+  `Hovered`/`Focused`/`Pick`/`Hover`/`Click`/`FocusOn`/`Activate`/`Update`/`Draw`/`HintOf`），控件
+  `panel`/`label`/`button`/`toggle`/`slider`/`options`，`Node`（名字、矩形、文字、状态、`Press`/`Changed`）。
+  只消费 `ui.Input`，从不读 Ebiten 设备。
+- `pkg/ui/node_test.go`：21 个测试——拾取跳过面板/文字、模态拦住下层、按下与抬起语义、滑块映射与夹紧、
+  `Changed` 只在真变化时触发、键盘循环与 `FocusOn`、空场景安全。
+- `pkg/headless`：可选接口 `Interactive`（`UINodes`/`UIClick`/`UIHover`）+ `UINode`（`order`/`name`/`kind`/
+  `rect`/`text`/`value`/`focused`/`hovered`/`enabled`/`focusable`）；`Reply` 新增 `ui`/`hit`/`hitValue`/`focused`；
+  命令 `ui`/`click`/`hover`（后两者各步进一帧）；`runScript` 接受 `click`/`hover`。
+- `examples/uilab`：第三个示例（480×270 设置页）。三个页签、三个滑块、三个开关、三个选项行、弹窗确认、
+  toast、提示行；`-tab`/`-modal` 让截图直接落到指定页面。窗口版读真实鼠标键盘，无头版由协议喂同一个
+  `ui.Input`。
+- MCP：`fox_headless_ui`、`fox_headless_click`、`fox_headless_hover`（35 → 38 个工具）；`fox_headless_start`
+  支持 `game=uilab`。
+- `internal/headlesscheck`：13 条 UI 验收（列表、焦点、**控件不重叠**、点页签、选项行、点空、悬停、弹窗打开、
+  模态拦截、取消、取消后原页仍在、无控件世界报错）+ `parity:uilab`（窗口帧与无头帧逐字节相同）。48 → 62 条。
+- `make shot-ui`（四张证据图）、`make visreg` 加入 `uilab` 基线。
+
+### Changed
+- 开关的方向键改为**定向**（右=开、左=关）；滑块与开关都只在值真的变化时回调 `Changed`。
+- 滑块的点击映射与绘制共用 `sliderTrack()`：点哪就是哪，而不是"矩形百分比"。
+- 弹窗背后加 scrim，并默认把焦点放在"取消"上（破坏性操作的默认值不是"确认"）。
+- 字体子集外的字（`琥珀`、`↑↓`）换成子集内的写法：缺字会画成空心方块，这属于内容问题，不是渲染问题。
+
+
 ## [v0.12.0-lifecycle] - 2026-12-16
 
 第十二期：**启动链路与整个生命周期的审计**。11 条问题、修 10 条、1 条澄清。

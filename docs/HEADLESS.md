@@ -119,12 +119,25 @@ type World interface {
 | `sprites` | `limit`、`all` | 上一帧的绘制列表：名字、层、排序键、位置、`world` 与 `screen` 两套包围盒、是否被剔除 |
 | `hierarchy` | — | 相机 + 分层统计 + 按**绘制顺序**的节点：`order`、`layer`、`world`、`screen`、`culled` |
 | `pick` | `x`、`y`、`limit`（默认 8） | 画布点 → 名下的节点，**最上面先**；`count` 是全部命中数，`hits` 被 `limit` 截断 |
+| `ui` | `limit`（默认 64） | 控件列表（按绘制顺序）：`name`、`kind`、`rect`、`text`、`value`、`focused`、`hovered`、`enabled`、`focusable` |
+| `click` | `x`、`y` | 在画布点上按一下 → `hit`（吃下这一点的控件名，空 = 点空）、`hitValue`（点完的新值）、`focused`；**自动步进一帧** |
+| `hover` | `x`、`y` | 只移指针不按下 → `hit`（指针下是谁）；也步进一帧，让高亮进画面 |
 | `shot` | `script`、`clip`、`path` | 先跑一段脚本，再抓那一帧；`clip` 裁剪放大，`ran` 报告跑了几步 |
 | `diff` | `path`、`out` | 和磁盘上的 PNG 比：`changed/total/ratio/maxDelta/box`，`out` 写出把差异标红的图 |
 | `frame` | `path` | 写 PNG；路径语义见下 |
 | `actions` | — | 可用 action 列表 |
 | `reset` | — | 回到第 0 帧（重建世界） |
 | `quit` | — | 优雅退出 |
+
+### UI 命令为什么和精灵分开
+
+控件不是精灵：它没有世界坐标、没有排序键，它存在的意义是**被点**。把它塞进 `hierarchy` 只会让"这个矩形是
+墙还是按钮"变成猜谜。所以控件有自己的命令和字段（`pkg/headless/ui.go`），世界只要实现可选接口
+`Interactive`（`UINodes` / `UIClick` / `UIHover`）就自动获得这三条命令；没实现的世界**明确报错**
+（"this world has no UI layer"），而不是回一个空列表——空列表会被误读成"这个界面没有控件"。
+
+`click` 自己步进一帧，是因为最常见的序列是"点一下开面板 → 截图"。让调用方自己补 `step 1` 也行，但那样
+每换一个 demo 就要重新猜"点完要不要等一帧"，而这正是 `shot` 已经解决过的时序问题。
 
 ### 三个语义细节
 
@@ -139,6 +152,11 @@ type World interface {
 `screen` 在 `pkg/render` 里算：那是唯一拿得到"最终矩阵"的地方，在 blit **之前**用同一份 `op.GeoM` 求外接矩形。
 旋转精灵取外接矩形是刻意的——点"狐狸中间"不该落进两条腿之间那 1 像素缝里。被剔除的精灵没有最终矩阵，
 用相机矩阵投影 `world bounds` 近似，保留"它本来会出现在哪"。
+
+**`click` 为什么不是 `pick` + `input`。** 鼠标在引擎里是三个边沿：按下、按住、抬起。按钮在**抬起**时触发
+（这样按错了可以把指针拖走再松手）；滑块在**按下**时就抓住并跟随指针。把这对语义塞进 `input`（只有
+action 名、没有坐标）根本表达不了，所以 `click` 是一条独立命令，世界把"按下 + 抬起"一次性交给场景，
+场景按控件的规矩决定什么时候触发。悬停则只移动指针。
 
 **`pick` 为什么最上面先。** 渲染器按绘制顺序记录，最后画的就是最前面的。所以 `hits[0]` 是"你在这个像素上
 看到的东西"，`hits[len-1]` 是最底下的背景。被剔除的节点**不参与拾取**：它没画到屏幕上，点它等于点空气。
@@ -187,7 +205,7 @@ fmt.Println(rep.Hash, rep.Width, rep.Height, rep.Bytes)
 
 ### 给 AI（MCP）
 
-`internal/mcpserver/tools_headless.go` 暴露 16 个工具，一个回合大概长这样：
+`internal/mcpserver/tools_headless.go` 暴露 19 个工具，一个回合大概长这样：
 
 ```
 fox_headless_start   game=platformer auto=true     # 起子进程（必要时先 go build）
@@ -199,6 +217,9 @@ fox_headless_frame   path=dist/ai-shot             # 内联返回 PNG，模型�
 fox_headless_sprites limit=8                       # 谁在画、谁被剔除
 fox_headless_hierarchy                             # 相机 + 分层 + 按绘制顺序的节点
 fox_headless_pick    x=264 y=232                   # 这个像素底下是谁（最上面先）
+fox_headless_ui                                    # 界面控件：名字、矩形、状态、焦点
+fox_headless_click   x=112 y=39                    # 点一下"图像"页签，报告吃下这一点的控件
+fox_headless_hover   x=100 y=82                    # 只悬停，不按下
 fox_headless_shot    script=[press jump, step 6] clip={x:0,y:180,w:80,h:60,scale:3}
 fox_headless_diff    path=/tmp/ref1/frame.png out=/tmp/diff.png
 fox_headless_stop
@@ -213,8 +234,8 @@ fox_headless_stop
 ## 五、验收
 
 ```bash
-make headless-check        # 44 条，需要能开窗口（最后两条要和窗口版比像素）
-make headless-check-fast   # 42 条，跳过窗口对比
+make headless-check        # 62 条，需要能开窗口（最后三条要和窗口版比像素）
+make headless-check-fast   # 59 条，跳过窗口对比
 ```
 
 实跑输出（2026-12-16）：
@@ -263,12 +284,28 @@ ok    frame: a digest identifies the picture
 ok    errors: an unknown command is reported
 ok    errors: a broken line does not kill the session
 ok    errors: the world keeps running afterwards
+ok    exit: quitting is a normal end, not a failure
+ok    reset: twenty resets leave the same frame as a fresh world
+ok    ui: the screen lists its widgets
+ok    ui: the active tab has the keyboard focus
+ok    ui: no two controls overlap
+ok    ui: clicking a tab reports the tab
+ok    ui: clicking a tab moves the keyboard focus there
+ok    ui: clicking an option row changes its value
+ok    ui: a click on empty space is a miss, not a failure
+ok    ui: hover reports the widget under the pointer
+ok    ui: reset opens the confirmation dialog
+ok    ui: the page behind a dialog cannot be clicked
+ok    ui: the dialog closes on cancel
+ok    ui: cancelling leaves the page as it was
+ok    ui: a sprite-only world refuses to list widgets
 ok    parity:platformer: frame 200 is byte-identical to the window
 ok    parity:topdown: frame 72 is byte-identical to the window
+ok    parity:uilab: frame 20 is byte-identical to the window
 all checks passed
 ```
 
-最硬的两条是最后两条：`go run ./examples/platformer` 用 `FOX_CAPTURE` 抓第 200 帧，无头宿主 `step 200` 再 `frame`，两张 PNG **逐字节相同**（不是"像素差不多"）。这意味着无头模式不是"另一个渲染器"，就是那个渲染器。
+最硬的三条是最后三条：`go run ./examples/platformer` 用 `FOX_CAPTURE` 抓第 200 帧，无头宿主 `step 200` 再 `frame`，两张 PNG **逐字节相同**（不是"像素差不多"）。这意味着无头模式不是"另一个渲染器"，就是那个渲染器。
 
 ---
 

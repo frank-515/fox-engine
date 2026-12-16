@@ -1,6 +1,6 @@
 # Fox Engine 现状与下一步
 
-- 版本：`v0.12.0-lifecycle`
+- 版本：`v0.13.0-ui`
 - 日期：2026-12-16
 - 用途：一页看懂"现在有什么、缺什么、下一步做什么"。细节在 `docs/SUBSYSTEMS.md`（API）、
   `docs/ACCEPTANCE.md`（12 项验收，逐项证据+命令）、`docs/DEPENDENCIES.md`（依赖）、
@@ -35,9 +35,9 @@
 | 工程 | 视觉回归（3 张基线逐像素比对）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟 |
 | 玩法零件 | `prefab`（代码构造 + JSON 覆盖）、`attr`（属性 + 变化事件）、`particles`（确定性池）、`feedback`（顿帧/闪白/飘字） |
 | 音频 | WAV/OGG/MP3 按魔数嗅探解码、按名播放、BGM 交叉淡变、静音、`nil` 后端可无头跑 |
-| UI | ebitenui 包装：主题从游戏字体长出来、居中菜单（键盘 + 鼠标共享高亮）、半透明遮罩 |
+| UI | 自持输入的控件层（面板/文字/按钮/开关/滑块/选项，模态、toast、悬停提示、键盘导航），同一份点选逻辑服务窗口、测试与无头宿主；ebitenui 包装仍保留给富控件界面 |
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
-| AI 开发桥 | MCP over stdio，35 个工具 / 9 个 provider，9 个固定任务，抓帧 + 场景快照契约 + 无头控制 |
+| AI 开发桥 | MCP over stdio，38 个工具 / 9 个 provider，10 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** |
 
 做不到（有意为之，不是漏做）：
 
@@ -49,8 +49,8 @@
 
 ## 二、代码地图
 
-**40 个包**（26 个 `pkg` + 7 个 `internal` + 2 个可运行程序 + 5 个示例包），约 24k 行 Go（含测试），
-**329 个测试函数 + 3 个基准**，`make check` 全绿。
+**42 个包**（26 个 `pkg` + 7 个 `internal` + 2 个可运行程序 + 7 个示例包），约 26k 行 Go（含测试），
+**386 个测试函数 + 3 个基准**，`make check` 全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -72,19 +72,21 @@
 | `prefab` / `attr` | 实体模板、属性与变化订阅 | 无（纯逻辑） |
 | `particles` / `feedback` | 粒子池、顿帧/闪白/飘字 | 无（纯逻辑） |
 | `audio` | 解码 + 混音器，后端由使用方实现 | go-mp3 / oggvorbis |
-| `ui` | ebitenui 包装 + 菜单 + 主题 | ebitenui |
-| `headless` | 无头协议（12 命令）、会话、客户端；**只依赖 ebiten + 标准库** | ebiten |
+| `ui` | 自持输入控件层（`node.go`）+ ebitenui 包装 + 菜单 + 主题 | ebitenui（仅包装层） |
+| `headless` | 无头协议（19 命令）、会话、客户端、控件拾取；**只依赖 ebiten + 标准库** | ebiten |
 | `tilemap` | Tiled 加载 + 剔除渲染 | go-tiled / core |
 | `internal/atlasgen` `pakgen` | 图集打包、`.pak` 生成 | 标准库 |
-| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、35 个工具（9 个 provider） | 标准库 |
+| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、38 个工具（9 个 provider） | 标准库 |
 | `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空 | `pkg/headless`、两个 demo |
-| `internal/headlesscheck` | 无头验收（44 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、与窗口逐字节对比） | 标准库 + `pkg/headless` |
+| `internal/headlesscheck` | 无头验收（62 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、与窗口逐字节对比） | 标准库 + `pkg/headless` |
 | `internal/archtest` | 分层规则（`go list` 真实 import 图） | 标准库 |
 | `internal/visreg` / `playtest` | 逐像素回归比对、机器人报告判定 | 标准库 |
 
 `examples/topdown`：900×400 世界、200 个箱子、射击与破坏、F3 暂停菜单、抓帧钩子、自走机器人。
 `examples/platformer`：1600×270 世界、跑跳 + 单向平台 + 斜坡 + 台阶辅助、两关切换 + 存档、三层视差、全程序化美术（零素材）。
 `examples/crates`：Box2D 验证台（不是第三个示例游戏），20 箱 + 2 球 + 求解器线框。
+`examples/uilab`：UI 试验台（480×270 设置页）：三页签、三滑块、三开关、三选项行、确认弹窗、toast、提示行，
+全部按名字可列、按坐标可点；`-tab`/`-modal` 让截图直接落到指定页面。
 
 ## 三、实测数字（不是估算）
 
@@ -97,20 +99,21 @@
 | 热重载 | 写入 → 重载 **61 ms** | `pkg/assets` 单测实测（去抖 60ms） |
 | 字体 | 7 316 996 B → **741 120 B / 3 919 字** | `make font` |
 | 素材目录 / `.pak` | 7.8 MB → **840 KB**；`game.pak` **324 KB**（源的 35%） | `make pak` |
-| 视觉回归 | 3 张基线 **129600 px 完全一致** | `make visreg` |
+| 视觉回归 | 4 张基线（含 `uilab`）**129600 px 完全一致** | `make visreg` |
 | playtest | 300 帧 = 535 单位 / 34 发 / 6 破坏 / 13 伤害 / 209 实体 / 49.5 fps | `make playtest` |
-| 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧同样相同 | `make headless-check`（44 条全过） |
+| 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧、UI 页第 20 帧同样相同 | `make headless-check`（62 条全过） |
 | 无头吞吐 | `step 600` ≈ 数十毫秒（命令排空，不等 60 次 tick） | `fox_headless_step` 实测 180 帧 6.1 ms |
-| 测试 | 329 个函数 + 3 基准，`make check` ≈ 7s（缓存热），40 包全绿 | `go test ./...` |
-| 数据竞争 | `make race` 35 包全 ok | `make race` |
+| 测试 | 386 个函数 + 3 基准，`make check` ≈ 8s（缓存热），42 包全绿 | `go test ./...` |
+| 数据竞争 | `make race` 31 包全 ok（无 DATA RACE） | `make race` |
 
 ## 四、AI 原生开发桥
 
 - `fox_frame` / `fox_zoom` / `fox_pixels` / `fox_scene`：抓一帧、放大、取像素颜色、读结构化场景快照。
 - 13 个仓库类工具：读文件、搜代码、改文件、构建、测试、git、文档检索。
-- **12 个无头工具**：`fox_headless_start/step/input/press/hold/state/sprites/frame/actions/reset/status/stop`
-  —— AI 现在能"起一个世界、快进到第 180 帧、点一下跳、读玩家的 y、抓帧看像素"，全程不用窗口。见 `docs/HEADLESS.md`。
-- 9 个任务：`shot` `shot-pak` `shot-fx` `shot-menu` `check` `atlas` `pak` `bench-render` `lint`。
+- **15 个无头工具**：`fox_headless_start/step/input/press/hold/state/sprites/frame/actions/reset/status/stop`
+  + `ui`/`click`/`hover` —— AI 现在能"起一个世界、快进到第 180 帧、点一下跳、读玩家的 y、抓帧看像素"，
+  也能"列出界面控件、按坐标点一下、看它变成什么值"，全程不用窗口。见 `docs/HEADLESS.md`。
+- 10 个任务：`shot` `shot-pak` `shot-fx` `shot-menu` `shot-ui` `check` `atlas` `pak` `bench-render` `lint`。
 - 抓帧契约：`scene.json` 字段**只增不改名**；`FOX_CAPTURE_ON=impact` 抓"顿帧 + 火花 + 飘字"同帧；
   `FOX_MENU=1` 开着菜单启动；`FOX_HUD=0` 关面板。
 
@@ -133,10 +136,11 @@
 | ⑪ | `-race` | 关闭 | Xcode SDK + box2d checkptr 例外，35 包全 ok |
 | ⑫ | 第二个示例 | 关闭 | `examples/platformer`，零素材，与俯视示例零共享玩法代码 |
 | ⑬ | 地面闪 + 穿模（你上手后追加） | 关闭 | 渲染像素对齐 + 视差瓦片取整 + 物理子步进 + 楔形美术 + 台阶辅助 |
+| ⑭ | UI 层级可拾取、可点（你追加） | 关闭 | `pkg/ui` 控件层 21 测试 + `examples/uilab` 三页/弹窗 + `ui`/`click`/`hover` 三命令 + 13 条无头验收 |
 
 ## 六、现在真正的缺口（按"还会不会挡路"排）
 
-这一轮补完之后，剩下的都不是"每个游戏都要"的东西了：
+UI 层补完之后，剩下的都不是"每个游戏都要"的东西了：
 
 1. **动画事件帧**：现在只能轮询 `Set.Index()`，"第 3 帧生成一个火花/播音效"要游戏自己数帧。
    顺手就能加（`Clip.Events map[int]string` + `Set.Changed()`），但没需求前不加。

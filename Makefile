@@ -105,6 +105,7 @@ font: ## Re-cut the CJK font down to the characters the demo can draw (needs fon
 
 PLATFORMER ?= ./examples/platformer
 CRATES ?= ./examples/crates
+UILAB ?= ./examples/uilab
 
 # Deterministic capture: the engine feeds the clock a constant delta, so frame N
 # is always the same picture. The overlay and the HUD are off because they print
@@ -123,6 +124,10 @@ shot-platformer: ## Capture one deterministic platformer frame into dist/capture
 .PHONY: run-crates
 run-crates: ## Run the Box2D sandbox (F2 toggles the wireframe, R resets)
 	$(GO) run $(CRATES)
+
+.PHONY: run-uilab
+run-uilab: ## Run the UI demo (tabs, sliders, toggles, confirmation dialog)
+	$(GO) run $(UILAB)
 
 .PHONY: shot-crates
 shot-crates: ## Capture the sandbox with the solver wireframe on
@@ -145,11 +150,13 @@ baseline: ## Refresh the visual regression baselines from fresh captures
 	$(DET) FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/topdown FOX_CAPTURE_FRAME=70 $(GO) run $(EXAMPLE)
 	FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/platformer FOX_CAPTURE_FRAME=200 $(GO) run $(PLATFORMER)
 	FOX_WIRE=1 FOX_CAPTURE=dist/capture-visreg/crates FOX_CAPTURE_FRAME=240 $(GO) run $(CRATES)
+	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/uilab FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB)
 	mkdir -p docs/img/baselines
 	cp dist/capture-visreg/topdown/frame.png docs/img/baselines/topdown.png
 	cp dist/capture-visreg/platformer/frame.png docs/img/baselines/platformer.png
 	cp dist/capture-visreg/crates/frame.png docs/img/baselines/crates.png
-	@echo "baselines: docs/img/baselines/{topdown,platformer,crates}.png"
+	cp dist/capture-visreg/uilab/frame.png docs/img/baselines/uilab.png
+	@echo "baselines: docs/img/baselines/{topdown,platformer,crates,uilab}.png"
 
 .PHONY: visreg
 visreg: ## Compare fresh captures against the committed baselines
@@ -157,6 +164,7 @@ visreg: ## Compare fresh captures against the committed baselines
 	$(DET) FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/topdown FOX_CAPTURE_FRAME=70 $(GO) run $(EXAMPLE)
 	FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/platformer FOX_CAPTURE_FRAME=200 $(GO) run $(PLATFORMER)
 	FOX_WIRE=1 FOX_CAPTURE=dist/capture-visreg/crates FOX_CAPTURE_FRAME=240 $(GO) run $(CRATES)
+	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/uilab FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB)
 	$(GO) run ./internal/visreg -want docs/img/baselines/topdown.png \
 		-got dist/capture-visreg/topdown/frame.png \
 		-out dist/capture-visreg/topdown.diff.png
@@ -166,11 +174,23 @@ visreg: ## Compare fresh captures against the committed baselines
 	$(GO) run ./internal/visreg -want docs/img/baselines/crates.png \
 		-got dist/capture-visreg/crates/frame.png \
 		-out dist/capture-visreg/crates.diff.png
+	$(GO) run ./internal/visreg -want docs/img/baselines/uilab.png \
+		-got dist/capture-visreg/uilab/frame.png \
+		-out dist/capture-visreg/uilab.diff.png
 
 .PHONY: shot-menu
 shot-menu: ## Render a frame with the pause menu open (UI layer evidence)
 	rm -rf dist/capture-menu
 	FOX_MENU=1 FOX_CAPTURE=dist/capture-menu FOX_CAPTURE_FRAME=25 $(GO) run $(EXAMPLE)
+
+.PHONY: shot-ui
+shot-ui: ## Render the UI demo's three pages and its dialog (UI layer evidence)
+	rm -rf dist/capture-ui
+	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/audio FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB)
+	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/video FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 1
+	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/keys FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 2
+	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/dialog FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 1 -modal
+	@echo "shots: dist/capture-ui/{audio,video,keys,dialog}/frame.png"
 
 .PHONY: shot-wall
 shot-wall: ## Render a frame where the fox is stopped by a crate (walk only)

@@ -51,7 +51,7 @@ func (p *headlessProvider) Tools() []*Tool {
 				"The game runs with a hidden window: no frame is ever presented, but the picture is real, so frame works. " +
 				"Call fox_headless_stop when done; only one game runs at a time.",
 			Schema: objSchema(map[string]any{
-				"game":    strProp("which demo to host: platformer (default) or topdown"),
+				"game":    strProp("which demo to host: platformer (default), topdown, or uilab (the UI demo)"),
 				"auto":    boolProp("let the demo play itself (topdown: walk and shoot)", false),
 				"hud":     boolProp("draw the shooter's readout panel (topdown only)", true),
 				"assets":  strProp("asset directory for topdown; default examples/topdown/assets"),
@@ -160,6 +160,42 @@ func (p *headlessProvider) Tools() []*Tool {
 				"json":  boolProp("return the hits as raw JSON", false),
 			}),
 			Handler: s.toolHeadlessPick,
+		},
+		{
+			Name:  "fox_headless_ui",
+			Title: "List the widgets on screen",
+			Description: "The UI layer as data: every widget's name, kind, canvas rect and state (on/off, 80%, the " +
+				"chosen option), plus which one has the keyboard focus and which one the pointer is over. " +
+				"Widgets are separate from sprites because they are clicked, not placed. Works on any demo whose " +
+				"world implements headless.Interactive (the uilab demo is the reference).",
+			Schema: objSchema(map[string]any{
+				"limit": intProp("maximum widgets to list", headless.DefaultUILimit),
+				"json":  boolProp("return the widgets as raw JSON", false),
+			}),
+			Handler: s.toolHeadlessUI,
+		},
+		{
+			Name:  "fox_headless_click",
+			Title: "Click a widget",
+			Description: "Press at a canvas point, report the widget that took it and its new value, then step one " +
+				"frame so a panel the click opened is already in the picture. A point with nothing under it is not " +
+				"an error: it reports an empty hit, which is the honest answer for a missed click.",
+			Schema: objSchema(map[string]any{
+				"x": numProp("canvas x, 0..479"),
+				"y": numProp("canvas y, 0..269"),
+			}),
+			Handler: s.toolHeadlessClick,
+		},
+		{
+			Name:  "fox_headless_hover",
+			Title: "Hover a point",
+			Description: "Move the pointer without pressing, then step one frame so the highlight and the tooltip are " +
+				"in the picture. Use it before fox_headless_frame to show what a control is.",
+			Schema: objSchema(map[string]any{
+				"x": numProp("canvas x, 0..479"),
+				"y": numProp("canvas y, 0..269"),
+			}),
+			Handler: s.toolHeadlessHover,
 		},
 		{
 			Name:  "fox_headless_shot",
@@ -287,8 +323,8 @@ func (s *Server) setHeadless(sess *session) *session {
 
 func (s *Server) toolHeadlessStart(ctx context.Context, args map[string]any) (*callResult, error) {
 	game := argString(args, "game", "platformer")
-	if game != "platformer" && game != "topdown" {
-		return errorResult("unknown game %q: pick platformer or topdown", game), nil
+	if game != "platformer" && game != "topdown" && game != "uilab" {
+		return errorResult("unknown game %q: pick platformer, topdown or uilab", game), nil
 	}
 
 	// One game at a time, and the old one is stopped even if the new one fails to
@@ -841,6 +877,107 @@ func (s *Server) headlessSummary(sess *session) string {
 
 // headlessFailure turns a transport error into something a model can act on: the
 // host's own log usually says why.
+func (s *Server) toolHeadlessUI(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	rep, err := callWithTimeout(sess, headless.Request{Cmd: "ui", Limit: argInt(args, "limit", headless.DefaultUILimit)})
+	if err != nil {
+		return s.headlessFailure(sess, "ui", err), nil
+	}
+	if !rep.OK {
+		return errorResult("ui refused: %s", rep.Error), nil
+	}
+	if argBool(args, "json", false) {
+		return textResult("%s", compactJSON(rep.UI)), nil
+	}
+	if len(rep.UI) == 0 {
+		return errorResult("this world reports no widgets (it has no UI layer, or the scene is empty)"), nil
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d widget(s), in draw order (last is on top); focus on %s\n",
+		rep.Count, orNone(rep.Focused))
+	for _, n := range rep.UI {
+		mark := " "
+		if n.Focused {
+			mark = ">"
+		} else if n.Hovered {
+			mark = "*"
+		}
+		state := n.Value
+		if state == "" {
+			state = "-"
+		}
+		note := ""
+		if !n.Enabled {
+			note = " (disabled)"
+		}
+		fmt.Fprintf(&b, "  %s %3d  %-8s %-22s [%4.0f,%4.0f %3.0fx%2.0f]  %s%s\n",
+			mark, n.Order, n.Kind, n.Name, n.Rect[0], n.Rect[1], n.Rect[2], n.Rect[3], state, note)
+		if n.Text != "" {
+			fmt.Fprintf(&b, "        text %q\n", n.Text)
+		}
+	}
+	return textResult("%s", strings.TrimRight(b.String(), "\n")), nil
+}
+
+func (s *Server) toolHeadlessClick(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	x, y := argFloat(args, "x", -1), argFloat(args, "y", -1)
+	if x < 0 || y < 0 {
+		return errorResult("click needs x and y in canvas pixels"), nil
+	}
+	rep, err := callWithTimeout(sess, headless.Request{Cmd: "click", X: x, Y: y})
+	if err != nil {
+		return s.headlessFailure(sess, "click", err), nil
+	}
+	if !rep.OK {
+		return errorResult("click refused: %s", rep.Error), nil
+	}
+	if rep.Hit == "" {
+		return textResult("click (%.0f, %.0f): nothing there (no widget under that point)", x, y), nil
+	}
+	if rep.HitValue != "" {
+		return textResult("click (%.0f, %.0f): %s, now %s (focus %s)", x, y, rep.Hit, rep.HitValue, orNone(rep.Focused)), nil
+	}
+	return textResult("click (%.0f, %.0f): %s (focus %s)", x, y, rep.Hit, orNone(rep.Focused)), nil
+}
+
+func (s *Server) toolHeadlessHover(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	x, y := argFloat(args, "x", -1), argFloat(args, "y", -1)
+	if x < 0 || y < 0 {
+		return errorResult("hover needs x and y in canvas pixels"), nil
+	}
+	rep, err := callWithTimeout(sess, headless.Request{Cmd: "hover", X: x, Y: y})
+	if err != nil {
+		return s.headlessFailure(sess, "hover", err), nil
+	}
+	if !rep.OK {
+		return errorResult("hover refused: %s", rep.Error), nil
+	}
+	if rep.Hit == "" {
+		return textResult("hover (%.0f, %.0f): nothing there", x, y), nil
+	}
+	return textResult("hover (%.0f, %.0f): %s", x, y, rep.Hit), nil
+}
+
+// orNone keeps a printed name readable when there is none.
+func orNone(name string) string {
+	if name == "" {
+		return "(none)"
+	}
+	return name
+}
+
 func (s *Server) headlessFailure(sess *session, what string, err error) *callResult {
 	tail := sess.stderr.String()
 	if tail == "" {
