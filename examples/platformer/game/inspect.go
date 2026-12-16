@@ -18,6 +18,9 @@ import (
 // and velocity (the things no screenshot shows), the animation clip the fox is in,
 // which level is loaded, and the counters the save file holds.
 func (g *game) Inspect() *inspect.Registry {
+	if g.reg != nil {
+		return g.reg
+	}
 	r := inspect.New("platformer")
 	body := func() *physics.Body { return g.space.Body(g.player) }
 
@@ -124,5 +127,6 @@ func (g *game) Inspect() *inspect.Registry {
 	s.Num("best", "furthest x reached", func() float64 { return g.save.Best }, nil, 0, 0)
 	s.Text("path", "save file path (empty when running headless without one)", func() string { return g.savePath }, nil)
 
+	g.reg = r
 	return r
 }

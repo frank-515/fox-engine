@@ -30,3 +30,5 @@ tools/font-src/*.ttf
 # stray capture output (FOX_CAPTURE into the repo root)
 /frame.png
 /scene.json
+/headlesscheck
+/captureall

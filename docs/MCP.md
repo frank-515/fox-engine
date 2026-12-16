@@ -75,7 +75,7 @@ enough to orient without guessing.
 
 ## The tools
 
-45 tools in 9 providers. `fox_status` prints exactly this grouping, so
+48 tools in 10 providers. `fox_status` prints exactly this grouping, so
 an agent can rediscover it at runtime instead of trusting a stale list.
 
 | Provider | Tool | What it does | Notable arguments |
@@ -115,6 +115,13 @@ an agent can rediscover it at runtime instead of trusting a stale list.
 | headless | `fox_headless_shot` | Run a tape (`step`/`press`/`hold`/`input`), then grab that frame; optional nearest-neighbour clip | `script`, `clip`, `path`, `inline` |
 | headless | `fox_headless_diff` | Compare the current frame against a PNG on disk; optionally write a red-marked diff | `path`, `out` |
 | headless | `fox_headless_frame` | Grab a frame, default inline as a PNG image block | `path`, `inline` |
+| headless | `fox_headless_type` | Type into whatever holds focus: the only way to fill a text field or chat box | `text` |
+| headless | `fox_headless_talk` | Start the conversation the talk key would start: the nearest speaker, or the named one | `target` |
+| headless | `fox_headless_advance` | The talk key again: finish the typewriter, then the next node | — |
+| headless | `fox_headless_choose` | Answer the current node by 0-based choice index | `index` |
+| headless | `fox_inspect` | The world's own objects and fields with live values; set/call/undo work across commands (documents live in fox_edit) | `verb` (`tree`/`paths`/`get`/`set`/`call`/`undo`), `key`, `value`, `arg` |
+| headless | `fox_edit` | Read and write the running game's content documents by path; refused edits change nothing | `verb` (`list`/`get`/`set`/`insert`/`delete`/`save`/`revert`/`json`), `doc`, `path`, `value`, `index` |
+| crash | `fox_crash` | Recent crash bundles under `dist/crash`, newest first: panic, phase, saved scene/frame, last commands | `limit` |
 | headless | `fox_headless_actions` | The action names this game exposes | — |
 | headless | `fox_headless_reset` | Rebuild the world at frame 0 | — |
 | headless | `fox_headless_status` | Session state: pid, frame, steps, queued commands, stderr tail | — |

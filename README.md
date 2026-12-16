@@ -95,8 +95,8 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | Camera: zoom, level bounds, smooth follow, screen shake, pick/unproject | done |
 | Chinese/Japanese/Korean text with cached glyphs (Fusion Pixel 12px) | done |
 | Debug wireframe layer (boxes, lines, crosses) | done, `F2` |
-| AI development bridge: MCP server, 40 tools in 9 providers | done, [docs/MCP.md](docs/MCP.md) |
-| Headless mode: invisible window, 21 commands, 17 MCP tools, frames byte-identical to the window | done, [docs/HEADLESS.md](docs/HEADLESS.md) |
+| AI development bridge: MCP server, 48 tools in 10 providers | done, [docs/MCP.md](docs/MCP.md) |
+| Headless mode: invisible window, 27 commands, 28 MCP tools, frames byte-identical to the window | done, [docs/HEADLESS.md](docs/HEADLESS.md) |
 | Frame capture and inspection: PNG, zoom, colour sampling, scene dump | done, `fox_frame` / `fox_zoom` / `fox_pixels` / `fox_scene` |
 | Extending the bridge: `Provider` in Go, `mcp/tasks.json` for commands | done |
 | ECS over donburi: deferred destroy, `Position`/`Velocity`/`Name`, `Flush` at frame end | done, [docs/SUBSYSTEMS.md](docs/SUBSYSTEMS.md) |
@@ -171,6 +171,7 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | [docs/adr/](docs/adr/) | Architecture decision records: [three-phase loop](docs/adr/0001-three-phase-loop.md), [draw queue](docs/adr/0002-immediate-mode-draw-queue.md), [ECS and physics](docs/adr/0003-ecs-and-physics.md), [assets](docs/adr/0004-asset-pipeline.md), [gameplay and impact](docs/adr/0005-gameplay-feedback.md), [ecosystem and dependencies](docs/adr/0006-ecosystem.md) |
 | [docs/SUBSYSTEMS.md](docs/SUBSYSTEMS.md) | ECS, input and physics: APIs, layers, contact rules, measured numbers |
 | [docs/ASSETS.md](docs/ASSETS.md) | Manifest, atlas, `.pak`, loader and hot reload |
+| [docs/OPERATOR.md](docs/OPERATOR.md) | The AI operator instead of a visual editor: F3 as text, live state, content documents by path, crash bundles |
 | [docs/STORY.md](docs/STORY.md) | Animation events and blending, zones, the action language, dialogue: how to write content, and the eight traps that cost real time |
 | [docs/GAMEPLAY.md](docs/GAMEPLAY.md) | Prefabs, attributes, particles, feedback, audio: APIs and measured numbers |
 | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) | Every direct dependency, where it is used, and the eight candidates that were rejected |

@@ -4,6 +4,39 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第二十一期：**AI 操作器**（不做可视化编辑器）。F3 浮层接进平台关、内容文档按路径读写、活状态可读可写可撤销、
+崩溃包两侧都写；另加两道文档门禁（工具表、命令表逐条对账）。说明见 `docs/OPERATOR.md`。
+
+### Added
+- `pkg/edit`：`Doc{ID,Doc,File,Root,Validate,Apply}` + `Set`，8 个动词（list/get/set/insert/delete/save/revert/json），
+  路径语法 `a.b[2].c`；**值必须保持原类型**（`sameType`）、**错路径报错并列出同级字段**、
+  **copy → Validate → 换树 → Apply，装不回去就回滚**；17 个测试。
+- `pkg/headless`：`edit` 命令（27 条）+ `Editor` 可选接口；`inspect/get/set/call` 的回复补 `path` 回显。
+- `pkg/trigger`：`Runner.Restore(fired)`——重建 runner 后保留"已触发"，加宽 zone 不会让风再吹一次。
+- `pkg/crash`：`Entry`/`List(dir)`（目录不存在＝空列表，按时间倒序）。
+- `cmd/fox-headless`：`OnFail` 里判 `crash.IsCrash` 就写崩溃包（report/stack/scene/frame + 最近 32 条请求）；
+  新测试用假世界验证 bundle 内容与"取不到帧时 `hasFrame=false`"。
+- `internal/mcpserver`：`fox_inspect`（活状态 tree/paths/get/set/call/undo）、`fox_edit`、`fox_crash`（45 → 48 工具，
+  9 → 10 provider）。
+- `examples/platformer`：`content/actors.json` + `edits.go`（zones / dialogue / actors 三个文档）、F3 四段
+  （world/zones/actors/docs）、`-f3` 姿态旗标；`docs/img/f3-panel.png`。
+- `internal/doccheck`：**工具表与命令表逐条对账**（docs/MCP.md 的 48 行、docs/HEADLESS.md 的 30 行，双向）。
+- `internal/headlesscheck`：`checkEdit` 11 条、`checkInspect` 7 条（137 → 155）。
+
+### Fixed
+- platformer 的 `Inspect()` 每次调用都新建注册表，导致 `set` 之后 `undo` 永远"没得撤"（`undoDepth` 恒为 0）：
+  注册表改为建一次（字段是闭包，跨关卡仍然是活的）。
+- `inspect` 的 `get/set/call` 回复不带 `path`：与 `edit` 不一致，工具侧只能自己记住路径。
+- **抓帧时会弹出可关闭的窗口**：`demohost.Run` 在 `FOX_CAPTURE` 下不隐藏窗口，于是 `make visreg` 每抓一张
+  就在桌面上开一个窗；点一下关闭＝进程正常退出、没有 `frame.png`，看起来像基线坏了。现在抓帧一律
+  `SetWindowVisible(false)`（`FOX_HIDDEN=1` 可让任意一次运行静默）。
+- **抓帧半路挂死**：冻结时机原本是"第 N 帧"，但同一张 shot 还要求"时钟到 0.6s/1.0s"——冻结之后世界不动，
+  这个时钟永远到不了（`topdown` 更是卡在打击停顿的 `TimeScale=0` 上）。现在冻结发生在**快门打开的那一帧**
+  （帧数与 settle 同时满足），`Clock.TickFrozen` 推进 `Elapsed` 但**不理会 `TimeScale`**；带 `WithShutter`
+  的抓帧永不冻结（它要的是活世界里的一个瞬间）。
+- `internal/captureall`：每个抓帧给 `-timeout`（默认 3 分钟）并且**整组 SIGKILL**——`go run` 只是包装，
+  只杀它会把游戏子进程留成屏幕上那个关不掉的窗口；顺带 2 个测试（退出码、超时被杀）。
+
 ## [v0.20.0-story] - 2026-12-16
 
 第二十期：**会讲故事**。动画事件带参数、一个会混合的播放器、关卡脚本与触发器、分支对话，

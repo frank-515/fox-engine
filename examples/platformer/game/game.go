@@ -19,9 +19,12 @@ import (
 	"github.com/frank-515/fox-engine/pkg/anim"
 	"github.com/frank-515/fox-engine/pkg/camera"
 	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/debug"
 	"github.com/frank-515/fox-engine/pkg/dialogue"
+	"github.com/frank-515/fox-engine/pkg/edit"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/input"
+	"github.com/frank-515/fox-engine/pkg/inspect"
 	"github.com/frank-515/fox-engine/pkg/parallax"
 	"github.com/frank-515/fox-engine/pkg/physics"
 	"github.com/frank-515/fox-engine/pkg/render"
@@ -222,6 +225,22 @@ type game struct {
 	box    *ui.DialogueBox
 	actors []storyActor
 
+	// docs are the editable documents (zones, dialogue, props), the three halves
+	// of "level editing" that are content rather than geometry.
+	// dbg is the F3 panel, when the world was built with it.
+	dbg *debug.Overlay
+
+	docs        *edit.Set
+	zonesDoc    *edit.Doc
+	dialogueDoc *edit.Doc
+	actorsDoc   *edit.Doc
+
+	// reg is the inspector, built once. Build-per-call would look harmless and
+	// cost the undo stack: every command would get a fresh registry, so "set then
+	// undo" could never work across two commands. The fields are closures over
+	// g, so they stay live across level loads.
+	reg *inspect.Registry
+
 	// doorBody is the solid body a locked door adds, zero while it is open.
 	doorBody physics.BodyID
 	// pending is a goto a script asked for, applied when the conversation closes.
@@ -334,6 +353,9 @@ func (g *game) Init(*engine.Ctx) error {
 	if err := g.initStory(); err != nil {
 		return err
 	}
+	if err := g.initEdits(); err != nil {
+		return err
+	}
 
 	g.player = g.space.Add(physics.Body{
 		Rect:  core.R(g.cur.spawn.X, g.cur.spawn.Y, foxSize, foxSize),
@@ -410,7 +432,15 @@ func (g *game) enterLevel(name string) {
 		// survive a transition, or the gust fires the moment you come back.
 		g.zones.Forget()
 	}
-	g.actors = actorsFor(g.cur.name)
+	if g.actorsDoc != nil {
+		// A level change re-reads the document, so a prop moved in one level is
+		// still where it was put after a round trip through the cave.
+		if list, err := actorsFromTree(g.actorsDoc.Root, g.cur.name); err == nil {
+			g.actors = list
+		}
+	} else {
+		g.actors = actorsFor(g.cur.name)
+	}
 	g.refreshDoor()
 }
 

@@ -35,6 +35,8 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
+
+	"github.com/frank-515/fox-engine/pkg/edit"
 )
 
 // Sized worlds can state their logical screen size, which lets hello and ping
@@ -214,6 +216,14 @@ type Reply struct {
 	UndoneOK  bool     `json:"undoneOk,omitempty"`
 	UndoDepth int      `json:"undoDepth,omitempty"`
 
+	// Docs and Doc are the editable-document set and the one this reply is about;
+	// Path is the document path a get/set/edit addressed, Text the document's JSON
+	// (edit arg=json).
+	Docs []edit.Info `json:"docs,omitempty"`
+	Doc  *edit.Info  `json:"doc,omitempty"`
+	Path string      `json:"path,omitempty"`
+	Text string      `json:"text,omitempty"`
+
 	// FramePath, Width, Height, Bytes and Hash describe a written frame.
 	FramePath string `json:"framePath,omitempty"`
 	Width     int    `json:"width,omitempty"`
@@ -227,7 +237,7 @@ var Commands = []string{
 	"hello", "ping", "step", "input", "press", "hold", "state", "sprites",
 	"hierarchy", "pick", "shot", "diff", "frame", "actions", "reset", "quit",
 	"ui", "click", "hover", "drag", "scroll", "type", "overlay",
-	"inspect", "get", "set", "call", "undo",
+	"inspect", "get", "set", "call", "undo", "edit",
 	"talk", "advance", "choose",
 }
 
@@ -628,6 +638,9 @@ func (s *Session) handle(req Request) (rep Reply, quit bool) {
 
 	case "inspect", "get", "set", "call", "undo":
 		return s.inspectCmd(req, rep), false
+
+	case "edit":
+		return s.editCmd(req, rep), false
 
 	case "quit":
 		rep.OK = true

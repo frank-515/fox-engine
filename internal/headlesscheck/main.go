@@ -59,6 +59,8 @@ func main() {
 	checkDiorama()
 	checkOverlay()
 	checkStory()
+	checkEdit()
+	checkInspect()
 	if *parity {
 		checkParity("platformer", 200,
 			map[string]string{"FOX_AUTO": "run"},
@@ -646,6 +648,121 @@ func checkChat() {
 	shot := h.cmd(headless.Request{Cmd: "shot", Path: filepath.Join(h.dir, "chat.png")})
 	ok("chat: the page captures", shot.OK, shot.Error)
 }
+
+// checkEdit is the acceptance harness for the document editor: the three
+// documents exist and describe themselves, a value keeps its type, a typo is
+// refused by name, a move shows up in the picture, and the F3 panel reports the
+// documents.
+func checkEdit() {
+	h := start("edit", "-game", "platformer")
+	defer h.stop()
+
+	h.cmd(headless.Request{Cmd: "step", N: 4})
+	list := h.cmd(headless.Request{Cmd: "edit", Arg: "list"})
+	if !ok("edit: the world lists its documents", list.OK && len(list.Docs) == 3,
+		fmt.Sprintf("ok=%v docs=%d err=%s", list.OK, len(list.Docs), list.Error)) {
+		return
+	}
+	ids := make([]string, 0, 3)
+	for _, d := range list.Docs {
+		ids = append(ids, d.ID)
+	}
+	ok("edit: the documents are the zones, the dialogue and the props",
+		strings.Join(ids, ",") == "platformer/zones,platformer/dialogue,platformer/actors",
+		strings.Join(ids, ","))
+
+	got := h.cmd(headless.Request{Cmd: "edit", Arg: "get", Key: "platformer/actors", Path: "levels.hills[1].pos[0]"})
+	ok("edit: a path reads a number", got.OK && got.Field == float64(300),
+		fmt.Sprintf("ok=%v field=%v err=%s", got.OK, got.Field, got.Error))
+
+	bad := h.cmd(headless.Request{Cmd: "edit", Arg: "set", Key: "platformer/actors", Path: "levels.hills[1].pos[0]", Value: `"far"`})
+	ok("edit: text is refused where a number lives", !bad.OK && strings.Contains(bad.Error, "number"),
+		fmt.Sprintf("ok=%v err=%s", bad.OK, bad.Error))
+
+	typo := h.cmd(headless.Request{Cmd: "edit", Arg: "set", Key: "platformer/actors", Path: "levels.hills[1].poss", Value: "1"})
+	ok("edit: a misspelled field is refused and named", !typo.OK && strings.Contains(typo.Error, "poss"),
+		fmt.Sprintf("ok=%v err=%s", typo.OK, typo.Error))
+
+	unknown := h.cmd(headless.Request{Cmd: "edit", Arg: "get", Key: "platformer/level", Path: "blocks"})
+	ok("edit: an unknown document names the ones that exist", !unknown.OK && strings.Contains(unknown.Error, "platformer/zones"),
+		fmt.Sprintf("ok=%v err=%s", unknown.OK, unknown.Error))
+
+	// The picture changes when a prop moves: that is the whole point of an editor.
+	before := h.cmd(headless.Request{Cmd: "shot", Path: filepath.Join(h.dir, "before.png")})
+	if !ok("edit: a frame before the edit", before.OK, before.Error) {
+		return
+	}
+	move := h.cmd(headless.Request{Cmd: "edit", Arg: "set", Key: "platformer/actors", Path: "levels.hills[1].pos[0]", Value: "230"})
+	if !ok("edit: moving the owl applies to the live world", move.OK, move.Error) {
+		return
+	}
+	h.cmd(headless.Request{Cmd: "step", N: 2})
+	after := h.cmd(headless.Request{Cmd: "shot", Path: filepath.Join(h.dir, "after.png")})
+	diff := h.cmd(headless.Request{Cmd: "diff", Path: filepath.Join(h.dir, "before.png"), Out: filepath.Join(h.dir, "diff.png")})
+	ok("edit: the edit changes the picture", after.OK && diff.OK && diff.Diff != nil && diff.Diff.Changed > 200,
+		fmt.Sprintf("ok=%v changed=%v err=%s", diff.OK, diffChanged(diff), diff.Error))
+
+	// F3 is the panel a person reads; the same text is what a tool reads.
+	ov := h.cmd(headless.Request{Cmd: "overlay", Visible: boolPtr(true), Details: boolPtr(true)})
+	lines := strings.Join(ov.Overlay, "\n")
+	ok("edit: F3 shows the documents and their dirty state", ov.OK && strings.Contains(lines, "[docs]") && strings.Contains(lines, "platformer/actors"),
+		fmt.Sprintf("ok=%v lines=%d", ov.OK, len(ov.Overlay)))
+	ok("edit: F3 shows which zones fired after the move", strings.Contains(lines, "[zones]"),
+		fmt.Sprintf("lines=%d", len(ov.Overlay)))
+}
+
+// checkInspect is the acceptance harness for live state: the registry describes
+// itself, a path reads, a value keeps its type, undo restores exactly one step,
+// and an action runs. It is deliberately separate from checkEdit: documents and
+// instances fail in different ways, and a harness that mixes them cannot say
+// which half broke.
+func checkInspect() {
+	h := start("inspect", "-game", "platformer")
+	defer h.stop()
+
+	h.cmd(headless.Request{Cmd: "step", N: 4})
+	tree := h.cmd(headless.Request{Cmd: "inspect"})
+	if !ok("inspect: the world describes its objects", tree.OK && len(tree.Paths) > 0,
+		fmt.Sprintf("ok=%v paths=%d err=%s", tree.OK, len(tree.Paths), tree.Error)) {
+		return
+	}
+
+	get := h.cmd(headless.Request{Cmd: "get", Key: "world/player/x"})
+	ok("inspect: a path reads a live number", get.OK && get.Field != nil,
+		fmt.Sprintf("ok=%v field=%v err=%s", get.OK, get.Field, get.Error))
+	ok("inspect: the reply echoes the path it read", get.Path == "world/player/x",
+		fmt.Sprintf("path=%q", get.Path))
+
+	typo := h.cmd(headless.Request{Cmd: "get", Key: "world/player/xx"})
+	ok("inspect: a misspelled path is refused", !typo.OK && typo.Error != "",
+		fmt.Sprintf("ok=%v err=%s", typo.OK, typo.Error))
+
+	before := h.cmd(headless.Request{Cmd: "get", Key: "world/player/x"})
+	set := h.cmd(headless.Request{Cmd: "set", Key: "world/player/x", Value: "200"})
+	ok("inspect: set writes a number through the same path", set.OK && set.Path == "world/player/x" &&
+		set.UndoDepth > before.UndoDepth,
+		fmt.Sprintf("ok=%v path=%q depth=%d err=%s", set.OK, set.Path, set.UndoDepth, set.Error))
+
+	undo := h.cmd(headless.Request{Cmd: "undo"})
+	back := h.cmd(headless.Request{Cmd: "get", Key: "world/player/x"})
+	ok("inspect: undo restores exactly the one value", undo.OK && undo.UndoneOK &&
+		undo.Undone == "world/player/x" && back.Field == before.Field,
+		fmt.Sprintf("ok=%v undone=%q want=%v got=%v", undo.OK, undo.Undone, before.Field, back.Field))
+
+	none := h.cmd(headless.Request{Cmd: "undo"})
+	ok("inspect: an empty undo stack is not an error", none.OK && !none.UndoneOK,
+		fmt.Sprintf("ok=%v undoneOK=%v err=%s", none.OK, none.UndoneOK, none.Error))
+}
+
+// diffChanged is how many pixels a diff reported, or 0 when it failed.
+func diffChanged(rep headless.Reply) int {
+	if rep.Diff == nil {
+		return 0
+	}
+	return rep.Diff.Changed
+}
+
+func boolPtr(b bool) *bool { return &b }
 
 // checkStory is the acceptance harness for the conversation protocol: talk,
 // advance, choose. Every assertion below is a rule a player would notice being

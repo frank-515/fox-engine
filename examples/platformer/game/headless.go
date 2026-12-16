@@ -14,6 +14,7 @@ import (
 
 	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/edit"
 	"github.com/frank-515/fox-engine/pkg/headless"
 	"github.com/frank-515/fox-engine/pkg/inspect"
 	"github.com/frank-515/fox-engine/pkg/ui"
@@ -138,6 +139,10 @@ func (w *World) DialogueChoose(i int) error {
 // verbs. The registry is built per call and its closures read the running game, so
 // a write lands in the struct gameplay uses.
 func (w *World) Inspect() *inspect.Registry { return w.g.Inspect() }
+
+// Edits forwards the game's content documents to the protocol's edit family: the
+// zones, the dialogue, the props — things a level editor would drag.
+func (w *World) Edits() *edit.Set { return w.g.Edits() }
 
 // UINodes dumps the story's widget tree: the dialogue box, its text and its
 // choice buttons.

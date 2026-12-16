@@ -32,6 +32,7 @@ const platformerSettle = 0.6
 func main() {
 	cap := demohost.DefineCapture(60)
 	story := flag.String("story", "", `open this conversation on frame zero (a pose for screenshots: "owl")`)
+	f3 := flag.Bool("f3", false, "open the F3 debug panel on frame zero (a pose for screenshots)")
 	flag.Parse()
 
 	w := game.NewWorld(game.WorldOptions{
@@ -42,6 +43,9 @@ func main() {
 		Deterministic: cap.Deterministic(),
 		// A window has a mouse; the dialogue box wants it.
 		Devices: true,
+		// F3 panel: built hidden, so a plain run looks like a plain run.
+		Debug:      true,
+		DebugPanel: *f3,
 		// A pose only makes sense for a capture; a player who asked for -story by
 		// hand gets the same thing, which is why it is a flag and not an env var.
 		OpenStory: *story,

@@ -42,20 +42,21 @@
 | UI 数据量 | **变高列表**（换行行高不一，滚动按像素，1000 行只遍历可见的 ≤12 行）、**虚拟网格**（216 格背包不是 216 个节点）、**单行输入框**（打字/退格/MaxLen/Hint）；布局助手 `Place`/`VBox`/`HBox`/`Theme.Inset`（九宫锚点，不写死坐标） |
 | **3D** | `pkg/gfx3d` 软件光栅：盒子/平面/棱台/OBJ 网格、透视相机 + 轨道、平行光 + 环境光、背面剔除、近平面裁剪、屏幕空间自适应细分、画家排序、纹理合批、billboard；**同一渲染器能画满屏场景，也能画进 UI 里 110×94 的转台**（`ui.Custom` + `OnDraw`） |
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
-| AI 开发桥 | MCP over stdio，45 个工具 / 9 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** + **浮层文本 dump**；可托管的 demo 名单直接查注册表 |
+| AI 开发桥 | MCP over stdio，48 个工具 / 10 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** + **浮层文本 dump**；可托管的 demo 名单直接查注册表 |
+| **AI 操作器** | 替代可视化编辑器：`pkg/edit`（内容文档按路径读写，8 个动词，**类型不许变 + 错路径喊名字 + 先校验后换树**）、活状态 `inspect/get/set/call/undo`、崩溃包 `pkg/crash`（report/stack/scene/frame）+ `fox_crash`；见 [docs/OPERATOR.md](OPERATOR.md) |
 
 做不到（有意为之，不是漏做）：
 
 - 后处理管线、阴影、骨骼动画、动画混合、z-buffer（3D 只到"简单 3D"：画家算法，大三角形互穿会闪）
 - 触屏 / 虚拟摇杆（用户已否决）
 - 多平台发行（只保证 macOS 本机 `CGO_ENABLED=0` 构建）
-- 编辑器（地图用 Tiled 或代码，UI 是代码，素材用脚本）
+- **可视化编辑器**（拖拽、面板、属性检查器窗口）：替代品是 AI 操作器（`fox_inspect` / `fox_edit` / `fox_crash`，见 `docs/OPERATOR.md`）；地图仍用 Tiled 或代码，UI 仍是代码，素材仍用脚本
 - 网络同步、回放录制（`Deterministic` 只保证"同帧同画面"，不是 lockstep 网络层）
 
 ## 二、代码地图
 
-**59 个包**（32 个 `pkg` + 13 个 `internal` + 3 个 `cmd` + 11 个示例包），约 47.8k 行 Go（含测试），
-**604 个测试函数 + 3 个基准**，`make check`（fmt-check + vet + test + doccheck + democheck）全绿。
+**60 个包**（33 个 `pkg` + 13 个 `internal` + 3 个 `cmd` + 11 个示例包），约 50.4k 行 Go（含测试），
+**632 个测试函数 + 3 个基准**，`make check`（fmt-check + vet + test + doccheck + democheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -80,12 +81,12 @@
 | `audio` | 解码 + 混音器，后端由使用方实现 | go-mp3 / oggvorbis |
 | `ui` | 单 API 控件层（含 `Custom` 节点：`OnDraw(dst, rect)` 把任意绘制挂进布局树）：`kind.go`（**Kind 行为表**：可拾取/可聚焦/按下/激活/摘要/步进六个问题查一张表，不再六处 switch）、`node.go`（树/控件语义）、`scene.go`（拾取/输入/拖放/物理/焦点）、`control.go`（控件）、`chrome.go`（包装）、`draw.go`（绘制）、`menu.go`、`theme.go`、`input.go` | ebiten text/v2 |
 | `gfx3d` | 简单 3D：数学/相机/网格/基本体/软光栅/OBJ | ebiten |
-| `headless` | 无头协议（26 命令、`As[T]` 能力链）、会话、客户端、控件拾取/拖放/滚动；**只依赖 ebiten + 标准库** | ebiten |
+| `headless` | 无头协议（27 命令、`As[T]` 能力链）、会话、客户端、控件拾取/拖放/滚动；**只依赖 ebiten + 标准库** | ebiten |
 | `tilemap` | Tiled 加载 + 剔除渲染 | go-tiled / core |
 | `internal/atlasgen` `pakgen` | 图集打包、`.pak` 生成 | 标准库 |
-| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、45 个工具（9 个 provider） | 标准库 |
+| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、48 个工具（10 个 provider） | 标准库 |
 | `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空；五个 demo 都只调 `demohost.New` | `pkg/headless`、`internal/demohost` |
-| `internal/headlesscheck` | 无头验收（137 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、**对话与选择**、与窗口逐字节对比） | 标准库 + `pkg/headless` |
+| `internal/headlesscheck` | 无头验收（155 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、**对话与选择**、**文档编辑 11 条与活状态 7 条**、与窗口逐字节对比） | 标准库 + `pkg/headless` |
 | `internal/demohost` | **示例胶水**：一套 `Host`/`UIHost` 顶替 5 份 `capture.go` + 3 份 UI 适配器；抓帧文档 `scene.json` 只有一个形状 | `pkg/headless`、`pkg/ui` |
 | `cmd/fox-new` | **脚手架**：`-name` 生成两个文件（`main.go` + `game/game.go`）并往注册表插一行（`go/format` 后写入），`-remove` 原路拆掉，`-dry` 只看 | 标准库 |
 | `internal/archtest` | 分层规则（`go list` 真实 import 图）：core 是叶子、engine 只依赖 core、子系统互不依赖（**明列两条允许边**：`ui→text`、`internal/demos→examples`） | 标准库 |

@@ -169,6 +169,16 @@ func (r *Runner) Zones() []Zone { return append([]Zone(nil), r.zones...) }
 // Env is the environment the conditions read and the actions write.
 func (r *Runner) Env() *script.Env { return r.env }
 
+// Restore re-marks zones as already fired, for a runner rebuilt from edited
+// content. A zone whose rectangle changed but whose id did not keeps its "already
+// happened" state, which is what stops a wind gust replaying because a designer
+// widened the box it lives in.
+func (r *Runner) Restore(fired []string) {
+	for _, id := range fired {
+		r.fired[id] = true
+	}
+}
+
 // Forget clears the edge and once state, for a level restart. Flags survive
 // (they are the level's memory); "you are inside this zone" does not.
 func (r *Runner) Forget() {

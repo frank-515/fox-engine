@@ -132,6 +132,12 @@ type World interface {
 | `advance` | — | 说话键再按一次：先补完打字机，再前进；节点在等选择时**拒绝**（替玩家回答问题是错的） |
 | `choose` | `index`（0 起） | 按 `dialogue.choices` 的下标作答；和 `ui` 里的 `dlg.choice.N` 同一个编号。选择不是前进，打字中也能选 |
 | `overlay` | `visible`、`details`（都可省） | 读或拨 F1/F3 调试浮层：省参数 = 只读（`overlayShown`/`overlayDetail`/`overlay[]`）；给了开关就改，改完补跑一帧让文字与本帧一致；demo 没编进浮层时**改**会报错，**读**答"隐藏、0 行" |
+| `inspect` | — | 活状态的检视树：`tree[]`（类型、名字、字段）+ `paths[]`（可写的路径）+ `undoDepth` |
+| `get` | `key`（路径） | 活状态里某个字段的值；路径错**报错并列出同级字段**，不回 null |
+| `set` | `key`、`value` | 改活状态；`value` 是字符串（`"140"`），类型按字段本身的类型解；可 `undo` |
+| `call` | `key`、`value`（动作名）、`arg` | 在活状态的对象上执行一个动作（`cam.spin`、`light.next`……），返回它回的值 |
+| `undo` | — | 撤销上一次 `set`/`call`：`undone`（路径）、`undoneOK`、`undoDepth` |
+| `edit` | `arg`（动词）、`key`（文档 id）、`path`、`value`（**JSON 文本**）、`index` | 内容文档的读写：`list`/`get`/`set`/`insert`/`delete`/`save`/`revert`/`json`；回复 `docs[]`、`doc`、`field`、`path`、`text` |
 | `shot` | `script`、`clip`、`path` | 先跑一段脚本，再抓那一帧；`clip` 裁剪放大，`ran` 报告跑了几步 |
 | `diff` | `path`、`out` | 和磁盘上的 PNG 比：`changed/total/ratio/maxDelta/box`，`out` 写出把差异标红的图 |
 | `frame` | `path` | 写 PNG；路径语义见下 |
@@ -258,7 +264,7 @@ fmt.Println(rep.Hash, rep.Width, rep.Height, rep.Bytes)
 
 ### 给 AI（MCP）
 
-`internal/mcpserver/tools_headless.go` 暴露 26 个工具，一个回合大概长这样：
+`internal/mcpserver/tools_headless.go` 暴露 28 个工具，一个回合大概长这样：
 
 ```
 fox_headless_start   game=platformer auto=true     # 起子进程（必要时先 go build）

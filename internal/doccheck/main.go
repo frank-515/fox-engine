@@ -30,6 +30,7 @@ import (
 
 	"github.com/frank-515/fox-engine/internal/demos"
 	"github.com/frank-515/fox-engine/internal/mcpserver"
+	"github.com/frank-515/fox-engine/pkg/headless"
 )
 
 // module is the import path every package under ./... carries.
@@ -119,6 +120,23 @@ func main() {
 	check("docs/MCP.md",
 		regexp.MustCompile(`(\d+) tools in (\w+) providers`),
 		[]int{m.tools, m.providers}, "MCP tool sentence")
+
+	// docs/MCP.md's tool table is the only place an agent learns what exists
+	// besides tools/list, so it has to name every tool exactly once. A count
+	// check cannot see this: 47 rows of 45 tools still adds up.
+	srv, err := mcpserver.New(root, "doccheck")
+	if err != nil {
+		fail("doccheck: %v", err)
+	}
+	if probs := checkToolTable(root, srv); len(probs) > 0 {
+		problems = append(problems, probs...)
+	}
+
+	// The command table is the protocol's contract with every client; a command
+	// that exists but is not in it is a command only the source knows about.
+	if probs := checkCommandTable(root); len(probs) > 0 {
+		problems = append(problems, probs...)
+	}
 
 	// docs/HEADLESS.md — the protocol's own tool count.
 	check("docs/HEADLESS.md",
@@ -215,6 +233,78 @@ func measure(root string) (metrics, error) {
 	m.demos = len(demos.All())
 	m.shots = len(demos.Shots())
 	return m, nil
+}
+
+// checkToolTable compares the rows of docs/MCP.md's tool table with the server's
+// registry: every tool documented, nothing documented that does not exist.
+func checkToolTable(root string, s *mcpserver.Server) []string {
+	path := filepath.Join(root, "docs", "MCP.md")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return []string{fmt.Sprintf("docs/MCP.md: %v", err)}
+	}
+	row := regexp.MustCompile("(?m)^\\| *([a-z0-9_-]+) *\\| *`(fox_[a-z0-9_]+)` *\\|")
+	have := make(map[string]string) // tool -> provider cell
+	for _, m := range row.FindAllStringSubmatch(string(data), -1) {
+		have[m[2]] = m[1]
+	}
+	var problems []string
+	for _, name := range s.Tools() {
+		if _, ok := have[name]; !ok {
+			problems = append(problems, fmt.Sprintf("docs/MCP.md: tool %s has no row in the tool table", name))
+		}
+	}
+	for name, prov := range have {
+		found := false
+		for _, n := range s.ToolsUnder(prov) {
+			if n == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			problems = append(problems, fmt.Sprintf("docs/MCP.md: row %s (under %q) is not a tool this server has", name, prov))
+		}
+	}
+	return problems
+}
+
+// checkCommandTable compares pkg/headless.Commands with the rows of the command
+// table in docs/HEADLESS.md, in both directions.
+func checkCommandTable(root string) []string {
+	path := filepath.Join(root, "docs", "HEADLESS.md")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return []string{fmt.Sprintf("docs/HEADLESS.md: %v", err)}
+	}
+	text := string(data)
+	start := strings.Index(text, "## 三、命令")
+	end := strings.Index(text, "### UI 命令为什么和精灵分开")
+	if start < 0 || end < start {
+		return []string{"docs/HEADLESS.md: the command section moved (update doccheck)"}
+	}
+	sect := text[start:end]
+	row := regexp.MustCompile("(?m)^\\| *`([a-z]+)` *\\|")
+	have := make(map[string]bool)
+	for _, m := range row.FindAllStringSubmatch(sect, -1) {
+		have[m[1]] = true
+	}
+	var problems []string
+	for _, c := range headless.Commands {
+		if !have[c] {
+			problems = append(problems, fmt.Sprintf("docs/HEADLESS.md: command %s has no row in the table", c))
+		}
+	}
+	known := make(map[string]bool, len(headless.Commands))
+	for _, c := range headless.Commands {
+		known[c] = true
+	}
+	for c := range have {
+		if !known[c] {
+			problems = append(problems, fmt.Sprintf("docs/HEADLESS.md: row %s is not a command the protocol accepts", c))
+		}
+	}
+	return problems
 }
 
 func fail(format string, args ...any) {

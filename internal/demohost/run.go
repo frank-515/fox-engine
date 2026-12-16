@@ -1,6 +1,10 @@
 package demohost
 
-import "github.com/frank-515/fox-engine/pkg/crash"
+import (
+	"github.com/hajimehoshi/ebiten/v2"
+
+	"github.com/frank-515/fox-engine/pkg/crash"
+)
 
 // Runnable is a demo's window-side world: it owns the loop and can describe
 // itself. Every example's World type already satisfies it, so a main does not
@@ -11,6 +15,9 @@ type Runnable interface {
 	Snapshot() (any, error)
 }
 
+// Asked reports whether this process is a capture (FOX_CAPTURE is set).
+func Asked() bool { return EnvString("FOX_CAPTURE", "") != "" }
+
 // Run starts the window and turns a crash into a bundle plus a readable error.
 //
 // A panic in the loop used to end the process with a stack on stderr and nothing
@@ -20,6 +27,14 @@ type Runnable interface {
 // uses, so a crash from `go run ./examples/platformer` and one from an MCP run are
 // the same folder of files.
 func Run(w Runnable) error {
+	// A capture is a tool invocation, not a session: its window must never
+	// appear. It also must not be closable — a stray click on a popping window
+	// kills the run with exit 0 and no frame.png, which looks exactly like a
+	// broken baseline and is the reason `make visreg` could fail while the
+	// capture itself was fine.
+	if Asked() || EnvBool("FOX_HIDDEN", false) {
+		ebiten.SetWindowVisible(false)
+	}
 	return crash.Guard(w.Name(), "", func() any {
 		scene, err := w.Snapshot()
 		if err != nil {

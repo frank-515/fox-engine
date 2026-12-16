@@ -28,6 +28,12 @@ type sceneSource interface {
 	Scene() *ui.Scene
 }
 
+// Freezer is a source that can stop its own clock. A capture freezes it on the
+// frame it wants, so the picture cannot drift: with vsync off a loaded machine
+// runs several updates between two draws, and "the first draw at frame >= N"
+// would photograph N+2 — which is how an animated baseline starts flapping.
+type Freezer interface{ Freeze() }
+
 // Document is scene.json. The type lives in pkg/headless because the protocol's
 // frame command writes the same file: one shape, two writers, no chance of the
 // screenshot and the tool disagreeing about what a capture is.
@@ -86,7 +92,27 @@ func NewCapture(src Source, dir string, at int, opts ...Option) *Capture {
 func (c *Capture) Name() string  { return "dev.capture" }
 func (c *Capture) Priority() int { return 1200 }
 
-func (c *Capture) Update(*engine.Ctx) { c.frame++ }
+// Update counts frames and freezes the world on the frame the shutter opens.
+//
+// Freezing on "frame == at" alone was wrong for every capture that also waits for
+// the clock: the shot asks for frame 20, the settle asks for 0.6s (frame ~56), and
+// the frozen world stops the very clock the shutter is waiting for. The picture
+// then showed a state the shot was never meant to pin — a dialogue that had not
+// been typed out yet, a fox that had not fallen into frame. So the freeze happens
+// on the frame that satisfies both, and a shuttered capture (hold) is never
+// frozen: its condition is a moment in a live world, not a frame number.
+func (c *Capture) Update(ctx *engine.Ctx) {
+	c.frame++
+	if c.frame < c.at || c.hold != nil {
+		return
+	}
+	if ctx != nil && ctx.Clock != nil && ctx.Clock.Elapsed < c.settle {
+		return
+	}
+	if f, ok := c.src.(Freezer); ok {
+		f.Freeze()
+	}
+}
 
 // Draw writes both artefacts for the chosen frame, then exits the process. A
 // capture run is a tool invocation, not a game session.

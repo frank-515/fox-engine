@@ -12,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"github.com/frank-515/fox-engine/pkg/camera"
+	"github.com/frank-515/fox-engine/pkg/debug"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/headless"
 	"github.com/frank-515/fox-engine/pkg/input"
@@ -66,6 +67,13 @@ type WorldOptions struct {
 	// under the headless host, where intent arrives as a protocol request instead
 	// of from an OS device.
 	Devices bool
+	// Debug adds the F3 panel. It is built hidden, so a baseline is unaffected
+	// until someone asks for it — by pressing F3 in a window, or by sending the
+	// headless "overlay" command.
+	Debug bool
+	// DebugPanel opens the panel at full detail on the first frame, for the
+	// screenshot that shows what F3 looks like.
+	DebugPanel bool
 }
 
 // World is one running platformer, stepped by hand.
@@ -79,6 +87,8 @@ type World struct {
 	keys *input.Scripted
 	g    *game
 
+	// dbg is the F3 panel, nil when the world was built without Debug.
+	dbg *debug.Overlay
 	// extra are modules a caller added (the capture hook, a wire drawer). They
 	// are kept so Reset can rebuild the same world and not a simpler one.
 	extra []engine.Module
@@ -121,7 +131,23 @@ func NewWorld(opts WorldOptions) *World {
 		&storyModule{g: g},
 	)
 
-	return &World{opts: opts, eng: eng, cam: cam, rd: rd, in: in, keys: keys, g: g}
+	w := &World{opts: opts, eng: eng, cam: cam, rd: rd, in: in, keys: keys, g: g}
+	if opts.Debug {
+		w.dbg = debug.New()
+		// Hidden by default: the panel is a tool, and a tool that repaints every
+		// screenshot has to be asked for.
+		w.dbg.Visible = opts.DebugPanel
+		if opts.DebugPanel {
+			w.dbg.Details = true
+		}
+		eng.Add(w.dbg)
+		g.dbg = w.dbg
+		w.dbg.AddSection(debug.Section{Title: "world", Lines: g.debugWorld})
+		w.dbg.AddSection(debug.Section{Title: "zones", Lines: g.debugZones})
+		w.dbg.AddSection(debug.Section{Title: "actors", Lines: g.debugActors})
+		w.dbg.AddSection(debug.Section{Title: "docs", Lines: g.debugDocs})
+	}
+	return w
 }
 
 // Add registers a module before the first frame. The capture hook and the
@@ -138,7 +164,39 @@ func (w *World) Run() error { return w.eng.Run() }
 // Engine exposes the engine for tools that need the clock or the context.
 func (w *World) Engine() *engine.Engine { return w.eng }
 
+// Freeze stops the world so a capture can photograph one exact frame.
+func (w *World) Freeze() { w.eng.Freeze() }
+
 func (w *World) Name() string { return "platformer" }
+
+// OverlayState reports the F3 panel's two switches, for the headless "overlay"
+// command. A world built without Debug says so rather than pretending to be
+// hidden.
+func (w *World) OverlayState() (bool, bool) {
+	if w.dbg == nil {
+		return false, false
+	}
+	return w.dbg.Visible, w.dbg.Details
+}
+
+// SetOverlay is F1 and F3 without a keyboard.
+func (w *World) SetOverlay(visible, details bool) error {
+	if w.dbg == nil {
+		return fmt.Errorf("platformer: built without the debug overlay (use Debug)")
+	}
+	w.dbg.Visible = visible
+	w.dbg.Details = details
+	return nil
+}
+
+// OverlayLines is what the panel is showing, so a tool reads the numbers a player
+// would see instead of OCR-ing a screenshot.
+func (w *World) OverlayLines() []string {
+	if w.dbg == nil {
+		return nil
+	}
+	return w.dbg.Dump()
+}
 
 // Step advances one frame and draws it. dt <= 0 means one fixed step, which is
 // what a deterministic harness wants.

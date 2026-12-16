@@ -26,6 +26,7 @@ import (
 
 	"github.com/frank-515/fox-engine/internal/demos"
 	"github.com/frank-515/fox-engine/pkg/headless"
+	"github.com/frank-515/fox-engine/pkg/inspect"
 )
 
 // headlessBin is where the host is built. dist/ is already the home of the
@@ -316,6 +317,40 @@ func (p *headlessProvider) Tools() []*Tool {
 				"index": intProp("0-based choice index; -1 or less is an error", -1),
 			}),
 			Handler: s.toolHeadlessChoose,
+		},
+		{
+			Name:  "fox_edit",
+			Title: "Edit a content document",
+			Description: "Read and write the running game's content documents — the zones, the conversation, the props — " +
+				"by path, the way a level editor would drag them. verb=list shows the documents; get/set/insert/delete " +
+				"address one path (\"levels.hills[1].pos[0]\"); save writes the file the document came from; revert " +
+				"discards edits and re-reads it; json prints the whole document. The value is JSON text and must keep " +
+				"the type that is already there, and every change is validated by the game's own loader before it " +
+				"touches the world — a rejected edit changes nothing. Take a shot before and after to see it.",
+			Schema: objSchema(map[string]any{
+				"verb":  strProp("list, get, set, insert, delete, save, revert or json"),
+				"doc":   strProp("document id, e.g. platformer/actors"),
+				"path":  strProp("path inside the document, e.g. levels.hills[1].pos[0]"),
+				"value": strProp("JSON text for set/insert: 140, \"text\", {…}"),
+				"index": intProp("position for insert (0..len); len appends", -1),
+			}),
+			Handler: s.toolEdit,
+		},
+		{
+			Name:  "fox_inspect",
+			Title: "Inspect and change live state",
+			Description: "The running world's own objects, field by field, with current values — and the ability to " +
+				"change them. verb=tree lists every object with its fields (the same numbers F3 prints, addressed by " +
+				"path); get/set address one path; call runs a named action on an object (cam.spin, light.next); undo " +
+				"steps back one set/call. Documents live in fox_edit; this is the live instance. A misspelled path " +
+				"is refused and lists the fields that do exist.",
+			Schema: objSchema(map[string]any{
+				"verb":  strProp("tree, paths, get, set, call or undo"),
+				"key":   strProp("path of the field or object, e.g. player.pos.x"),
+				"value": strProp("new value for set (text; parsed as the field's own type)"),
+				"arg":   strProp("extra argument for call, when the action takes one"),
+			}),
+			Handler: s.toolInspect,
 		},
 		{
 			Name:        "fox_headless_actions",
@@ -933,6 +968,54 @@ func (s *Server) toolHeadlessActions(_ context.Context, _ map[string]any) (*call
 	return textResult("%s actions: %s", sess.game, strings.Join(rep.Actions, ", ")), nil
 }
 
+func (s *Server) toolEdit(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	verb := argString(args, "verb", "list")
+	rep, err := callWithTimeout(sess, headless.Request{
+		Cmd:   "edit",
+		Arg:   verb,
+		Key:   argString(args, "doc", ""),
+		Path:  argString(args, "path", ""),
+		Value: argString(args, "value", ""),
+		Index: argInt(args, "index", -1),
+	})
+	if err != nil {
+		return s.headlessFailure(sess, "edit", err), nil
+	}
+	if !rep.OK {
+		return errorResult("edit refused: %s", rep.Error), nil
+	}
+	return textResult("%s", formatEdit(rep)), nil
+}
+
+func (s *Server) toolInspect(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	verb := argString(args, "verb", "tree")
+	cmd := verb
+	if verb == "paths" {
+		cmd = "inspect"
+	}
+	rep, err := callWithTimeout(sess, headless.Request{
+		Cmd:   cmd,
+		Key:   argString(args, "key", ""),
+		Value: argString(args, "value", ""),
+		Arg:   argString(args, "arg", ""),
+	})
+	if err != nil {
+		return s.headlessFailure(sess, cmd, err), nil
+	}
+	if !rep.OK {
+		return errorResult("%s refused: %s", verb, rep.Error), nil
+	}
+	return textResult("%s", formatInspect(verb, rep)), nil
+}
+
 func (s *Server) toolHeadlessTalk(_ context.Context, args map[string]any) (*callResult, error) {
 	sess := s.headless()
 	if sess == nil {
@@ -1437,4 +1520,115 @@ func clipProp() map[string]any {
 			"scale": map[string]any{"type": "integer"},
 		},
 	}
+}
+
+// formatEdit renders an edit reply for a model: the document set when listing,
+// the value a get produced, and always whether the document is dirty and where it
+// would save to. "ok" alone would hide the difference between an edit that lives
+// in memory and one on disk.
+// formatInspect prints the inspector's answer the way a reader wants it: objects
+// with their numbers for tree, one path per line for paths, and a value for
+// get/set/call. Undo says what it restored, not just that it worked.
+func formatInspect(verb string, rep headless.Reply) string {
+	var b strings.Builder
+	switch verb {
+	case "tree", "paths":
+		if verb == "tree" {
+			// The reply crossed a process boundary as JSON, so the objects come back
+			// as maps; decode them into the typed view the formatter wants.
+			var objs []inspect.ObjectInfo
+			if raw, err := json.Marshal(rep.Tree); err == nil {
+				_ = json.Unmarshal(raw, &objs)
+			}
+			if len(objs) > 0 {
+				for _, o := range objs {
+					fmt.Fprintf(&b, "%s", o.Path)
+					if o.Doc != "" {
+						fmt.Fprintf(&b, " — %s", o.Doc)
+					}
+					b.WriteString("\n")
+					for _, f := range o.Fields {
+						v, _ := json.Marshal(f.Value)
+						mark := ""
+						if f.ReadOnly {
+							mark = "  (read-only)"
+						}
+						fmt.Fprintf(&b, "  %-14s %-6s %s%s\n", f.Name, f.Kind, v, mark)
+					}
+					for _, a := range o.Actions {
+						fmt.Fprintf(&b, "  action %s", a.Name)
+						if a.Doc != "" {
+							fmt.Fprintf(&b, " — %s", a.Doc)
+						}
+						b.WriteString("\n")
+					}
+				}
+			} else if rep.Tree != nil {
+				v, _ := json.MarshalIndent(rep.Tree, "", "  ")
+				b.Write(v)
+				b.WriteString("\n")
+			}
+			fmt.Fprintf(&b, "undo depth %d\n", rep.UndoDepth)
+		}
+		for _, p := range rep.Paths {
+			b.WriteString(p)
+			b.WriteString("\n")
+		}
+		if verb == "paths" && len(rep.Paths) == 0 {
+			b.WriteString("(no writable paths)\n")
+		}
+	case "undo":
+		if rep.UndoneOK {
+			fmt.Fprintf(&b, "undid %s (undo depth %d)\n", rep.Undone, rep.UndoDepth)
+		} else {
+			b.WriteString("nothing to undo\n")
+		}
+	default: // get, set, call
+		v, _ := json.Marshal(rep.Field)
+		fmt.Fprintf(&b, "%s = %s", rep.Path, v)
+		if verb != "get" {
+			fmt.Fprintf(&b, "  (undo depth %d)", rep.UndoDepth)
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func formatEdit(rep headless.Reply) string {
+	var b strings.Builder
+	if rep.Doc != nil {
+		fmt.Fprintf(&b, "%s", rep.Doc.ID)
+		if rep.Path != "" {
+			fmt.Fprintf(&b, " · %s", rep.Path)
+		}
+		if rep.Field != nil {
+			v, _ := json.Marshal(rep.Field)
+			fmt.Fprintf(&b, " = %s", v)
+		}
+		if rep.Doc.Dirty {
+			b.WriteString("  [dirty]")
+		}
+		if rep.Doc.File != "" {
+			fmt.Fprintf(&b, "  (%s)", rep.Doc.File)
+		}
+		b.WriteString("\n")
+	}
+	if rep.Text != "" {
+		b.WriteString(rep.Text)
+		b.WriteString("\n")
+	}
+	if len(rep.Docs) > 0 {
+		for _, d := range rep.Docs {
+			state := "clean"
+			if d.Dirty {
+				state = "dirty"
+			}
+			file := d.File
+			if file == "" {
+				file = "generated"
+			}
+			fmt.Fprintf(&b, "%s — %s, %d values, %s, %s\n", d.ID, d.Doc, d.Nodes, state, file)
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
 }

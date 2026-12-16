@@ -12,12 +12,16 @@
 package main
 
 import (
+	"syscall"
+	"time"
+
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 
@@ -31,28 +35,12 @@ func main() {
 		par    = flag.Int("j", runtime.NumCPU(), "how many captures to run at once")
 		quiet  = flag.Bool("quiet", true, "hide each capture's log output")
 		noFail = flag.Bool("keep-going", false, "keep capturing after a failure")
+		limit  = flag.Duration("timeout", 3*time.Minute, "kill a capture that runs longer than this")
 	)
 	flag.Parse()
 
-	want := map[string]bool{}
-	for _, n := range strings.Split(*only, ",") {
-		if n = strings.TrimSpace(n); n != "" {
-			want[n] = true
-		}
-	}
-
-	shots := make([]demos.Shot, 0, len(demos.Shots()))
-	for _, s := range demos.Shots() {
-		if len(want) == 0 || want[s.Name] {
-			shots = append(shots, s)
-			delete(want, s.Name)
-		}
-	}
-	if len(want) > 0 {
-		var missing []string
-		for n := range want {
-			missing = append(missing, n)
-		}
+	shots, missing := selectShots(demos.Shots(), *only)
+	if len(missing) > 0 {
 		fmt.Fprintf(os.Stderr, "captureall: no such shot: %s\n", strings.Join(missing, ", "))
 		os.Exit(2)
 	}
@@ -76,7 +64,7 @@ func main() {
 		go func() {
 			defer wg.Done()
 			for s := range jobs {
-				results <- result{s.Name, run(s, *out, *quiet)}
+				results <- result{s.Name, run(s, *out, *quiet, *limit)}
 			}
 		}()
 	}
@@ -114,10 +102,37 @@ func main() {
 	fmt.Printf("captureall: %d captures in %s\n", done, *out)
 }
 
+// selectShots applies -only. The filter is read from the request, not from a
+// set that shrinks as it matches: deleting each hit and then asking
+// "is the set empty?" turns "-only topdown" into "capture everything", which is
+// exactly the bug this function was extracted to kill.
+func selectShots(all []demos.Shot, only string) (shots []demos.Shot, missing []string) {
+	want := map[string]bool{}
+	for _, n := range strings.Split(only, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			want[n] = true
+		}
+	}
+	got := map[string]bool{}
+	for _, s := range all {
+		if len(want) == 0 || want[s.Name] {
+			shots = append(shots, s)
+			got[s.Name] = true
+		}
+	}
+	for n := range want {
+		if !got[n] {
+			missing = append(missing, n)
+		}
+	}
+	sort.Strings(missing)
+	return shots, missing
+}
+
 // run executes one shot. The binary exits by itself: a capture run is a tool
 // invocation, not a game session (the capture hook writes the pair and calls
 // os.Exit).
-func run(s demos.Shot, out string, quiet bool) error {
+func run(s demos.Shot, out string, quiet bool, limit time.Duration) error {
 	dir := filepath.Join(out, s.Name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -139,11 +154,40 @@ func run(s demos.Shot, out string, quiet bool) error {
 	if !quiet {
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	}
-	if err := cmd.Run(); err != nil {
+	if err := runKillable(cmd, limit); err != nil {
 		return fmt.Errorf("%s: %w", filepath.Base(s.Dir), err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "frame.png")); err != nil {
 		return fmt.Errorf("no frame.png: %w", err)
 	}
 	return nil
+}
+
+// runKillable runs cmd and makes sure it, and anything it spawned, is dead when
+// this returns.
+//
+// `go run` is a wrapper: the game is a child of it. Killing the wrapper leaves
+// the game alive with no window owner — on a desktop that is a frozen window
+// sitting on the screen with nothing to close it, which is how a capture run
+// turned into "the game is stuck". So the child gets its own process group and
+// a timeout, and the group is killed on both paths.
+func runKillable(cmd *exec.Cmd, limit time.Duration) error {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	pgid := cmd.Process.Pid
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(limit):
+		err = fmt.Errorf("no frame after %s (killed; the capture hung)", limit)
+	}
+	// Always take the group down: a well-behaved capture has already exited, and
+	// signalling a dead group is a no-op.
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	return err
 }

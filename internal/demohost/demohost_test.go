@@ -8,6 +8,8 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
+	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/headless"
 	"github.com/frank-515/fox-engine/pkg/ui"
 )
@@ -292,3 +294,85 @@ type snapUI struct {
 }
 
 func (g *snapUI) Snapshot() (any, error) { return g.snap, nil }
+
+// freezerGame is a fake that can be frozen; it records the frame it was frozen on.
+type freezerGame struct {
+	fakeGame
+	frozen bool
+}
+
+func (g *freezerGame) Freeze() { g.frozen = true }
+
+// TestFreezeWaitsForTheShutter ties the freeze to the moment the picture is
+// taken, not to the requested frame. The bug this pins: a shot asking for frame
+// 20 with a 0.6s settle froze at 20, which stopped the clock the settle was
+// waiting for, so a capture hung forever on a world nobody wanted to see.
+func TestFreezeWaitsForTheShutter(t *testing.T) {
+	const settle = 0.5
+	g := &freezerGame{}
+	g.name = "freeze"
+	c := NewCapture(g, t.TempDir(), 5, WithSettle(settle))
+	clk := core.NewClock(core.DefaultFixedStep)
+	ctx := &engine.Ctx{Clock: clk}
+
+	var frozeAt int
+	for i := 1; i <= 60; i++ {
+		clk.Tick(clk.FixedStep)
+		c.Update(ctx)
+		if g.frozen && frozeAt == 0 {
+			frozeAt = c.frame
+		}
+	}
+	if frozeAt == 0 {
+		t.Fatal("never froze: a settled capture must hold its frame")
+	}
+	if c.frame < 5 {
+		t.Fatalf("froze at frame %d, before the requested 5", frozeAt)
+	}
+	if clk.Elapsed < settle {
+		t.Fatalf("froze at %.3fs, before the settle of %.2fs", clk.Elapsed, settle)
+	}
+	if frozeAt > 40 {
+		t.Fatalf("froze at frame %d; the settle is 30 frames, so this waited too long", frozeAt)
+	}
+}
+
+// TestShutteredCaptureIsNeverFrozen: a hold is a moment in a live world. Freezing
+// it would make the moment unreachable and every shutter capture a four-times
+// timeout.
+func TestShutteredCaptureIsNeverFrozen(t *testing.T) {
+	g := &freezerGame{}
+	c := NewCapture(g, t.TempDir(), 5, WithShutter(func() bool { return false }))
+	clk := core.NewClock(core.DefaultFixedStep)
+	ctx := &engine.Ctx{Clock: clk}
+	for i := 0; i < 40; i++ {
+		clk.Tick(clk.FixedStep)
+		c.Update(ctx)
+	}
+	if g.frozen {
+		t.Fatal("a shuttered capture must stay in a live world")
+	}
+}
+
+// TestFreezeSurvivesAPausedClock is the topdown regression: the game holds its
+// clock at zero during a hitstop, and the capture freezes on exactly that frame.
+// Before TickFrozen the settle clock never moved again, so the run hung.
+func TestFreezeSurvivesAPausedClock(t *testing.T) {
+	g := &freezerGame{}
+	c := NewCapture(g, t.TempDir(), 5, WithSettle(1.0))
+	clk := core.NewClock(core.DefaultFixedStep)
+	ctx := &engine.Ctx{Clock: clk}
+	for i := 0; i < 5; i++ {
+		clk.Tick(clk.FixedStep)
+		c.Update(ctx)
+	}
+	// A hitstop: the game multiplies time by zero and, being frozen, never lifts it.
+	clk.Pause()
+	for i := 0; i < 60; i++ {
+		clk.TickFrozen(clk.FixedStep)
+		c.Update(ctx)
+	}
+	if !g.frozen {
+		t.Fatal("a paused clock must not stop the shutter")
+	}
+}

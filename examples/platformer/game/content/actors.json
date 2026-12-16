@@ -1,0 +1,12 @@
+{
+  "levels": {
+    "hills": [
+      { "name": "sign", "pos": [70, 220], "size": [16, 20], "script": "sign", "tint": [122, 90, 54] },
+      { "name": "owl", "pos": [300, 208], "size": [16, 32], "script": "owl", "tint": [126, 112, 96] },
+      { "name": "key", "pos": [452, 158], "size": [10, 8], "script": "", "tint": [242, 198, 74] }
+    ],
+    "cave": [
+      { "name": "cave-mouth", "pos": [116, 204], "size": [12, 36], "script": "cave_mouth", "tint": [46, 42, 56] }
+    ]
+  }
+}

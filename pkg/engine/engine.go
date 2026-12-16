@@ -39,6 +39,12 @@ type Engine struct {
 	prepared bool
 	last     time.Time
 
+	// frozen stops the world from advancing while still letting frames be drawn.
+	// A capture uses it to pin "frame N" exactly: with vsync off, a loaded machine
+	// can run several updates between two draws, so "the first draw at frame >= N"
+	// would photograph frame N+2 and a baseline would flap.
+	frozen bool
+
 	// inited is keyed by module name (classify has already proved the names are
 	// unique). A module that was initialised is never initialised again, even if
 	// another module is added later, and even if its own Init failed.
@@ -306,6 +312,15 @@ func (e *Engine) Prepare() error {
 	return e.prepare()
 }
 
+// Freeze stops the world where it is. Step becomes a no-op that keeps drawing
+// the same state, so a screenshot taken later is still a screenshot of this
+// frame. There is no Thaw: a frozen engine is a photograph, and a game that
+// wants to pause keeps stepping with a zero time scale instead.
+func (e *Engine) Freeze() { e.frozen = true }
+
+// Frozen reports whether the world has been frozen.
+func (e *Engine) Frozen() bool { return e.frozen }
+
 // Step advances the world by one frame: tick the clock, run every fixed update
 // the tick asks for, run every update, close the frame and publish the events
 // gathered during it. It returns how many fixed steps ran.
@@ -322,6 +337,22 @@ func (e *Engine) Step(dt float64) (steps int, err error) {
 	}
 	if e.failErr != nil {
 		return 0, e.failErr
+	}
+	if e.frozen {
+		// Frozen means "the world stops, the clock keeps running": no fixed update,
+		// no update, but time still passes so a capture that waits for a settled
+		// clock (FPS is meaningless in the first frames) can actually get there.
+		// Drawing is unaffected, so a screenshot of frame N can be taken as many
+		// frames later as the window system likes and still be frame N.
+		if dt <= 0 {
+			dt = e.clock.FixedStep
+		}
+		if e.cfg.Deterministic {
+			dt = e.clock.FixedStep
+		}
+		e.clock.TickFrozen(dt)
+		e.clock.EndFrame()
+		return 0, nil
 	}
 	if err := e.Prepare(); err != nil {
 		return 0, err

@@ -65,6 +65,7 @@ func (s *Session) inspectCmd(req Request, rep Reply) Reply {
 		}
 		rep.OK = true
 		rep.Field = v
+		rep.Path = req.Key
 
 	case "set":
 		v, err := r.Set(req.Key, req.Value)
@@ -73,6 +74,7 @@ func (s *Session) inspectCmd(req Request, rep Reply) Reply {
 		}
 		rep.OK = true
 		rep.Field = v
+		rep.Path = req.Key
 		rep.UndoDepth = r.UndoDepth()
 
 	case "call":
@@ -82,6 +84,7 @@ func (s *Session) inspectCmd(req Request, rep Reply) Reply {
 		}
 		rep.OK = true
 		rep.Field = v
+		rep.Path = req.Key
 		rep.UndoDepth = r.UndoDepth()
 
 	case "undo":

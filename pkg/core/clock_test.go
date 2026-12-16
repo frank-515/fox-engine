@@ -124,3 +124,24 @@ func TestNextStepRespectsMaxSteps(t *testing.T) {
 		t.Fatalf("MaxSteps 4 must cap the burst, got %d", steps)
 	}
 }
+
+// A frozen engine must be able to reach a settled clock even while the game holds
+// TimeScale at zero (a hitstop, a pause menu). TickFrozen is that clock: it moves
+// simulated time and nothing else.
+func TestTickFrozenIgnoresTimeScale(t *testing.T) {
+	c := NewClock(DefaultFixedStep)
+	c.Pause()
+	c.TickFrozen(0.2)
+	if c.Elapsed != 0.2 {
+		t.Fatalf("elapsed = %v, want 0.2 even at TimeScale 0", c.Elapsed)
+	}
+	if c.Steps != 0 || c.TotalSteps != 0 {
+		t.Fatalf("a frozen tick must not run steps: %d/%d", c.Steps, c.TotalSteps)
+	}
+	// The clock is still paused for normal ticks: freezing time is the game's, not
+	// the capture's, decision.
+	c.Tick(0.2)
+	if c.Elapsed != 0.2 {
+		t.Fatalf("elapsed = %v after a paused Tick, want it unchanged", c.Elapsed)
+	}
+}

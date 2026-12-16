@@ -115,6 +115,29 @@ func (c *Clock) NextStep() bool {
 	return true
 }
 
+// TickFrozen advances simulated time while the world is held still.
+//
+// A frozen engine is a photograph: no fixed step runs, no update runs, and the
+// state does not change. Elapsed still has to move, because a screenshot that
+// waits for the clock to settle ("FPS is meaningless in the first frames") would
+// otherwise never be taken. It must move independently of TimeScale: a game that
+// holds its clock at 0 for a hitstop keeps TimeScale at 0 for as long as the
+// hitstop lasts, and since nothing updates while frozen it would never be lifted.
+// Tying the shutter to a game-owned multiplier is how a capture hangs forever on
+// a frame that happened to be a freeze frame.
+func (c *Clock) TickFrozen(rawDelta float64) {
+	if rawDelta < 0 {
+		rawDelta = 0
+	}
+	if rawDelta > maxFrameTime {
+		rawDelta = maxFrameTime
+	}
+	c.RawDeltaTime = rawDelta
+	c.DeltaTime = rawDelta
+	c.Elapsed += rawDelta
+	c.Steps = 0
+}
+
 // EndFrame finalises the interpolation alpha. Call it after the step loop and
 // before rendering.
 func (c *Clock) EndFrame() {

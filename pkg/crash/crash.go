@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"time"
 )
 
@@ -197,4 +198,50 @@ func sanitize(s string) string {
 		return "unknown"
 	}
 	return string(out)
+}
+
+// Entry is one bundle on disk, for a tool that lists them.
+type Entry struct {
+	// Dir is the bundle directory.
+	Dir string `json:"dir"`
+	// Report is the parsed report.json.
+	Report Report `json:"report"`
+	// HasStack says whether stack.txt exists.
+	HasStack bool `json:"hasStack"`
+}
+
+// List reads the bundles under dir, newest first. A missing directory is an empty
+// list, not an error: "there have been no crashes" is the normal answer.
+func List(dir string) ([]Entry, error) {
+	if dir == "" {
+		dir = filepath.Join("dist", "crash")
+	}
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Entry, 0, len(ents))
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		bdir := filepath.Join(dir, e.Name())
+		data, err := os.ReadFile(filepath.Join(bdir, "report.json"))
+		if err != nil {
+			continue
+		}
+		var rep Report
+		if err := json.Unmarshal(data, &rep); err != nil {
+			continue
+		}
+		_, serr := os.Stat(filepath.Join(bdir, "stack.txt"))
+		out = append(out, Entry{Dir: bdir, Report: rep, HasStack: serr == nil})
+	}
+	// The folder name carries the timestamp at nanosecond precision, so a string
+	// sort is a time sort.
+	sort.Slice(out, func(i, j int) bool { return out[i].Dir > out[j].Dir })
+	return out, nil
 }

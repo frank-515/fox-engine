@@ -76,6 +76,9 @@ var registry = []Demo{
 				NoSave:        true,
 				TrackSprites:  true,
 				Deterministic: true,
+				// Hidden, so no baseline shows it; a harness can ask for it with
+				// the overlay command and then photograph it.
+				Debug: true,
 			})), nil
 		},
 	},

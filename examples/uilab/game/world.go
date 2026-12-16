@@ -593,6 +593,9 @@ func (w *World) Reset() error {
 // Close releases the engine's modules.
 func (w *World) Close() error { return w.eng.Close() }
 
+// Freeze stops the world so a capture can photograph one exact frame.
+func (w *World) Freeze() { w.eng.Freeze() }
+
 func (w *World) focusedName() string {
 	if n := w.scene.Focused(); n != nil {
 		return n.Name

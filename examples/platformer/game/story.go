@@ -25,6 +25,7 @@ import (
 	"github.com/frank-515/fox-engine/pkg/camera"
 	"github.com/frank-515/fox-engine/pkg/core"
 	"github.com/frank-515/fox-engine/pkg/dialogue"
+	"github.com/frank-515/fox-engine/pkg/edit"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/physics"
 	"github.com/frank-515/fox-engine/pkg/render"
@@ -39,6 +40,9 @@ var dialogueJSON []byte
 
 //go:embed content/zones.json
 var zonesJSON []byte
+
+//go:embed content/actors.json
+var actorsJSON []byte
 
 // FontPath is the pixel face the dialogue box lays out against. A missing file
 // costs the box its glyphs, not its behaviour: the nodes keep their rectangles and
@@ -60,17 +64,19 @@ type storyActor struct {
 func (a storyActor) rect() core.Rect { return core.R(a.pos.X, a.pos.Y, a.w, a.h) }
 
 // actorsFor lists a level's props. Coordinates are world pixels, y is the top.
+// actorsFor returns a level's props. They live in content/actors.json — props
+// are content like the zones, not geometry — and the document editor can move one
+// and save it back.
 func actorsFor(level string) []storyActor {
-	if level == "cave" {
-		return []storyActor{
-			{name: "cave-mouth", pos: core.Vec2{X: 116, Y: 204}, w: 12, h: 36, script: "cave_mouth", r: 46, g: 42, b: 56},
-		}
+	root, err := edit.Decode(actorsJSON)
+	if err != nil {
+		return nil
 	}
-	return []storyActor{
-		{name: "sign", pos: core.Vec2{X: 70, Y: 220}, w: 16, h: 20, script: "sign", r: 122, g: 90, b: 54},
-		{name: "owl", pos: core.Vec2{X: 300, Y: 208}, w: 16, h: 32, script: "owl", r: 126, g: 112, b: 96},
-		{name: "key", pos: core.Vec2{X: 452, Y: 158}, w: 10, h: 8, script: "", r: 242, g: 198, b: 74},
+	list, err := actorsFromTree(root, level)
+	if err != nil {
+		return nil
 	}
+	return list
 }
 
 // initStory loads the content, wires both runners to one environment and builds

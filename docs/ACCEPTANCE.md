@@ -719,7 +719,7 @@ grep -rn "snapshotMap" examples/ | wc -l    # 0：裸 map 快照已不存在
 | 2 | 宿主查表 | `cmd/fox-headless` 的 `newWorld`/`startWindows`/字体常量全部消失，只剩 `demos.Build(name, demos.Options{…})` | `grep -c "examples/" cmd/fox-headless/main.go` → 0 |
 | 3 | MCP 查表 | 白名单 `!demos.Has(game)`；错误信息与 `game` 参数描述都由 `demos.Names()` 生成 | `grep -n "demos.Has" internal/mcpserver/tools_headless.go` |
 | 4 | Makefile 查表 | `baseline`/`visreg` 只剩 `captureall` + `visreg -table` 两行 | `make visreg` |
-| 5 | 抓帧一条命令 | `internal/captureall`：并发跑表里每条 shot，写 `dist/capture-visreg/<name>/frame.png`，先删旧图（旧图会让失败看起来像成功） | `go run ./internal/captureall -out dist/x -j 4` |
+| 5 | 抓帧一条命令 | `internal/captureall`：并发跑表里每条 shot，写 `dist/capture-visreg/<name>/frame.png`，先删旧图（旧图会让失败看起来像成功） | `go run ./internal/captureall -out dist/x -j 4`（每张 `-timeout` 默认 3 分钟，超时整组 SIGKILL；抓帧窗口不显示） |
 | 6 | 比对一条命令 | `visreg -table`：11 条基线循环比对，逐条 diff 图落在同目录 | `go run ./internal/visreg -table -dir dist/x` |
 | 7 | 文档对账 | `internal/doccheck`：包数、行数、测试函数、工具/provider 数、基线数，按**登记过的句式**逐条核对 | `make doccheck` |
 | 8 | 注册表对账 | `internal/democheck`：目录存在、`main.go` 在、shot 唯一、env 必须是 `FOX_*`、基线存在且 480×270、孤儿基线报错 | `make democheck` |

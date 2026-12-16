@@ -193,6 +193,9 @@ func (w *World) Run() error { return w.eng.Run() }
 // Engine exposes the engine for tools that need the clock or the context.
 func (w *World) Engine() *engine.Engine { return w.eng }
 
+// Freeze stops the world so a capture can photograph one exact frame.
+func (w *World) Freeze() { w.eng.Freeze() }
+
 // autoMode maps the demo's FOX_AUTO spellings to the two flags the game reads.
 func autoMode(mode string) (auto, fire bool) {
 	switch mode {

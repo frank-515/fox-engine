@@ -27,14 +27,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"image/png"
 	"io"
 	"log"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"github.com/frank-515/fox-engine/internal/demos"
+	"github.com/frank-515/fox-engine/pkg/crash"
 	"github.com/frank-515/fox-engine/pkg/headless"
 )
 
@@ -76,6 +79,23 @@ func main() {
 	// The scale is the host's fact, not the game's: scene.json says how big the
 	// picture would have been shown, and a headless run still opens 3x.
 	sess := &headless.Session{World: world, WindowScale: 3}
+	// A panic during a scripted run used to end the process with a stack on
+	// stderr and no evidence: no scene, no frame, no idea which command did it.
+	// The session already hands a host the error behind every failed command; when
+	// that error is a recovered panic, write the same bundle the window writes, so
+	// `dist/crash/<game>-<time>/` answers "what was the world like" for an agent
+	// as well as a person.
+	sess.OnFail = func(req headless.Request, err error) {
+		if !crash.IsCrash(err) {
+			return
+		}
+		dir, werr := writeCrash("", *gameName, req, err, world)
+		if werr != nil {
+			log.Printf("headless: crash report failed: %v", werr)
+			return
+		}
+		log.Printf("headless: crash report: %s", dir)
+	}
 	if !*quiet {
 		// stderr only: stdout is the protocol channel and one stray line there
 		// would corrupt every reply after it.
@@ -102,6 +122,79 @@ func main() {
 		_ = c.Close()
 	}
 	log.Printf("headless: %s done after %s (%d commands)", *gameName, time.Since(start).Round(time.Millisecond), h.handled)
+}
+
+// writeCrash writes the bundle for a panic that reached a command. It is a
+// function rather than a closure so a test can call it with a fake world and a
+// temporary directory: "the report is written" is a claim that should be
+// checkable without inducing a crash in a real game.
+func writeCrash(dir, game string, req headless.Request, err error, w headless.World) (string, error) {
+	return crash.Write(crash.Bundle{
+		Dir:      dir,
+		Game:     game,
+		Err:      err,
+		Note:     "headless host: " + req.Cmd,
+		Commands: tailRequests(),
+		Scene:    sceneOf(w),
+		Frame:    framePNG(w),
+	})
+}
+
+// recent is the last few requests, so a crash bundle can say what the run was
+// doing instead of only where it died. The session's logger writes text; this
+// keeps the requests themselves.
+var recent struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+const recentMax = 32
+
+func remember(req headless.Request) {
+	b, err := json.Marshal(req)
+	if err != nil {
+		return
+	}
+	recent.mu.Lock()
+	defer recent.mu.Unlock()
+	recent.lines = append(recent.lines, string(b))
+	if len(recent.lines) > recentMax {
+		recent.lines = recent.lines[len(recent.lines)-recentMax:]
+	}
+}
+
+func tailRequests() []string {
+	recent.mu.Lock()
+	defer recent.mu.Unlock()
+	return append([]string(nil), recent.lines...)
+}
+
+// sceneOf describes the world, with its own recover: a world that panics while
+// being described must not take the report with it.
+func sceneOf(w headless.World) (out any) {
+	defer func() {
+		if recover() != nil {
+			out = nil
+		}
+	}()
+	s, err := w.Snapshot()
+	if err != nil {
+		return map[string]string{"error": err.Error()}
+	}
+	return s
+}
+
+// framePNG is the last painted frame, when the world can produce one.
+func framePNG(w headless.World) []byte {
+	img, err := w.Frame()
+	if err != nil || img == nil {
+		return nil
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil
+	}
+	return buf.Bytes()
 }
 
 // job is one line from stdin: either a parsed request or the reason it did not
@@ -187,6 +280,7 @@ func (h *host) run(j job) (headless.Reply, bool) {
 	if j.bad != "" {
 		return headless.Reply{OK: false, Error: j.bad}, false
 	}
+	remember(j.req)
 	return h.sess.Do(j.req)
 }
 
