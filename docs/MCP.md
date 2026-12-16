@@ -194,8 +194,13 @@ output honest without a reflection layer.
 `fox_frame` and `fox_scene` shell out to:
 
 ```bash
-FOX_CAPTURE=<tmpdir> FOX_CAPTURE_FRAME=<n> go run ./examples/topdown
+FOX_CAPTURE=<tmpdir> FOX_CAPTURE_FRAME=<n> FOX_AUTO=run go run ./examples/topdown
 ```
+
+`FOX_AUTO` drives the fox without a keyboard: `walk` only walks (a frame that
+proves the wall stops it), `run` walks and shoots (a frame that proves contact
+events destroy crates). The demo defaults to no driver at all, so a human running
+`make run` still plays it by hand.
 
 The demo writes `<tmpdir>/frame.png` and `<tmpdir>/scene.json` and exits. Both
 files together are the contract between `examples/topdown/capture.go` and
@@ -210,11 +215,13 @@ camera{pos,zoom,view}
 renderer{queued,drawn,culled}
 stats{fps,fixedMs,updateMs,drawMs,presentMs,steps}
 clock{alpha,elapsed}
-world{player,crates,hits}
+world{player,crates,hits,entities,bodies,bullets,contacts,destroyed}
 sprites[]{name,layer,sortY,pos,bounds,culled}
 ```
 
-Renaming any of those keys is a breaking change to the tools' output.
+Renaming any of those keys is a breaking change to the tools' output. Adding is
+not: `world.entities`, `bodies`, `bullets`, `contacts` and `destroyed` arrived in
+phase 3, and `sceneFile` on the server side ignores what it does not use.
 
 Two behaviours in that pipeline are deliberate:
 

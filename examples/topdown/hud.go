@@ -64,9 +64,11 @@ func (h *hud) Draw(c *engine.Ctx, dst *ebiten.Image) {
 		clr color.Color
 	}{
 		{fmt.Sprintf("精灵 %d   绘制 %d   剔除 %d", h.rd.Queued, h.rd.Drawn, h.rd.Culled), colText},
-		{fmt.Sprintf("相机 %d,%d   缩放 %gx   撞墙 %d 次",
-			int(h.cam.Pos.X), int(h.cam.Pos.Y), h.cam.ZoomOrOne(), h.game.hits), colText},
-		{"WASD 移动 / F1 帧面板 / F2 线框", colAccent},
+		{fmt.Sprintf("实体 %d   碰撞体 %d   子弹 %d   接触 %d",
+			h.game.world.Len(), h.game.space.Len(), h.game.bulletsN, h.game.contacts), colText},
+		{fmt.Sprintf("箱 %d   击碎 %d   撞墙 %d   输入 %s",
+			h.game.cratesN, h.game.shots, h.game.hits, h.game.in.Device()), colText},
+		{"WASD 移动 / 空格射击 / F1 帧面板 / F2 线框", colAccent},
 	}
 
 	// Size the panel to the text instead of guessing a width: a longer reading

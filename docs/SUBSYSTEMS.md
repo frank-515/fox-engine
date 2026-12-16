@@ -1,0 +1,165 @@
+# 子系统手册：ECS / 输入 / 物理（P3）
+
+三个包都是**可选**的：不构造就不用，构造了也只通过 `pkg/core` 打交道。它们互不 import
+（`internal/archtest/layering_test.go` 守着这条线），游戏负责把它们串起来。
+
+| 包 | 一句话 | 依赖 |
+| --- | --- | --- |
+| `pkg/ecs` | donburi 的薄包装：延迟销毁 + 三个约定组件 | core、donburi |
+| `pkg/input` | 动作映射（action mapping）：给动作名绑键，自动切键鼠/手柄 | core、ebiten |
+| `pkg/physics` | 轴对齐 AABB 空间：六层 + Sensor 通道、Enter/Stay/Exit | core |
+
+---
+
+## 一、ECS（`pkg/ecs`）
+
+### 为什么是包装而不是又一层框架
+
+donburi 已经给了世界、实体、组件、查询。缺的只有游戏天天要用的三件小事，所以只补这三件：
+
+1. **延迟销毁**。`Destroy` 只记账，`Flush` 在帧末真正移除。这样一步之内遍历实体、销毁实体
+   不会打断遍历，也不用写「收集完再删」的样板。
+2. **约定组件**。`Position`、`Velocity`、`Name` 各一个，配 `CTPosition`/`CTVelo`/`CTName`
+   包级组件类型。组件身份必须全局唯一（donburi 按身份查找），所以类型由引擎提供，游戏不要再
+   造一个同名同结构的。
+3. **助手**。`Pos/SetPos/Vel/NameOf`，省掉 `donburi.Get[T](e, CT).Field` 那一串。
+
+### 用法
+
+```go
+w := ecs.New()
+
+e := w.Spawn(ecs.CTPosition, ecs.CTName, CTSprite)
+ecs.SetPos(e, core.V(100, 80))
+donburi.Get[ecs.Name](e, ecs.CTName).Value = "crate"
+
+ecs.Each(w.World, func(e *donburi.Entry) {
+    // 每个同时拥有 Position 和 Sprite 的实体
+}, ecs.CTPosition, CTSprite)
+
+w.Destroy(e)   // 只是记账
+w.Flush()      // 帧末真正移除（FixedUpdate 最后一行）
+```
+
+- `Position` 的语义由游戏定义。示例里它是精灵左上角，因为渲染器的 `Pos` 和物理矩形都用左上角。
+- 游戏自己的组件（示例里的 `Sprite`、`Collider`、`Prev`）留在游戏里。引擎不预设玩法的形状。
+- `Query`/`Each` 是 `filter.Contains` 的薄包装，需要更复杂的过滤就直接用 donburi 的
+  `donburi.NewQuery(filter.And(...))`。
+
+---
+
+## 二、输入（`pkg/input`）
+
+### 动作，不是按键
+
+游戏代码问的是「开火按了吗」，不是「空格按了吗」。这样键盘、手柄、以后的任意设备都只是
+绑定的来源。
+
+```go
+in := input.New()
+in.Bind(actUp, ebiten.KeyW, ebiten.KeyUp)      // 一个动作可以绑多个键
+in.BindButtons(actFire, ebiten.GamepadButton0) // 也可以绑手柄按钮
+
+// 每帧（或每个固定步）先采样一次
+in.Update()
+
+v := in.Vector(actUp, actDown, actLeft, actRight) // 摇杆优先，Y 已翻转成屏幕坐标
+if in.JustPressed(actFire) { ... }
+dev := in.Device() // Keyboard 或 Gamepad，随最后一次输入自动切换
+```
+
+### 三个设计点
+
+- **`Source` 是可注入的接口**（`KeyPressed`/`ButtonPressed`/`Axis`/`Gamepads`）。生产用
+  `ebitenSource`，测试用 fake 驱动：整个输入模块 6 个测试都不需要开窗口。
+- **自动切换设备**：有按键按下就切键盘；扳机按下或摇杆越死区就切手柄。它只在 HUD 显示和
+  「要不要画手柄提示」这类地方有用，逻辑本身不区分设备。
+- **死区 `DeadZone = 0.2`**，摇杆优先于按键：手柄玩家不会因为摇杆漂移而和键盘打架。
+
+---
+
+## 三、物理（`pkg/physics`）
+
+### 它是什么，不是什么
+
+**是**：轴对齐矩形（AABB）的移动解算 + 接触报告。够做俯视、横版、平台跳跃的绝大多数需求。
+
+**不是**：刚体模拟器。没有旋转、没有冲量堆叠、没有关节、没有连续碰撞检测。这些是 box2d
+的事，等选型定了以后以**适配器**的方式接进同一套 `Space` 方法之后（见 ADR-0003）。
+
+### 六层 + 一个独立 Sensor 通道
+
+| 层 | 用途 |
+| --- | --- |
+| `Solid` | 墙、箱子、地形 |
+| `Player` | 玩家 |
+| `Enemy` | 敌人 |
+| `Bullet` | 子弹、投射物 |
+| `Pickup` | 拾取物 |
+| `Debris` | 碎片、纯装饰物理 |
+| `Sensor` | 触发区（不挡路，只报告） |
+
+判定规则两条：
+
+1. **配对**：`a.Mask.Has(b.Layer) || b.Mask.Has(a.Layer)`——任一方向命中即交互。写「子弹关心
+   敌人」就够，不用两边都写。
+2. **阻挡**：按**移动方**的 mask 判定。玩家 mask 里有 `Solid` 就被墙挡住；墙的 mask 里有没有
+   玩家不影响阻挡，只影响它能不能收到接触事件。
+
+`Sensor = true` 的身体永不阻挡，但照样进接触列表——这就是触发区和子弹的写法。
+
+### 接触事件
+
+```go
+contacts := space.Step(dt) // FixedUpdate 里，dt 固定
+for _, c := range contacts {
+    if c.Kind != physics.Enter { continue }
+    a, b := space.Body(c.A), space.Body(c.B)
+    // ...
+}
+```
+
+- `Kind` 的零值是 `Exit`，**不是** `Enter`：漏判的代价比误判大。
+- 接触有 `contactEpsilon = 0.05px` 的余量。滑动解算会把身体停在「刚好贴上」的位置，没有余量
+  就永远看不到贴着的那堵墙（这是自写实现的第二个真问题，单测 `TestTouchingWallReportsEnterOnce`
+  钉住了它）。
+- `Body.Data any` 是给游戏挂后门的：示例在里头存 `*donburi.Entry`，于是接触事件能直接定位到实体。
+
+### 移动与步进
+
+```go
+space.Move(id, v.Mul(speed*dt))  // 玩家这类「手动」移动：轴分离滑动，返回实际位移
+space.Step(dt)                   // 积分所有 Vel，然后报告接触
+```
+
+`Step` 只认固定步长。变长 dt 会让同样的输入在不同帧率下走出不同轨迹，插值就是为此存在的。
+
+### 性能
+
+均匀网格（默认 `DefaultCell = 64`）做宽筛，一步之内只重建一次。`resolveAxis` 用「按本步位移
+扩张后的矩形」去取邻居，所以快速子弹不会漏掉它刚穿过的墙。
+
+实测（`TestStepBudgetWithManyBodies`，300 静态体 + 1000 子弹，60 步）：
+
+| 版本 | 每步耗时 |
+| --- | --- |
+| 全扫描 `order` | 23.4 ms |
+| 网格取邻居 | 5.1 ms |
+| 双 map 交换 + 缓冲复用 | **1.16 ms**（预算 4 ms） |
+
+---
+
+## 四、固定步 + 插值
+
+`engine` 的三段式给的是：固定步 `FixedUpdate`（1/60）、变步 `Update`、`Draw`。
+`Ctx.Clock.Alpha` 是「这一步还剩下多少没走完」的比例。
+
+游戏在每个固定步开头把上一帧位置存进 `Prev` 组件，画的时候：
+
+```go
+pos := prev + (cur - prev) * alpha
+```
+
+120Hz 屏上渲染次数是步进的两倍，不插值就会看到同一画面被画两次再跳一下。示例里只有玩家需要
+插值（子弹移动快、体积小，看不出抖动），最后 `math.Round` 到整像素，否则像素画在纹素之间滑动
+会闪。

@@ -4,6 +4,7 @@ go 1.25.2
 
 require (
 	github.com/hajimehoshi/ebiten/v2 v2.10.7
+	github.com/yohamta/donburi v1.15.8
 	golang.org/x/image v0.45.0
 )
 

@@ -4,6 +4,46 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.5.0-physics] - 2026-12-16
+
+第三期：引擎有了实体、有了一致的输入、有了能挡人的物理。示例改成由这三者驱动，验收靠
+`scene.json` 里的数字而不是靠肉眼。
+
+### Added
+- `pkg/ecs`：donburi 的薄包装。延迟销毁（`Destroy` 记账 / `Flush` 帧末移除）、约定的
+  `Position`/`Velocity`/`Name` 组件、`Pos/SetPos/Vel/NameOf` 助手。5 个单测。
+- `pkg/input`：动作映射。一个动作可绑多个键，可绑手柄按钮；`Source` 接口可注入，所以 6 个
+  单测不用开窗口；`Vector()` 摇杆优先、Y 已翻转、死区 0.2；`Device()` 随最后一次输入在
+  键盘/手柄之间自动切换。
+- `pkg/physics`：六层（Solid/Player/Enemy/Bullet/Pickup/Debris）+ 独立 `Sensor` 通道的
+  AABB 空间。`Move` 轴分离滑动，`Step` 积分速度并报告 `Enter/Stay/Exit`，均匀网格宽筛，
+  双 map 交换收集接触。`Body.Data any` 让游戏挂自己的实体指针。13 个单测，含 1300 体性能用例。
+- `docs/SUBSYSTEMS.md`：三个子系统的用法、层表、判定规则、性能数字。
+- `docs/adr/0003-ecs-and-physics.md`：为什么 ECS 只包一层、为什么物理先自写、box2d 怎么接。
+- 示例新增射击：空格/手柄 A 键发射，子弹是 `Sensor`（只报告不挡路），命中即销毁箱子并抛
+  `HitCrate`；撞墙走 `HitWall` 震屏。
+- `FOX_AUTO=walk|run`：无头演示驱动。`walk` 只走（用来证明撞墙停住），`run` 边走边打
+  （用来证明接触销毁）。抓帧不再需要有人按键。
+- `scene.json` 的 `world` 段增量字段：`entities`、`bodies`、`bullets`、`contacts`、
+  `destroyed`。只加不改，旧客户端照常能解。
+- `Space.Each`：调试线框和工具遍历身体用，玩法应该读接触列表。
+
+### Changed
+- `examples/topdown` 从「手写 struct 管箱子」改成实体：箱子/苔藓/狐狸/子弹都是 ECS 实体，
+  位置以物理为准，`FixedUpdate` 末尾 `Flush`。
+- 示例的移动改成 `input.Vector`，键位从 `main.go` 里的绑定读，不再是 `ebiten.IsKeyPressed`
+  散落在 gameplay 里。
+- 抓帧前把两张展示箱挪开出生点一个身位：实体压在实体里会被第一步解算弹出去，看起来像 bug。
+
+### Fixed
+- **接触需要余量**：滑动解算把身体停在「刚好贴着」墙的位置，严格重叠判定永远看不到这堵墙，
+  `Enter` 一次都不来。加 `contactEpsilon = 0.05px` 后，贴上算 `Enter`、贴着算 `Stay`。
+  单测 `TestTouchingWallReportsEnterOnce` 钉住。
+- **接触收集的性能**：首版 23.4ms/step（对全场 `order` 全扫描）。改成按位移扩张后的矩形从网格
+  取邻居（5.1ms），再改成双 map 交换 + 复用缓冲，1.16ms/step。
+- `pkg/ecs` 里 `Position` 的注释写着「锚点是精灵底部中心」，而渲染器和物理都用左上角。改成
+  「锚点语义由游戏定义，示例用左上角」。
+
 ## [v0.4.0-toolkit] - 2026-12-16
 
 The bridge grows from ten tools to nineteen and gains an extension story, so the

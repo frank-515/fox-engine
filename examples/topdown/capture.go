@@ -122,6 +122,13 @@ type sceneDump struct {
 		Player [2]float64 `json:"player"`
 		Crates int        `json:"crates"`
 		Hits   int        `json:"hits"`
+		// Added in phase 3. Extra fields are additive on purpose: the MCP
+		// server decodes a subset and must keep working across engine phases.
+		Entities  int `json:"entities"`
+		Bodies    int `json:"bodies"`
+		Bullets   int `json:"bullets"`
+		Contacts  int `json:"contacts"`
+		Destroyed int `json:"destroyed"`
 	} `json:"world"`
 	Sprites []render.SpriteInfo `json:"sprites"`
 }
@@ -147,9 +154,15 @@ func (c *capture) writeScene(ctx *engine.Ctx) error {
 	d.Clock.Alpha = ctx.Clock.Alpha
 	d.Clock.Elapsed = ctx.Clock.Elapsed
 
-	d.World.Player = [2]float64{c.world.px, c.world.py}
-	d.World.Crates = len(c.world.crates)
+	p := c.world.playerPos()
+	d.World.Player = [2]float64{p.X, p.Y}
+	d.World.Crates = c.world.cratesN
 	d.World.Hits = c.world.hits
+	d.World.Entities = c.world.world.Len()
+	d.World.Bodies = c.world.space.Len()
+	d.World.Bullets = c.world.bulletsN
+	d.World.Contacts = c.world.contacts
+	d.World.Destroyed = c.world.shots
 	d.Sprites = c.rd.Snapshot()
 
 	data, err := json.MarshalIndent(d, "", "  ")

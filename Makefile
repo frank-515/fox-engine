@@ -38,9 +38,14 @@ race: ## Run the full test suite with the race detector
 	$(GO) test -race ./...
 
 .PHONY: shot
-shot: ## Render one frame + scene dump to dist/capture/ (no window interaction)
+shot: ## Render one frame + scene dump to dist/capture/ (walks and shoots, no input)
 	rm -rf dist/capture
-	FOX_CAPTURE=dist/capture FOX_CAPTURE_FRAME=45 $(GO) run $(EXAMPLE)
+	FOX_CAPTURE=dist/capture FOX_CAPTURE_FRAME=70 FOX_AUTO=run $(GO) run $(EXAMPLE)
+
+.PHONY: shot-wall
+shot-wall: ## Render a frame where the fox is stopped by a crate (walk only)
+	rm -rf dist/capture-wall
+	FOX_CAPTURE=dist/capture-wall FOX_CAPTURE_FRAME=70 FOX_AUTO=walk $(GO) run $(EXAMPLE)
 
 .PHONY: mcp
 mcp: ## Run the MCP server on stdio (see docs/MCP.md)

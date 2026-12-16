@@ -57,6 +57,13 @@ type sceneFile struct {
 		Player [2]float64 `json:"player"`
 		Crates int        `json:"crates"`
 		Hits   int        `json:"hits"`
+		// Phase 3 additions. Decoding is tolerant of absent keys, so an older
+		// demo binary still reads as zeros here instead of failing the call.
+		Entities  int `json:"entities"`
+		Bodies    int `json:"bodies"`
+		Bullets   int `json:"bullets"`
+		Contacts  int `json:"contacts"`
+		Destroyed int `json:"destroyed"`
 	} `json:"world"`
 	Sprites []spriteInfo `json:"sprites"`
 }
@@ -147,6 +154,8 @@ func summarize(sc *sceneFile, limit int) string {
 		sc.Stats.FixedMS, sc.Stats.UpdateMS, sc.Stats.DrawMS, sc.Stats.PresentMS, sc.Stats.FPS)
 	fmt.Fprintf(&b, "world   player (%.0f, %.0f) crates %d wall hits %d\n",
 		sc.World.Player[0], sc.World.Player[1], sc.World.Crates, sc.World.Hits)
+	fmt.Fprintf(&b, "sim     entities %d bodies %d bullets %d contacts %d destroyed %d\n",
+		sc.World.Entities, sc.World.Bodies, sc.World.Bullets, sc.World.Contacts, sc.World.Destroyed)
 
 	shown := 0
 	for _, sp := range sc.Sprites {

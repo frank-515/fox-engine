@@ -61,12 +61,19 @@ wireframe layer, `Esc` quits. Walk into a wall to feel the shake.
 | AI development bridge: MCP server, 19 tools in 8 providers | done, [docs/MCP.md](docs/MCP.md) |
 | Frame capture and inspection: PNG, zoom, colour sampling, scene dump | done, `fox_frame` / `fox_zoom` / `fox_pixels` / `fox_scene` |
 | Extending the bridge: `Provider` in Go, `mcp/tasks.json` for commands | done |
-| ECS, physics, assets, UI, audio | phase 3 onward |
+| ECS over donburi: deferred destroy, `Position`/`Velocity`/`Name`, `Flush` at frame end | done, [docs/SUBSYSTEMS.md](docs/SUBSYSTEMS.md) |
+| Input: actions mapped to keys **and** pad buttons, injectable source, device auto-switch | done |
+| Physics: six layers + Sensor channel, axis-separated sliding, `Enter/Stay/Exit` contacts, 1.16 ms/step at 1300 bodies | done ([ADR-0003](docs/adr/0003-ecs-and-physics.md)) |
+| Assets, UI, audio | phase 4 onward |
 
 ## Design in one screen
 
-- **ECS** via [donburi](https://github.com/yohamta/donburi) — arrives in phase 3,
-  with input and physics; the renderer does not wait for it (ADR-0002)
+- **ECS** via [donburi](https://github.com/yohamta/donburi), wrapped in `pkg/ecs`
+  only as far as deferred destruction and three agreed components — the renderer
+  still does not depend on it (ADR-0002, ADR-0003)
+- **Physics** is an AABB space with six layers, not a rigid-body engine; box2d is
+  meant to slot in behind the same `Space` methods once the port is chosen
+  (ADR-0003)
 - **Three-phase loop**: `Update` / `FixedUpdate` (fixed 60 Hz) / `Render` (with alpha interpolation), see [ADR-0001](docs/adr/0001-three-phase-loop.md)
 - **Modular**: every subsystem implements `Init` / `Update` / `FixedUpdate` / `Draw` as needed and registers itself
 - **Layered dependencies**, enforced twice: `internal/archtest` (`go test`) and `.golangci.yml` (depguard)
@@ -79,7 +86,8 @@ wireframe layer, `Esc` quits. Walk into a wall to feel the shake.
 | --- | --- |
 | [PLAN.md](PLAN.md) | Roadmap, architecture, milestones, dependency list |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Every locked-in decision and why |
-| [docs/adr/](docs/adr/) | Architecture decision records: [three-phase loop](docs/adr/0001-three-phase-loop.md), [draw queue](docs/adr/0002-immediate-mode-draw-queue.md) |
+| [docs/adr/](docs/adr/) | Architecture decision records: [three-phase loop](docs/adr/0001-three-phase-loop.md), [draw queue](docs/adr/0002-immediate-mode-draw-queue.md), [ECS and physics](docs/adr/0003-ecs-and-physics.md) |
+| [docs/SUBSYSTEMS.md](docs/SUBSYSTEMS.md) | ECS, input and physics: APIs, layers, contact rules, measured numbers |
 | [docs/MCP.md](docs/MCP.md) | The MCP bridge: tools, security model, capture contract |
 
 ## Requirements
