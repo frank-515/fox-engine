@@ -1,0 +1,18 @@
+# build output
+/dist/
+/bin/
+*.exe
+*.app
+
+# generated asset packages
+*.pak
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# test output
+*.out
+coverage.html
