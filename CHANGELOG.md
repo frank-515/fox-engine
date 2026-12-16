@@ -4,6 +4,21 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第二十六期：**脚本 VM**。`pkg/vm` 从零：源码 → 字节码（26 条指令的闭集）、逐帧燃料上限、
+反汇编、逐指令 trace、带源码行的错误。17 个测试，含"无限循环只花一帧"与"短路不执行右侧"。
+
+### Added
+- `pkg/vm`（新包）：`Compile(src, hosts)` → `*Prog`；`New(prog, Options)` → `*Machine`；
+  `Run()` 返回 `Yielded`/`Halted`/`OutOfFuel`/`Failed`；`Global`/`SetGlobal`/`Steps`/`PC`/`Depth`。
+- 语言：`let`、赋值、`if`/`else if`/`else`、`while`、`yield`、`return`、宿主调用；表达式
+  覆盖 `|| && == != < <= > >= + - * / %`、一元 `-`/`!`、括号、字符串拼接。
+- 纪律：`Prog.Validate()` 在运行前查跳转越界、常量/全局越界、栈下溢、宿主 arity；
+  `Disasm()` 反汇编带源码行；`Options.Trace` 逐指令钩子；`MaxStack=64`、`DefaultFuel=20000`。
+- 17 个测试：算术与优先级、if/else-if、短路（数宿主调用次数）、while + yield 的帧数、
+  宿主调用与返回值、全局量与游戏共享、运行时错误带行号、类型错误不静默、重复 `let` 报错、
+  无限循环只花一帧、五个编译错误各带行号、arity 编译期检查、缺宿主在 New 报错、
+  手搓坏程序被 Validate 拒、两次编译逐字节相同、trace 步数与机器一致、反汇编含源码行。
+
 第二十五期：**阴影、法线贴图、后处理**。`pkg/gfx3d` 从"环境光 + 方向光 + 点光"补上一张
 主光深度图（3×3 PCF）、切线空间法线贴图、以及整帧纯函数后处理（暗角/泛光/对比度/饱和度/抖动）。
 顺带修掉两个真缺陷：深度图取样少翻一次 y（整片地板半亮半暗）、共边三角形之间的发丝缝。

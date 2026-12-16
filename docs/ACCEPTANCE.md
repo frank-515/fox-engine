@@ -1233,3 +1233,42 @@ make check                                # fmt/vet/arch/test/doccheck/democheck
 | 墙的正中间漏一个黑像素（共边三角形缝隙） | 两条边从相反方向计算，浮点误差让该像素被两个三角形同时判为外侧 | 边测试留 1e-9 slack（D-303） |
 | 贴了法线贴图毫无变化 | 测试里把光方向写在了墙面所在的平面内（`n·l = 0`），只剩环境光 | 光要有朝向相机的分量；测试改成"两个反向倾斜里必有一亮一暗" |
 
+
+## ㉚ P25：脚本 VM（`pkg/vm`）
+
+### 它保证什么
+
+- 同一份源码编译两次得到逐字节相同的程序；同一份程序跑两次得到同样的全局量。
+- 一个永不 `yield` 的脚本只花掉一帧的燃料（默认 2 万条指令），不会挂住进程。
+- 每条运行时错误都带源码行；每个语法错误都是 `*SyntaxError` 并带行号。
+- 脚本能做的副作用只有宿主函数：没有宿主名单之外的出口。
+
+### 它不保证什么（写在这里，免得下次当 bug 修）
+
+- 没有函数、闭包、数组/表、`break`/`continue`、模块与字符串库；`yield` 是唯一的并发原语。
+- 没有垃圾回收问题（值都是定长结构），但也没有引用类型：字符串拼接会分配。
+- 燃料用尽时脚本停在中途，逻辑只推进了一半；要不要原子性由 `yield` 的位置决定。
+- 本期没有任何示例使用它：示例在本期被删除，VM 目前只有测试在用。
+
+### 复跑
+
+```sh
+cd /Users/frank515/Desktop/fox-engine
+export CGO_ENABLED=0
+go test ./pkg/vm -count=1 -v      # 17 个测试
+go test ./pkg/vm -run TestEndlessLoopGivesTheFrameBack -count=1 -v   # 无限循环只花一帧
+```
+
+对着输出看四件事：
+
+1. `TestWhileAndYield`：`while` 里 `yield` 的脚本正好 6 次 `Run` 走完（5 次自增 + 收尾）。
+2. `TestEndlessLoopGivesTheFrameBack`：`while (true)` 在 `Fuel=500` 下返回 `OutOfFuel`，`Steps()==500`，且 `Done()` 仍为假。
+3. `TestRuntimeErrorsCarryTheLine`：`a / 0` 的报错里同时有 `line 2` 和 `division by zero`。
+4. `TestValidateRejectsHandBuiltJunk`：手搓的坏程序（跳出去、常量越界、栈下溢、arity 不符）在运行前就被拒。
+
+### 这一期被自己的测试抓到的错
+
+| 现象 | 真因 | 修法 |
+| --- | --- | --- |
+| `&&` / `||` 的代码生成一开始是"先算两边再合并" | 那样 `false && boom()` 会 boom，短路在语言里不存在 | 改成跳转式短路，并加 `TestShortCircuit` 数宿主调用次数（D-307） |
+| `-7 % 3` 得到 `-1` | 用 `int64` 截断实现取余，负数符号跟着被除数走 | 改用 `math.Mod` 再按除数符号校正，负数也符合直觉 |
