@@ -44,6 +44,16 @@ type Font struct {
 	face *etext.GoTextFace
 }
 
+// Face returns the underlying text/v2 face. Widget toolkits (ebitenui) and any
+// code that draws with Ebiten's own text package need this; it keeps the two
+// worlds on one font so the HUD and a menu never look like different games.
+func (f *Font) Face() etext.Face {
+	if f == nil || f.face == nil {
+		return nil
+	}
+	return f.face
+}
+
 // LoadFile reads a font from disk and sizes it.
 func LoadFile(path string, size float64) (*Font, error) {
 	data, err := os.ReadFile(path)

@@ -36,10 +36,11 @@ type capture struct {
 	rd    *render.Renderer
 	cam   *camera.Camera
 	world *game
+	menu  *menuModule
 }
 
 // newCapture returns nil when capturing is not requested.
-func newCapture(rd *render.Renderer, cam *camera.Camera, g *game) *capture {
+func newCapture(rd *render.Renderer, cam *camera.Camera, g *game, menu *menuModule) *capture {
 	dir := os.Getenv("FOX_CAPTURE")
 	if dir == "" {
 		return nil
@@ -58,6 +59,7 @@ func newCapture(rd *render.Renderer, cam *camera.Camera, g *game) *capture {
 		rd:    rd,
 		cam:   cam,
 		world: g,
+		menu:  menu,
 	}
 }
 
@@ -195,6 +197,7 @@ type sceneDump struct {
 		HitstopMs float64 `json:"hitstopMs"`
 		Deaths    int     `json:"deaths"`
 		Audio     string  `json:"audio"`
+		UI        string  `json:"ui"`
 	} `json:"world"`
 	Sprites []render.SpriteInfo `json:"sprites"`
 }
@@ -237,6 +240,11 @@ func (c *capture) writeScene(ctx *engine.Ctx) error {
 	d.World.HitstopMs = c.world.hitstop.Left() * 1000
 	d.World.Deaths = c.world.deaths
 	d.World.Audio = audioLine(c.world)
+	if c.menu != nil {
+		d.World.UI = c.menu.menuLine()
+	} else {
+		d.World.UI = "none"
+	}
 	d.Sprites = c.rd.Snapshot()
 
 	data, err := json.MarshalIndent(d, "", "  ")

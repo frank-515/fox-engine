@@ -223,7 +223,15 @@ fox-engine/
 | **P7** 等距视角 | 第 4 种视角 | 等距相机、菱形瓦片、深度键（depth key）、格子↔屏幕互转 | 手写一张 LDtk 等距图能跑，点哪格准 | 4 天 |
 | **P8** 自由相机与伪 3D | 第 5、6 种 | 自由相机（任意旋转缩放）、`examples/raycast` 单列渲染示例 | 转 90° 视角排序不乱；射线示例能走动和打枪 | 4 天 |
 
-进度：**P1 ✅ `v0.1.0-skeleton`** · **P2 ✅ `v0.2.0-render`** · **P2.5 ✅ `v0.3.0-mcp`（AI 开发桥，非引擎功能）** · **P2.6 ✅ `v0.4.0-toolkit`（工具扩到 19 个 + 扩展接口）** · **P3 ✅ `v0.5.0-physics`** · **P4 ✅ `v0.6.0-assets`** · **P4.1 ✅ `v0.6.1-assets`（走查补丁）** · **P5 ✅ `v0.7.0-gameplay`** · P6 起未开始。
+进度：**P1 ✅ `v0.1.0-skeleton`** · **P2 ✅ `v0.2.0-render`** · **P2.5 ✅ `v0.3.0-mcp`（AI 开发桥，非引擎功能）** · **P2.6 ✅ `v0.4.0-toolkit`（工具扩到 19 个 + 扩展接口）** · **P3 ✅ `v0.5.0-physics`** · **P4 ✅ `v0.6.0-assets`** · **P4.1 ✅ `v0.6.1-assets`（走查补丁）** · **P5 ✅ `v0.7.0-gameplay`** · **P5.5 ✅ `v0.8.0-ecosystem`（依赖盘点 + 四块集成）** · P6 起未开始。
+
+P5.5 落地时的范围：用户要求「把很多别的引擎都有的补上」，所以这一轮只做**依赖与集成**，不开新玩法。
+四个包按「只做一层」的原则接：`pkg/audio` 加按魔数嗅探的 ogg/mp3 解码（示例 BGM 705KB→35KB）、
+`pkg/assets` 加 fsnotify 监听（实测写入→重载 61ms，`.pak` 退回轮询）、`pkg/ui` 包 ebitenui
+（主题从游戏字体长出来，示例 F3 暂停菜单）、`pkg/tilemap` 包 go-tiled（`.tmx` → 纯数据 + 剔除渲染，
+10 个单测）。舰队的账本写在 `docs/DEPENDENCIES.md`：8 个直接依赖逐行交代，8 个被拒候选也逐行交代。
+两处刻意不做：① 示例不接地图地面，留给 P6 的横版（那时地图才是非它不可）；② box2d 继续留在门外，
+`go mod tidy` 已把它移出 `go.mod`。
 
 P5 落地时的范围裁决：**只做引擎零件，不做玩法系统**。四个验收点（顿帧+飘字 / 血量归零走事件 /
 BGM 渐弱）由五个纯逻辑包 `prefab`、`attr`、`particles`、`feedback`、`audio` 提供，示例只负责接线。
@@ -265,11 +273,15 @@ Go 1.25.2 已装好；Ebiten v2.10.7 要求 Go ≥ 1.25.0，**刚好够，不用
 | --- | --- | --- | --- |
 | `github.com/hajimehoshi/ebiten/v2` | v2.10.7 | 窗口、绘制、输入、音频底座 | ✅ 必需 |
 | `github.com/yohamta/donburi` | v1.15.8 | ECS，零依赖，自带 events/transform | ✅ 你已选 |
-| `github.com/oliverbestmann/box2d-go` | v0.1.1 | Box2D v3 的纯 Go 移植 | ⚠️ 见下方说明 |
-| `github.com/solarlune/ldtkgo` | latest | LDtk 解析 | ⚠️ 见下方说明 |
-| `github.com/ebitenui/ebitenui` | v0.7.3 | UI 控件 | ✅ 你已选 |
-| ogg/vorbis、mp3 解码 | — | Ebiten 自带子包，**不用额外装** | ✅ |
-| `github.com/fsnotify/fsnotify` | — | 热重载文件监听 | ❓ 见下方问题 2 |
+| `github.com/oliverbestmann/box2d-go` | v0.1.1 | Box2D v3 的纯 Go 移植 | ⏸ 选型保留，未 import（D-132） |
+| `github.com/ebitenui/ebitenui` | v0.7.3 | UI 控件 | ✅ 已接入 `pkg/ui` |
+| `github.com/lafriks/go-tiled` | v0.15.0 | Tiled `.tmx` 解析（替代 ldtkgo：你选了 Tiled 路线） | ✅ 已接入 `pkg/tilemap` |
+| `github.com/hajimehoshi/go-mp3` | v0.3.4 | 解 MP3 | ✅ 已接入 `pkg/audio` |
+| `github.com/jfreymuth/oggvorbis` | v1.0.6 | 解 OGG Vorbis | ✅ 已接入 `pkg/audio` |
+| `github.com/fsnotify/fsnotify` | v1.10.1 | 热重载文件监听 | ✅ 已接入 `pkg/assets` |
+| `github.com/solarlune/ldtkgo` | — | LDtk 解析 | ❌ 不引（Tiled 路线，两种格式没收益） |
+
+完整账本（含被拒候选与理由）：[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md)。
 
 **两条要你知道的核查结果**
 

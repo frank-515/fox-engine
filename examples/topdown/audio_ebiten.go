@@ -11,8 +11,9 @@ import (
 )
 
 // audioRate is the sample rate of the whole game. Ebiten's audio context is
-// fixed at creation, so the engine-side rule is simple: every clip must be 16-bit
-// mono at this rate, and the loader says so by failing loudly.
+// fixed at creation, so the rule is: every clip must be 16-bit PCM at this rate.
+// Mono and stereo are both accepted; mono is widened once when the voice is made,
+// because the context always plays stereo frames.
 const audioRate = 44100
 
 // ebitenAudio is the device backend for pkg/audio. It is the only file in the
@@ -29,10 +30,25 @@ func (b *ebitenAudio) NewVoice(pcm *fxa.PCM) (fxa.Voice, error) {
 	if pcm == nil || len(pcm.Data) == 0 {
 		return nil, fmt.Errorf("audio: empty clip")
 	}
-	if pcm.Rate != audioRate || pcm.Channels != 1 {
-		return nil, fmt.Errorf("audio: clip is %dHz/%dch, want %dHz mono", pcm.Rate, pcm.Channels, audioRate)
+	if pcm.Rate != audioRate || (pcm.Channels != 1 && pcm.Channels != 2) {
+		return nil, fmt.Errorf("audio: clip is %dHz/%dch, want %dHz mono or stereo", pcm.Rate, pcm.Channels, audioRate)
 	}
-	return &ebitenVoice{ctx: b.ctx, pcm: pcm, vol: 1}, nil
+	data := pcm.Data
+	if pcm.Channels == 1 {
+		data = widenToStereo(pcm.Data)
+	}
+	return &ebitenVoice{ctx: b.ctx, data: data, vol: 1}, nil
+}
+
+// widenToStereo duplicates each mono frame. The mixer never sees this: PCM keeps
+// the file's channel count, and only the device adapter knows the context is
+// stereo.
+func widenToStereo(mono []byte) []byte {
+	out := make([]byte, 0, len(mono)*2)
+	for i := 0; i+1 < len(mono); i += 2 {
+		out = append(out, mono[i], mono[i+1], mono[i], mono[i+1])
+	}
+	return out
 }
 
 // ebitenVoice defers player creation to Play: looping changes which reader the
@@ -40,7 +56,7 @@ func (b *ebitenAudio) NewVoice(pcm *fxa.PCM) (fxa.Voice, error) {
 // the loop flag after NewVoice.
 type ebitenVoice struct {
 	ctx     *ebaudio.Context
-	pcm     *fxa.PCM
+	data    []byte // 16-bit stereo frames, ready for the context
 	p       *ebaudio.Player
 	loop    bool
 	vol     float64
@@ -58,11 +74,11 @@ func (v *ebitenVoice) SetVolume(x float64) {
 
 func (v *ebitenVoice) Play() {
 	if v.p == nil {
-		var src io.Reader = bytes.NewReader(v.pcm.Data)
+		var src io.Reader = bytes.NewReader(v.data)
 		if v.loop {
 			// InfiniteLoop needs the byte length of one pass, not of the whole
 			// stream: it rewinds the reader itself.
-			src = ebaudio.NewInfiniteLoop(bytes.NewReader(v.pcm.Data), int64(len(v.pcm.Data)))
+			src = ebaudio.NewInfiniteLoop(bytes.NewReader(v.data), int64(len(v.data)))
 		}
 		p, err := v.ctx.NewPlayer(src)
 		if err != nil {

@@ -81,6 +81,15 @@
         "shot-fx"
       ],
       "timeoutSeconds": 120
+    },
+    {
+      "name": "shot-menu",
+      "description": "Render a frame with the F3 pause menu open, so a reviewer can see the UI layer.",
+      "command": [
+        "make",
+        "shot-menu"
+      ],
+      "timeoutSeconds": 120
     }
   ]
 }

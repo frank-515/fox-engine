@@ -74,14 +74,17 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | ECS over donburi: deferred destroy, `Position`/`Velocity`/`Name`, `Flush` at frame end | done, [docs/SUBSYSTEMS.md](docs/SUBSYSTEMS.md) |
 | Input: actions mapped to keys **and** pad buttons, injectable source, device auto-switch | done |
 | Physics: six layers + Sensor channel, axis-separated sliding, `Enter/Stay/Exit` contacts, 1.16 ms/step at 1300 bodies | done ([ADR-0003](docs/adr/0003-ecs-and-physics.md)) |
-| Assets: `manifest.json`, scene load/unload with refcounts, hot reload by mtime polling | done, [docs/ASSETS.md](docs/ASSETS.md) |
+| Assets: `manifest.json`, scene load/unload with refcounts, hot reload by fsnotify (61 ms) with mtime polling as fallback | done, [docs/ASSETS.md](docs/ASSETS.md) |
 | Atlas packer (`internal/atlasgen`) and `.pak` container with SHA-256 checksums (`pkg/pak`) | done |
 | Prefabs: code builder + JSON number overrides, reloadable at runtime | done, [docs/GAMEPLAY.md](docs/GAMEPLAY.md) |
 | Attributes: named numbers with change subscriptions (death is an event, not an `if`) | done |
 | Particles: deterministic pool, framerate-independent drag, drops oldest when full | done |
 | Impact: hitstop, white flash, camera shake, floating damage numbers | done ([ADR-0005](docs/adr/0005-gameplay-feedback.md)) |
-| Audio: WAV decode, named clips, BGM cross-fade, mute, `nil` backend for headless runs | done |
-| UI (ebitenui) and box2d physics adapter | next phases |
+| Audio: WAV/OGG/MP3 decoded by content sniffing, named clips, BGM cross-fade, mute, `nil` backend for headless runs | done |
+| UI: ebitenui wrapper, theme from the game's own font, centred menus with keyboard + mouse | done ([ADR-0006](docs/adr/0006-ecosystem.md)) |
+| Tilemaps: Tiled `.tmx` → plain data, culled renderer, flip flags, object layers | done, package + tests (first game use lands with the platformer) |
+| Dependency audit with a written ledger of what is in and what is out | done, [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) |
+| box2d physics adapter (`oliverbestmann/box2d-go`, chosen, not wired) | next, own phase |
 
 ## Design in one screen
 
@@ -93,7 +96,9 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
   `Space` methods (ADR-0003)
 - **Three-phase loop**: `Update` / `FixedUpdate` (fixed 60 Hz) / `Render` (with alpha interpolation), see [ADR-0001](docs/adr/0001-three-phase-loop.md)
 - **Modular**: every subsystem implements `Init` / `Update` / `FixedUpdate` / `Draw` as needed and registers itself
-- **Layered dependencies**, enforced twice: `internal/archtest` (`go test`) and `.golangci.yml` (depguard)
+- **Layered dependencies**, enforced twice: `internal/archtest` (`go test`) and `.golangci.yml` (depguard);
+  a toolkit is always wrapped, so its types stop at the package boundary (`pkg/ui`, `pkg/tilemap`, `pkg/audio`)
+- **Eight direct dependencies**, each written down in [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) before it was added
 - **Camera-level projections**: top-down, side and single-screen share one orthographic
   camera; isometric, free and raycast views are adapters, not core branches
 
@@ -103,10 +108,11 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | --- | --- |
 | [PLAN.md](PLAN.md) | Roadmap, architecture, milestones, dependency list |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Every locked-in decision and why |
-| [docs/adr/](docs/adr/) | Architecture decision records: [three-phase loop](docs/adr/0001-three-phase-loop.md), [draw queue](docs/adr/0002-immediate-mode-draw-queue.md), [ECS and physics](docs/adr/0003-ecs-and-physics.md), [assets](docs/adr/0004-asset-pipeline.md), [gameplay and impact](docs/adr/0005-gameplay-feedback.md) |
+| [docs/adr/](docs/adr/) | Architecture decision records: [three-phase loop](docs/adr/0001-three-phase-loop.md), [draw queue](docs/adr/0002-immediate-mode-draw-queue.md), [ECS and physics](docs/adr/0003-ecs-and-physics.md), [assets](docs/adr/0004-asset-pipeline.md), [gameplay and impact](docs/adr/0005-gameplay-feedback.md), [ecosystem and dependencies](docs/adr/0006-ecosystem.md) |
 | [docs/SUBSYSTEMS.md](docs/SUBSYSTEMS.md) | ECS, input and physics: APIs, layers, contact rules, measured numbers |
 | [docs/ASSETS.md](docs/ASSETS.md) | Manifest, atlas, `.pak`, loader and hot reload |
 | [docs/GAMEPLAY.md](docs/GAMEPLAY.md) | Prefabs, attributes, particles, feedback, audio: APIs and measured numbers |
+| [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) | Every direct dependency, where it is used, and the eight candidates that were rejected |
 | [docs/MCP.md](docs/MCP.md) | The MCP bridge: tools, security model, capture contract |
 
 ## Requirements

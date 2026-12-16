@@ -73,6 +73,7 @@ type sceneFile struct {
 		HitstopMs float64 `json:"hitstopMs"`
 		Deaths    int     `json:"deaths"`
 		Audio     string  `json:"audio"`
+		UI        string  `json:"ui"`
 	} `json:"world"`
 	Sprites []spriteInfo `json:"sprites"`
 }

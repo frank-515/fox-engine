@@ -77,6 +77,11 @@ shot-fx: ## Render a frame mid-impact (sparks + damage number + hitstop), HUD pa
 	rm -rf dist/capture-fx
 	FOX_HUD=0 FOX_CAPTURE_ON=impact FOX_CAPTURE=dist/capture-fx FOX_CAPTURE_FRAME=60 FOX_AUTO=run $(GO) run $(EXAMPLE)
 
+.PHONY: shot-menu
+shot-menu: ## Render a frame with the pause menu open (UI layer evidence)
+	rm -rf dist/capture-menu
+	FOX_MENU=1 FOX_CAPTURE=dist/capture-menu FOX_CAPTURE_FRAME=25 $(GO) run $(EXAMPLE)
+
 .PHONY: shot-wall
 shot-wall: ## Render a frame where the fox is stopped by a crate (walk only)
 	rm -rf dist/capture-wall

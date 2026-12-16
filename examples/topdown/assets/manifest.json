@@ -21,7 +21,7 @@
         "audio/shot.wav",
         "audio/hit.wav",
         "audio/break.wav",
-        "audio/bgm.wav"
+        "audio/bgm.ogg"
       ],
       "data": [
         "prefabs.json"

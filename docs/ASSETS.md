@@ -45,7 +45,7 @@ assets/
       "images":  ["images/fox.png"],
       "atlases": [{ "image": "atlas/actors.png", "data": "atlas/actors.json" }],
       "fonts":   [{ "path": "fonts/fusion-pixel-12px.ttf", "size": 12 }],
-      "audio":   ["audio/shot.wav", "audio/hit.wav", "audio/break.wav", "audio/bgm.wav"],
+      "audio":   ["audio/shot.wav", "audio/hit.wav", "audio/break.wav", "audio/bgm.ogg"],
       "data":    ["prefabs.json"]
     }
   }
@@ -131,14 +131,17 @@ data, size, _ := loader.FontData("fonts/fusion-pixel-12px.ttf")
 
 | 事实 | 做法 |
 | --- | --- |
-| 怎么发现改动 | 每 0.25s `Stat` 一遍已加载的文件，mtime 或大小变了就重载 |
-| 为什么不用 fsnotify | 一个新依赖换来的只是"更早 100ms"。轮询每帧成本是几次 stat，肉眼不可见；引入依赖要你点头，这里不值得 |
+| 怎么发现改动（默认） | `fsnotify` 监听目录：`(*Loader).Watch()` 递归注册，60ms 去抖，只重载已加载项。实测写入→重载 **61ms** |
+| 怎么发现改动（退路） | `Poll()`：每 0.25s `Stat` 一遍已加载的文件，mtime 或大小变了就重载。`FOX_HOT=poll` / `-hot poll` 强制走这条 |
+| 为什么还留轮询 | `.pak` 不可监听（`Watch()` 返回 `ErrNoWatch`），网络盘的事件也不可靠；HUD 资源行会写明当前是 `watch` 还是 `poll` |
+| 监听器会重载什么 | 只重载 manifest 里**已加载**的文件；`.DS_Store`、编辑器临时文件一律忽略；`manifest.json` 变了就全量重扫 |
 | 怎么换像素 | `Texture.SetPixels` → Ebiten `WritePixels`，**同一个 `*ebiten.Image`**，所以场上几百个精灵的指针全都还有效，不用重建任何实体 |
 | 尺寸变了怎么办 | 拒绝并报错（`size changed ... resize needs a restart`）。改尺寸会同时废掉轴心、碰撞盒和排序线，偷偷裁切只会更难查 |
 | 图集 JSON 变了 | 重载后游戏重新读帧表（`refreshFrames`），精灵的 `Src` 矩形跟着换 |
 | 字体变了 | 字体没法原地换像素，所以由拥有者重建：HUD 每次绘制比对 `loader.Version(path)`，变了就重新 `text.LoadBytes` |
 | 强制全量 | `F5` → `ReloadAll()`：重读清单 + 重载所有已加载资产。git checkout 之后 mtime 可能看起来没变，只有强制重载能信 |
-| pak 模式 | 不重载，而且**根本不轮询**：容器不可变，每 0.25 秒四次 `Stat` 只会发现"没变化"。启动日志会写明 `hot reload off (packed build)` |
+| pak 模式 | 不重载，而且**根本不监听也不轮询**：容器不可变。启动日志会写明 `hot reload off (packed build)` |
+| 音频变了 | 重载后按内容重新嗅探格式再解码（`pkg/audio` 的 `LoadClip`），所以把 `bgm.wav` 换成 `bgm.ogg` 也能直接生效 |
 
 ## 六、验收（本期实测）
 

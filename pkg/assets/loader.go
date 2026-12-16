@@ -220,6 +220,16 @@ func New(src Source, be Backend) (*Loader, error) {
 	}, nil
 }
 
+// Root is the directory this loader reads from, when the source is a directory.
+// A watcher needs it, and so does any log line that wants to say what is being
+// watched.
+func (l *Loader) Root() string {
+	if d, ok := l.src.(*DirSource); ok {
+		return d.Root()
+	}
+	return ""
+}
+
 // Manifest returns the parsed manifest.
 func (l *Loader) Manifest() *Manifest { return l.man }
 
@@ -509,6 +519,14 @@ func (l *Loader) Bytes() int64 {
 		n += it.size
 	}
 	return n
+}
+
+// noteErr records a background failure (a watcher error) under the same lock the
+// rest of the cache uses.
+func (l *Loader) noteErr(err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.errs = append(l.errs, err)
 }
 
 // Poll re-stats every loaded asset and reloads the ones that changed. It is

@@ -73,7 +73,7 @@ const (
 	assetShot    = "audio/shot.wav"
 	assetHit     = "audio/hit.wav"
 	assetBreak   = "audio/break.wav"
-	assetBGM     = "audio/bgm.wav"
+	assetBGM     = "audio/bgm.ogg"
 	assetPrefabs = "prefabs.json"
 )
 
@@ -198,7 +198,14 @@ type game struct {
 	// Frames inside the sheet, re-read when the atlas file changes.
 	crateSrc, mossSrc, bulletSrc image.Rectangle
 
+	// paused freezes the world while a menu is up. The engine keeps running its
+	// three phases; only this game's simulation stops, which is what the UI has
+	// to be able to ask for.
+	paused bool
+
 	hotReload bool
+	watch     *assets.Watcher // nil when watching is off or unavailable
+	hotMode   string          // "watch" or "poll", for the HUD and the log
 	pollAcc   float64
 	lastPoll  string // last asset change, for the HUD
 
@@ -376,7 +383,7 @@ func (g *game) refreshFrames() error {
 // FixedUpdate owns gameplay: input, movement, shooting and the physics step, all
 // on the fixed clock so behaviour does not change with the frame rate.
 func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
-	if !g.seeded {
+	if !g.seeded || g.paused {
 		return
 	}
 	if g.in.JustPressed(actReload) {
@@ -428,7 +435,7 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 // Update advances the camera and polls the asset files. Variable-rate work, as
 // promised by the three-phase loop.
 func (g *game) Update(c *engine.Ctx) {
-	if !g.seeded {
+	if !g.seeded || g.paused {
 		return
 	}
 	g.alpha = c.Clock.Alpha
@@ -439,6 +446,20 @@ func (g *game) Update(c *engine.Ctx) {
 	if !g.hotReload {
 		return
 	}
+	// Watching: the kernel already knows a file changed, so the batch arrives
+	// the frame after the save instead of up to a poll interval later.
+	if g.watch != nil {
+		select {
+		case changes := <-g.watch.Changes():
+			for _, ch := range changes {
+				g.applyChange(ch)
+			}
+		default:
+		}
+		return
+	}
+
+	// Polling: the fallback for platforms or sources where no watcher exists.
 	g.pollAcc += c.Clock.DeltaTime
 	if g.pollAcc < pollInterval {
 		return
@@ -447,6 +468,25 @@ func (g *game) Update(c *engine.Ctx) {
 	for _, ch := range g.as.Poll() {
 		g.applyChange(ch)
 	}
+}
+
+// startWatching turns on fsnotify, and says so. A packed build or FOX_HOT=poll
+// falls back to the mtime loop; a watcher that fails to start does too, because
+// "hot reload silently stopped working" is the worst possible outcome.
+func (g *game) startWatching() {
+	if !g.hotReload || g.hotMode == "poll" {
+		g.hotMode = "poll"
+		return
+	}
+	w, err := g.as.Watch()
+	if err != nil {
+		log.Printf("assets: watch unavailable (%v), polling every %.2fs", err, pollInterval)
+		g.hotMode = "poll"
+		return
+	}
+	g.watch = w
+	g.hotMode = "watch"
+	log.Printf("assets: watching %s with fsnotify", g.as.Root())
 }
 
 // reloadAll is the F5 path: re-read the manifest and every loaded asset, whether
@@ -497,11 +537,12 @@ func (g *game) reloadClip(path string) {
 		log.Printf("audio: %v", err)
 		return
 	}
-	if err := g.au.LoadWAV(name, data); err != nil {
+	f, err := g.au.LoadClip(name, data)
+	if err != nil {
 		log.Printf("audio: %s: %v", path, err)
 		return
 	}
-	log.Printf("audio: clip %q reloaded (%d bytes)", name, len(data))
+	log.Printf("audio: clip %q reloaded (%s, %d bytes)", name, f, len(data))
 }
 
 // Draw fills the queue: ground first (direct vector drawing), then decals on
@@ -693,9 +734,14 @@ func (g *game) setupAudio() {
 			log.Printf("audio: %v", err)
 			continue
 		}
-		if err := g.au.LoadWAV(name, data); err != nil {
+		// LoadClip sniffs the container, so wav effects and an ogg track live in
+		// the same folder with nothing to remember about extensions.
+		f, err := g.au.LoadClip(name, data)
+		if err != nil {
 			log.Printf("audio: %s: %v", path, err)
+			continue
 		}
+		log.Printf("audio: %s -> %s", path, f)
 	}
 	g.au.SetSfxVolume(0.7)
 	g.au.SetMusicVolume(0.45)

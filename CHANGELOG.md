@@ -4,6 +4,52 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.8.0-ecosystem] - 2026-12-16
+
+第五期半：依赖盘点那一轮。用户的要求是「重复检查、完善一下，看还需要引入什么第三方依赖，
+并且选择较好的那一批引入进去，把它们的集成系统做好。像很多别的引擎都有的，我们不能少」。
+
+### Added
+- `docs/DEPENDENCIES.md`：依赖账本。8 个直接依赖逐行写「做什么 / 在哪用 / 谁决定的」，
+  另有 8 个评估过但没引的候选（含 box2d-go、LDtk、pflag、zerolog、toml、gonum）逐行写理由。
+- `pkg/audio/decode.go`：按**魔数**而不是扩展名分派格式。
+  `Format`（wav/ogg/mp3/unknown）、`Sniff`、`Decode`、`DecodeAs`、`DecodeOGG`（`jfreymuth/oggvorbis`）、
+  `DecodeMP3`（`hajimehoshi/go-mp3`）、`(*System).LoadClip`（嗅探+解码+注册一步）；解码上限 600 秒。7 组单测。
+- `pkg/assets/watch.go`：`fsnotify` 监听。`(*Loader).Watch()` 返回 `*Watcher`，
+  `Changes() <-chan []Change`、`Close()`；递归注册目录、60ms 去抖、只重载已加载项、
+  manifest 变化时全量。`ErrNoWatch` 表示源不可监听（`.pak`）。3 个单测，实测写入→重载 61ms。
+- `pkg/ui`：`ebitenui` 包装。`New(Config)` 建根容器 + 从游戏字体长出来的主题（换掉全部字体槽）；
+  `Root()` / `EbitenUI()` / `Update` / `Draw(screen, opacity)`（含半透明遮罩）/ `DebugRect`；
+  `NewMenu(title, items)` 给居中面板 + 键盘高亮（`Move` / `Confirm` / `Show` / `Hide` / `Toggle` / `Selected`）。
+  4 个纯逻辑单测（高亮回绕、越界钳制、空菜单）。
+- `pkg/tilemap`：`go-tiled` 包装。`LoadTMX(bytes)` / `LoadFS(fs, name)` → 纯数据 `Map` / `Set` / `Layer` / `Object`；
+  `Renderer` 按 `View{X,Y,W,H,Zoom}` 剔除绘制，支持翻转位、图层偏移与不透明度、`Drawn`/`Culled` 计数。
+  10 个单测（几何、图集切分与越界、翻转位、对象属性、剔除范围、坏输入）。
+- `pkg/text`：`(*Font).Face()` 暴露 `text/v2` 面，供 UI 与 Ebiten 原生排版共用同一份字体。
+- `examples/topdown/menu.go`：F3 暂停菜单（继续 / 静音 / 退出），优先级 800（压住 HUD、被调试面板压住）；
+  打开时 `game.paused` 冻结玩法与物理，`ui.Update` 照常跑。`FOX_MENU=1` 直接开着菜单启动，供抓帧。
+- `make shot-menu` 与 MCP 任务 `shot-menu`；`docs/img/phase55-menu.png` 作为 UI 层证据。
+- `docs/adr/0006-ecosystem.md`：这一轮六个缺口的取舍与被拒方案。
+
+### Changed
+- 示例 BGM 从 `audio/bgm.wav`（705KB）换成 `audio/bgm.ogg`（35KB），`make pak` 随之从 7.7MB 降到约 2MB；
+  `manifest.json` 的 `audio` 列表与 `game.go` 的 `assetBGM` 同步。
+- 示例热重载默认改用 `Watcher`（`assets: watching … with fsnotify`），`-hot poll` / `FOX_HOT=poll` 保留轮询退路；
+  HUD 的资源行显示当前模式（`重载 0 watch`）。
+- 示例音频后端 `audio_ebiten.go` 接受单声道与立体声（`widenToStereo`），`ebitenVoice` 存原始字节。
+- `scene.json` 的 `world` 段再增一个字段 `ui`（`"closed"` 或 `"open 0/3"`），`internal/mcpserver` 的镜像结构同步；
+  字段只增不改名。
+- 示例 `viewW/viewH` 从 `main()` 的局部常量提到包级，供菜单与抓帧共用。
+- `go.mod`：新增 `ebitenui/ebitenui`、`lafriks/go-tiled`、`hajimehoshi/go-mp3`、`jfreymuth/oggvorbis`、
+  `fsnotify/fsnotify` 五个直接依赖；`oliverbestmann/box2d-go` 经 `go mod tidy` 移出（未 import）。
+
+### Fixed
+- `pkg/ui` 的菜单在首帧前调 `Button.Text()` 会拿到 nil 并 panic（控件文本在首次 `Validate` 才建）；
+  `refresh()` 改为跳过空文本，按钮的初始颜色本来就是对的。
+- `pkg/tilemap` 的 `Set.Tile` 原本只校验下界，传入超出图集范围的高 id 会返回一个图外的矩形；补上上界校验。
+- `pkg/tilemap` 的 `Map.Set` 原本假定图集按 `firstgid` 升序排列（从尾部扫）；改为取「不超过 id 的最大 firstgid」。
+- `pkg/tilemap` 的 `LayerRange` 在视图完全位于地图左上方时返回负的右/下边界，循环边界被翻反；补 clamp。
+
 ## [v0.7.0-gameplay] - 2026-12-16
 
 第五期：把"打中东西"做成一件事，并且让它走引擎而不是走游戏代码。

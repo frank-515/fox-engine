@@ -155,8 +155,9 @@ Rules, all enforced in `loadTasks`:
 - `timeoutSeconds` is 0–300; 0 means the default of 120.
 - Extra arguments passed to `fox_task` must match `^[A-Za-z0-9._/:=@%,+-]{1,120}$`.
 
-Declared today: `shot`, `shot-pak`, `shot-fx`, `check`, `bench-render`, `lint`,
-`atlas`, `pak`. `shot-fx` is the phase 5 one: it waits for a frame with a live
+Declared today: `shot`, `shot-pak`, `shot-fx`, `shot-menu`, `check`, `bench-render`,
+`lint`, `atlas`, `pak`. `shot-menu` sets `FOX_MENU=1`, which opens the pause menu at
+startup so `fox_frame` can show the UI layer without anyone pressing F3. `shot-fx` is the phase 5 one: it waits for a frame with a live
 hitstop, sparks and a damage number (`FOX_CAPTURE_ON=impact`) and turns the HUD
 panel off (`FOX_HUD=0`), so the picture shows the game rather than the panel over
 it.
@@ -232,14 +233,15 @@ renderer{queued,drawn,culled}
 stats{fps,fixedMs,updateMs,drawMs,presentMs,steps}
 clock{alpha,elapsed}
 world{player,crates,hits,entities,bodies,bullets,contacts,destroyed,assets,reloads,
-      particles,numbers,hitstopMs,deaths,damage,audio}
+      particles,numbers,hitstopMs,deaths,damage,audio,ui}
 sprites[]{name,layer,sortY,pos,bounds,culled}
 ```
 
 Renaming any of those keys is a breaking change to the tools' output. Adding is
 not: `world.entities`, `bodies`, `bullets`, `contacts` and `destroyed` arrived in
 phase 3, `assets` and `reloads` in phase 4, and `particles`, `numbers`,
-`hitstopMs`, `deaths`, `damage` and `audio` in phase 5. `sceneFile` on the server
+`hitstopMs`, `deaths`, `damage` and `audio` in phase 5, and `ui` (the pause menu
+state, `"closed"` or `"open 0/3"`) in phase 5.5. `sceneFile` on the server
 side ignores what it does not use.
 
 Two behaviours in that pipeline are deliberate:

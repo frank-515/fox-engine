@@ -209,3 +209,62 @@ sys.Update(dt)
 
 - **是**：WAV 解码、按名取剪辑、sfx/music 两条音量、静音、淡变、`Stats()`。
 - **不是**：不认识 Ebiten（后端接口由使用方实现），不做 3D 衰减、不做音轨分组、不流式播放。
+
+### `pkg/audio` 的解码层（P5.5 新增）
+
+```go
+f, err := audio.LoadClip("bgm", data) // 嗅探 + 解码 + 注册，一步
+fmt.Println(f)                        // wav / ogg / mp3 / unknown
+```
+
+| 函数 | 作用 |
+| --- | --- |
+| `Sniff(data) Format` | 看魔数认格式：`RIFF….WAVE`、`OggS`、`ID3` 或 `0xFFEx` 帧同步 |
+| `Decode(data)` | 嗅探后解码成 `*PCM` |
+| `DecodeAs(f, data)` | 强制按指定格式解（测试和古怪文件用） |
+| `DecodeOGG` / `DecodeMP3` | 具体解码器；float32 → int16 LE，`maxDecodedSeconds=600` 封顶 |
+
+- 单声道/立体声都接受；后端 `audio_ebiten.go` 的 `widenToStereo` 负责把单声道喂给只收双声道的播放器。
+- **不是**：不是流式播放，整段解码进内存。10 分钟的曲子约 100MB——所以有 600 秒上限。
+
+### `pkg/assets` 的热重载（两条路）
+
+| 方式 | 入口 | 延迟 | 适用 |
+| --- | --- | --- | --- |
+| 监听（默认） | `(*Loader).Watch() (*Watcher, error)` + `Changes()` | 去抖 60ms，实测 61ms | 本地目录 |
+| 轮询（退路） | `(*Loader).Poll() []Change` | 0.25s 上限 | 网络盘、`.pak` 之外什么都没变却要保险 |
+
+- `Watcher` 递归注册目录，新目录出现自动补注册；只重载**已加载项**，manifest 外的文件一律忽略。
+- `.pak` 源不可监听：`Watch()` 返回 `ErrNoWatch`，示例自动退回轮询并在 HUD 上写明 `watch` / `poll`。
+- `ReloadAll()`（F5）不依赖任何监听：强制重读 manifest 与每个已加载资源。
+
+### `pkg/ui`：一层薄包装
+
+```go
+u := ui.New(ui.Config{Face: font.Face(), Width: 480, Height: 270})
+m := u.NewMenu("暂停", []ui.Item{
+    {Label: "继续", OnPress: resume},
+    {Label: "静音", OnPress: toggleMute},
+})
+m.Show(); m.Move(1); m.Confirm()
+u.Update(); u.DrawPlain(dst)
+```
+
+- **是**：一个根容器 + 一个从游戏字体长出来的主题 + 一个菜单（标题 + 若干行，键盘/鼠标共享高亮）。
+- **不是**：不是状态机、不暂停世界、不做窗口/滚动/输入框的封装（需要时用 `EbitenUI()` 逃生口）。
+- 布局坐标系 = 逻辑分辨率（480×270），不是窗口像素：ebitenui 按传入图像的坐标布局，而引擎传的就是逻辑画布。
+- 主题只换"字体槽"（`DefaultFace`、按钮、标签、文本、输入框、多行文本），九宫格与状态色沿用 basic-dark。
+
+### `pkg/tilemap`：Tiled 地图
+
+```go
+m, err := tilemap.LoadFS(src, "maps/level.tmx") // 或 LoadTMX(bytes)
+r := tilemap.NewRenderer(m)
+r.SetImageByName("ground", img)
+r.Draw(dst, tilemap.View{X: camX, Y: camY, W: 480, H: 270, Zoom: 1})
+```
+
+- **是**：`.tmx` → 纯数据（图集/图层/对象/属性）；渲染按视图矩形剔除；`Drawn`/`Culled` 计数；
+  支持水平/垂直/对角翻转位、图层偏移与不透明度、对象层自定义属性。
+- **不是**：不做等距/六边形投影（数据读得进，画法要另写）、不做无限地图（go-tiled 未解 chunk）、
+  不做自动图块/动画图块、不做碰撞生成（对象层交给游戏的物理或 ECS）。

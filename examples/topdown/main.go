@@ -30,12 +30,14 @@ import (
 // AssetsDir is where the manifest lives in a source checkout.
 const AssetsDir = "examples/topdown/assets"
 
-func main() {
-	const (
-		viewW = 480
-		viewH = 270
-	)
+// viewW and viewH are the logical canvas: 480x270 scales to 1440x810 at 3x and
+// to 1920x1080 at 4x with no fractional pixels.
+const (
+	viewW = 480
+	viewH = 270
+)
 
+func main() {
 	// Every flag defaults to an environment variable of the same intent. Flags win
 	// when both are set. The reason is the capture path: an MCP client can only
 	// pass environment, so FOX_PAK is how "render a frame of the packed build"
@@ -44,6 +46,7 @@ func main() {
 		assetsDir = flag.String("assets", envString("FOX_ASSETS", AssetsDir), "asset directory holding manifest.json")
 		pakPath   = flag.String("pak", envString("FOX_PAK", ""), "read assets from this .pak instead of a directory")
 		noReload  = flag.Bool("no-hot", envBool("FOX_NO_HOT", false), "disable the asset hot reload")
+		hotMode   = flag.String("hot", envString("FOX_HOT", "watch"), "hot reload strategy: watch (fsnotify) or poll (mtime)")
 	)
 	flag.Parse()
 
@@ -87,14 +90,19 @@ func main() {
 	// A pak is immutable, so polling it would only burn four stats per quarter
 	// second to discover nothing. Hot reload is a source-checkout feature.
 	world.hotReload = !*noReload && *pakPath == ""
+	world.hotMode = strings.ToLower(*hotMode)
+	world.startWatching()
 	if world.hotReload {
-		log.Printf("assets: hot reload on, polling every %v", pollInterval)
+		// startWatching logged how it settled; this line states the intent.
+		log.Printf("assets: hot reload on (%s)", world.hotMode)
 	} else if *pakPath != "" {
 		log.Printf("assets: hot reload off (packed build)")
 	} else {
 		log.Printf("assets: hot reload off by flag")
 	}
 
+	hud := newHUD(cam, rd, world, loader)
+	menu := newMenuModule(world, hud)
 	eng := engine.New(engine.Config{
 		Title:       "Fox Engine - phase 4 asset pipeline",
 		Width:       viewW,
@@ -104,11 +112,21 @@ func main() {
 	// Priority order decides the phases: input is sampled first at 1, world
 	// pushes sprites at 10, the renderer sorts and blits at 500, the HUD draws at
 	// 700, wires at 900 and the developer overlay last at 1000.
-	eng.Add(&inputModule{m: in}, world, rd, newHUD(cam, rd, world, loader), dd, debug.New())
+	eng.Add(
+		&inputModule{m: in},
+		world,
+		rd,
+		hud,
+		// The menu borrows hud's font in its Init, and modules init in priority
+		// order, so the HUD has to be built first: it is, at 700 against 800.
+		menu,
+		dd,
+		debug.New(),
+	)
 
 	// Optional capture hook: writes frame.png + scene.json and exits, off
 	// unless FOX_CAPTURE is set. This is what the MCP server drives.
-	if c := newCapture(rd, cam, world); c != nil {
+	if c := newCapture(rd, cam, world, menu); c != nil {
 		eng.Add(c)
 	}
 
