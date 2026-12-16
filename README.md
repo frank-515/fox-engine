@@ -2,13 +2,14 @@
 
 A small, modular 2D game engine for Go, built on [Ebitengine](https://ebitengine.org).
 
-> Status: **phase 5 — gameplay & impact** (`v0.7.0-gameplay`): prefabs, attributes,
-> particles, hitstop/flash/damage numbers, WAV audio. Before that: render, the
-> **MCP bridge** (`v0.3.0` / `v0.4.0`) that lets an AI read the code, build it and
-> look at a rendered frame, physics (`v0.5.0`) and the asset pipeline (`v0.6.x`).
-> Isometric and free cameras are still ahead. See [PLAN.md](PLAN.md).
+> Status: **phase 9 — general systems** (`v0.9.0-systems`). Sprite animation,
+> one-way platforms and slopes, level transitions, save files, parallax, Box2D
+> rigid bodies, isometric and free cameras, visual regression, automated
+> playtests and a working `-race` target. Two demos prove "general": a top-down
+> shooter and a side-view platformer built on the same packages, with no shared
+> gameplay code. Per-item evidence: [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
 
-![Phase 5 demo: a crate flashing white as a bullet lands, sparks and a damage number](docs/img/phase5-fx.png)
+![The platformer demo: a fox on a sloped ramp with grass caps, parallax hills behind](docs/img/baselines/platformer.png)
 
 ## What this is
 
@@ -35,6 +36,8 @@ registers modules, it does not own them.
 
 ```bash
 make run     # launches examples/topdown
+make run-platformer # launches examples/platformer (the side-view demo)
+make run-crates     # launches the Box2D sandbox (solver wireframe on F2)
 make test    # unit tests + the layering architecture test
 make race    # same, with the race detector (needs a working cgo link; see Makefile)
 make shot    # renders one frame to dist/capture/ and exits
@@ -45,6 +48,11 @@ make shot-fx  # renders the first frame with a live hitstop, sparks and a number
 make run-prod # runs the demo straight out of dist/game.pak
 make mcp     # serves the MCP bridge on stdio, for an AI assistant
 make check   # format, vet, test
+make visreg  # compare fresh captures against the three committed baselines
+make baseline # refresh those baselines
+make playtest # let the demo play itself, then judge the report
+make bench   # rigid body benchmarks at the engine's performance target
+make font    # re-cut the CJK font (needs fonttools; see docs/ACCEPTANCE.md)
 make lint    # needs golangci-lint installed
 ```
 
@@ -84,29 +92,44 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | UI: ebitenui wrapper, theme from the game's own font, centred menus with keyboard + mouse | done ([ADR-0006](docs/adr/0006-ecosystem.md)) |
 | Tilemaps: Tiled `.tmx` → plain data, culled renderer, flip flags, object layers | done, package + tests (first game use lands with the platformer) |
 | Dependency audit with a written ledger of what is in and what is out | done, [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) |
-| box2d physics adapter (`oliverbestmann/box2d-go`, chosen, not wired) | next, own phase |
+| Sprite animation: clip table + player (idempotent `Play`, speed, non-looping end) | done, `pkg/anim` |
+| One-way platforms, slopes and step assist; sub-stepped movement that cannot tunnel | done, `pkg/physics` |
+| Level transitions: fade out → release → load → fade in | done, `pkg/scene` |
+| Save files: atomic write, "missing" and "corrupt" told apart | done, `pkg/save` |
+| Parallax backgrounds: multi-layer, tileable, pixel-aligned | done, `pkg/parallax` |
+| Box2D rigid bodies: stacks, ramps, joints, hit events, solver wireframe | done, `pkg/physics/box2d` (pure Go, no cgo) |
+| Cameras: orthographic **and** isometric (2:1) with free rotation and zoom | done, `pkg/camera` |
+| Pixel snapping so a smoothly following camera cannot make the art shimmer | done, `render.Snap` |
+| Visual regression: three baselines compared pixel by pixel | done, `make visreg` |
+| Automated playtest: a bot plays 300 frames, thresholds judge the report | done, `make playtest` |
+| `-race` on the whole tree (Xcode SDK + a checkptr exception for the Box2D port) | done, `make race` |
+| Font subsetting: 7.3 MB → 741 KB, `game.pak` 324 KB | done, `make font` |
+| Second demo (`examples/platformer`), zero asset files, same engine packages | done |
 
 ## Design in one screen
 
 - **ECS** via [donburi](https://github.com/yohamta/donburi), wrapped in `pkg/ecs`
   only as far as deferred destruction and three agreed components — the renderer
   still does not depend on it (ADR-0002, ADR-0003)
-- **Physics** is an AABB space with six layers, not a rigid-body engine; box2d
-  (`oliverbestmann/box2d-go`, pure Go, chosen) is meant to slot in behind the same
-  `Space` methods (ADR-0003)
+- **Physics** has two backends behind separate doorways: `pkg/physics.Space` is an
+  AABB space with six layers (platformer feel), `pkg/physics/box2d` is Box2D v3
+  through the `RigidWorld` interface (stacks, joints). A game picks one; neither
+  knows about the other (ADR-0003, D-146)
 - **Three-phase loop**: `Update` / `FixedUpdate` (fixed 60 Hz) / `Render` (with alpha interpolation), see [ADR-0001](docs/adr/0001-three-phase-loop.md)
 - **Modular**: every subsystem implements `Init` / `Update` / `FixedUpdate` / `Draw` as needed and registers itself
 - **Layered dependencies**, enforced twice: `internal/archtest` (`go test`) and `.golangci.yml` (depguard);
   a toolkit is always wrapped, so its types stop at the package boundary (`pkg/ui`, `pkg/tilemap`, `pkg/audio`)
-- **Eight direct dependencies**, each written down in [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) before it was added
+- **Nine direct dependencies**, each written down in [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) before it was added
 - **Camera-level projections**: top-down, side and single-screen share one orthographic
-  camera; isometric, free and raycast views are adapters, not core branches
+  camera, and isometric is that same camera with `Projection = Iso` — one `matrix()`,
+  so drawing and picking cannot disagree
 
 ## Documentation
 
 | File | Content |
 | --- | --- |
 | [docs/STATUS.md](docs/STATUS.md) | Where the engine is now, what is missing, and the four candidate next steps |
+| [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | The twelve gaps and the shimmer/clipping fixes: what was done, the evidence, the command to re-run |
 | [PLAN.md](PLAN.md) | Roadmap, architecture, milestones, dependency list |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Every locked-in decision and why |
 | [docs/adr/](docs/adr/) | Architecture decision records: [three-phase loop](docs/adr/0001-three-phase-loop.md), [draw queue](docs/adr/0002-immediate-mode-draw-queue.md), [ECS and physics](docs/adr/0003-ecs-and-physics.md), [assets](docs/adr/0004-asset-pipeline.md), [gameplay and impact](docs/adr/0005-gameplay-feedback.md), [ecosystem and dependencies](docs/adr/0006-ecosystem.md) |

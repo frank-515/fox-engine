@@ -3,7 +3,8 @@
 // It is deliberately not a rigid-body simulator. Phase 3 needs two things: walls
 // that characters cannot pass through, and contact events that gameplay can
 // react to (shake the camera, flash a sprite, spawn debris). Rotation, stacking
-// and joints are box2d's job, and box2d will arrive behind the same Space API.
+// and joints are Box2D's job: when a game needs them it talks to the interfaces
+// in rigid.go, which the pkg/physics/box2d adapter implements.
 //
 // The broadphase is a uniform grid (a flat hash of cells), because the target is
 // 300 entities plus 1000 bullets at 60 Hz: brute force would be half a million
@@ -92,6 +93,11 @@ type Body struct {
 	// OneWay platforms. Player input ("hold down + jump") sets it so a character
 	// can fall through the platform it is standing on. Step decrements it.
 	DropThrough float64
+	// StepUp is how tall a ledge this body can walk up instead of being stopped
+	// by it, in world units. Zero means no step assist: a one unit lip is a wall.
+	// Four to eight units is the usual platformer setting; it is what lets a
+	// character walk up a ramp whose end meets a ledge, a stair, or a kerb.
+	StepUp float64
 	// Slope is the rise of the top surface per unit of horizontal distance
 	// (dy/dx). Zero is flat. A body with Slope is walkable ground: it is never
 	// solid from the side, so a character can walk up it from either end.
@@ -109,6 +115,13 @@ func (b *Body) Center() core.Vec2 { return b.Rect.Center() }
 // body it is just Y; for a slope it follows Slope and is clamped to the body's
 // horizontal span, so a character at the far edge stands on the edge height
 // rather than on a surface that does not exist there.
+//
+// The high end of a ramp always sits at the top of the rectangle, whatever the
+// direction: a positive Slope descends to the right and is anchored at the
+// top-left corner, a negative Slope climbs to the right and is anchored at the
+// top-right one. That keeps one rule for both directions and makes the drawn
+// wedge the same trapezoid the collision describes, with no second field to
+// keep in sync.
 func (b *Body) SurfaceAt(x float64) float64 {
 	if b.Slope == 0 {
 		return b.Y
@@ -119,8 +132,17 @@ func (b *Body) SurfaceAt(x float64) float64 {
 	if x > b.Right() {
 		x = b.Right()
 	}
+	if b.Slope < 0 {
+		return b.Y + (b.Right()-x)*-b.Slope
+	}
 	return b.Y + (x-b.X)*b.Slope
 }
+
+// SlopeRise is how far the surface climbs or drops across the body: the ramp's
+// height. A body whose Slope needs more room than its own height is a level
+// authoring mistake — the surface would run outside the collider — so a game can
+// check for it at load and refuse the level.
+func (b *Body) SlopeRise() float64 { return math.Abs(b.Slope) * b.Rect.W }
 
 // angled reports whether this body needs the slope treatment.
 func (b *Body) angled() bool { return b.Slope != 0 }
@@ -133,6 +155,9 @@ const (
 	Exit Kind = iota
 	Enter
 	Stay
+	// Hit is an impact hard enough to be worth a sound: only a rigid world
+	// reports these, Space has no concept of closing speed.
+	Hit
 )
 
 // String makes contacts readable in logs.
@@ -142,6 +167,8 @@ func (k Kind) String() string {
 		return "enter"
 	case Stay:
 		return "stay"
+	case Hit:
+		return "hit"
 	}
 	return "exit"
 }
@@ -238,12 +265,21 @@ func (s *Space) Each(fn func(id BodyID, b *Body)) {
 // Len returns the number of bodies.
 func (s *Space) Len() int { return len(s.bodies) }
 
+// maxSubStep caps how far a body may travel before the world is asked what it
+// hit. Collision here is a discrete overlap test, so a body that moves further
+// than the thinnest collider in one step is on the far side before anyone looks:
+// that is tunnelling, and the reason a fast fall used to drop through an 8px
+// platform. Four units is half of that platform, which makes passing through it
+// impossible rather than unlikely, even at terminal velocity.
+const maxSubStep = 4.0
+
 // Move displaces a body, sliding along anything solid instead of tunnelling. It
 // returns the displacement actually applied.
 //
 // The axes are resolved separately, which is what makes a character slide along
 // a wall rather than stop dead: X is resolved against the wall's side, then Y
-// continues freely.
+// continues freely. A displacement longer than maxSubStep is walked in equal
+// pieces, each one resolved before the next begins.
 func (s *Space) Move(id BodyID, delta core.Vec2) core.Vec2 {
 	b, ok := s.bodies[id]
 	if !ok {
@@ -253,19 +289,90 @@ func (s *Space) Move(id BodyID, delta core.Vec2) core.Vec2 {
 		s.rebuildGrid()
 	}
 	before := core.V(b.X, b.Y)
-	// The vertical pass needs to know where the feet were before the move: that
-	// is what separates "landing on the platform" from "jumping up through it".
-	prevBottom := b.Bottom()
 
-	if delta.X != 0 {
-		b.X += delta.X
-		s.resolveAxis(b, delta.X, true, prevBottom)
+	steps := 1
+	if longest := math.Max(math.Abs(delta.X), math.Abs(delta.Y)); longest > maxSubStep {
+		steps = int(math.Ceil(longest / maxSubStep))
 	}
-	if delta.Y != 0 {
-		b.Y += delta.Y
-		s.resolveAxis(b, delta.Y, false, prevBottom)
+	step := core.V(delta.X/float64(steps), delta.Y/float64(steps))
+
+	pushed := false
+	for range steps {
+		// The vertical pass needs to know where the feet were before this piece:
+		// that is what separates "landing on the platform" from "jumping up
+		// through it", and it has to be re-measured per piece.
+		prevBottom := b.Bottom()
+
+		if step.X != 0 {
+			from := b.X
+			b.X += step.X
+			if s.resolveAxis(b, step.X, true, prevBottom) {
+				pushed = true
+				// Something stopped the walk. It may be a lip the body should
+				// simply step over — the end of a ramp meeting a ledge, a kerb, a
+				// stair — so retry from above before accepting the block.
+				if lift, ok := s.stepUp(b, from, step.X, prevBottom); ok {
+					b.X = from + step.X
+					b.Y -= lift
+					prevBottom -= lift
+				}
+			}
+		}
+		if step.Y != 0 {
+			b.Y += step.Y
+			if s.resolveAxis(b, step.Y, false, prevBottom) {
+				pushed = true
+			}
+		}
 	}
-	return core.V(core.V(b.X, b.Y).X-before.X, core.V(b.X, b.Y).Y-before.Y)
+	if !pushed && steps > 1 {
+		// Nothing was in the way, so the body must end exactly where it asked to
+		// go: adding the step n times drifts by a bit or two, and a caller that
+		// compares positions would see a phantom sub-pixel move.
+		b.X, b.Y = before.X+delta.X, before.Y+delta.Y
+	}
+	return core.V(b.X-before.X, b.Y-before.Y)
+}
+
+// stepUp looks for a way over a lip that just blocked a horizontal move.
+//
+// The conditions are deliberately narrow, because a wider rule becomes a wall
+// climbing cheat: the body must be standing on something right now (a body in
+// mid-air never steps up), the ledge must be at most StepUp tall, and the space
+// it would move into must be clear of everything it collides with. The search
+// is one unit at a time so the result is the smallest lift that works, which
+// keeps a character visually on top of a two unit kerb instead of floating six
+// units above it.
+func (s *Space) stepUp(b *Body, from, dx, prevBottom float64) (float64, bool) {
+	if b.StepUp <= 0 || b.Sensor {
+		return 0, false
+	}
+	// Supported: something solid, or walkable, sits within a unit below the feet.
+	probe := core.Rect{X: b.X + 1, Y: prevBottom, W: math.Max(b.W-2, 1), H: 1}
+	if len(s.Overlap(probe, b.Mask)) == 0 {
+		return 0, false
+	}
+	for lift := 1.0; lift <= b.StepUp; lift++ {
+		target := core.Rect{X: from + dx, Y: b.Y - lift, W: b.W, H: b.H}
+		if s.freeFor(b, target) {
+			return lift, true
+		}
+	}
+	return 0, false
+}
+
+// freeFor reports whether rect is clear of every body that blocks b. Slopes are
+// ground, not obstacles, so they never block a step up; one-way platforms only
+// block from above and are handled by the vertical pass that follows.
+func (s *Space) freeFor(b *Body, rect core.Rect) bool {
+	for _, id := range s.Overlap(rect, b.Mask) {
+		o := s.bodies[id]
+		if o == nil || o == b || o.Sensor || o.angled() || o.OneWay {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // resolveAxis pushes b back out of every blocking body along one axis. It is a
@@ -277,10 +384,13 @@ func (s *Space) Move(id BodyID, delta core.Vec2) core.Vec2 {
 // already inside the platform cannot grab its top edge.
 const oneWayTolerance = 0.5
 
-func (s *Space) resolveAxis(b *Body, delta float64, horizontal bool, prevBottom float64) {
+// resolveAxis reports whether anything pushed the body back, which is how Move
+// knows a displacement was not free.
+func (s *Space) resolveAxis(b *Body, delta float64, horizontal bool, prevBottom float64) bool {
 	if b.Sensor {
-		return
+		return false
 	}
+	blocked := false
 	// Only bodies the sweep could have touched matter. The query rect is grown
 	// by the step's displacement, so a fast body still sees the wall it just
 	// entered instead of the cell it left.
@@ -316,6 +426,7 @@ func (s *Space) resolveAxis(b *Body, delta float64, horizontal bool, prevBottom 
 				continue
 			}
 			b.Y = surf - b.H
+			blocked = true
 			continue
 		}
 		if o.OneWay {
@@ -340,7 +451,9 @@ func (s *Space) resolveAxis(b *Body, delta float64, horizontal bool, prevBottom 
 				b.Y = o.Bottom()
 			}
 		}
+		blocked = true
 	}
+	return blocked
 }
 
 // Step integrates velocities, then reports every contact pair whose state

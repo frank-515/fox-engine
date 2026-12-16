@@ -126,18 +126,32 @@ func (s *System) Draw(dst *ebiten.Image, camX, camY float64, viewW, viewH int) {
 			y0 -= h
 		}
 
-		opts := &ebiten.DrawImageOptions{}
+		// Each tile gets its own options: a GeoM accumulates, so reusing one and
+		// translating it per tile would walk the tiles off to the left.
+		base := &ebiten.DrawImageOptions{}
 		if l.Tint != nil {
 			r, g, b, a := l.Tint.RGBA()
-			opts.ColorScale.Scale(float32(r)/0xffff, float32(g)/0xffff, float32(b)/0xffff, float32(a)/0xffff)
+			base.ColorScale.Scale(float32(r)/0xffff, float32(g)/0xffff, float32(b)/0xffff, float32(a)/0xffff)
 		}
-		opts.ColorScale.ScaleAlpha(alphaOf(l.Alpha))
-		opts.GeoM.Scale(scale, scale)
+		base.ColorScale.ScaleAlpha(alphaOf(l.Alpha))
+		base.GeoM.Scale(scale, scale)
+
+		// A layer whose tile size lands on whole pixels is snapped to them: a hill
+		// silhouette drawn at x = 37.4 would otherwise straddle two columns, and
+		// the blend makes it crawl as the camera creeps. When a layer is scaled
+		// fractionally the tiles themselves are off the grid, so snapping the
+		// origins would only add uneven spacing.
+		snap := nearlyInt(w) && nearlyInt(h)
 
 		for y := y0; y < float64(viewH); y += h {
 			for x := x0; x < float64(viewW); x += w {
-				opts.GeoM.Translate(x, y)
-				dst.DrawImage(l.Image, opts)
+				px, py := x, y
+				if snap {
+					px, py = math.Round(px), math.Round(py)
+				}
+				opts := *base
+				opts.GeoM.Translate(px, py)
+				dst.DrawImage(l.Image, &opts)
 				if !l.RepeatX {
 					break
 				}
@@ -148,6 +162,9 @@ func (s *System) Draw(dst *ebiten.Image, camX, camY float64, viewW, viewH int) {
 		}
 	}
 }
+
+// nearlyInt reports whether v is on the pixel grid.
+func nearlyInt(v float64) bool { return math.Abs(v-math.Round(v)) < 1e-9 }
 
 // alphaOf maps 0 to 1: a zero Alpha means "unset", because the honest default for
 // a background layer is visible.

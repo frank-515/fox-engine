@@ -1,0 +1,263 @@
+# 验收清单（v0.9.0-systems）
+
+这一份是"你点名的 12 项，逐项做了什么、证据是什么、怎么自己复跑"。
+所有数字都是本机实测（Apple M1 Pro / macOS 27.2.1 / Go 1.26.1），不是估算。
+
+前置约定（每条命令都要加，否则默认 cgo 会撞上本机 CommandLineTools 的老链接器）：
+
+```bash
+export CGO_ENABLED=0
+```
+
+一条命令跑全部：`make check`（gofmt + vet + test，35 个包全绿）。
+
+| # | 缺口 | 状态 | 落在哪 |
+| --- | --- | --- | --- |
+| ① | 精灵帧动画 | 完成 | `pkg/anim` |
+| ② | 单向平台 / 斜坡 | 完成 | `pkg/physics`（`Slope`/`SurfaceAt`/`OneWay`/`StepUp`） |
+| ③ | 关卡切换编排 | 完成 | `pkg/scene` |
+| ④ | 字体 7.3 MB 未子集化 | 完成 | `tools/subset-font.py` + `make font` |
+| ⑤ | 刚体物理（box2d） | 完成 | `pkg/physics/rigid.go` + `pkg/physics/box2d` |
+| ⑥ | 等距 / 自由相机 | 完成 | `pkg/camera`（`Projection`/`Rotation`） |
+| ⑦ | 存档 | 完成 | `pkg/save` |
+| ⑧ | 视差背景 | 完成 | `pkg/parallax` |
+| ⑨ | 视觉回归 | 完成 | `internal/visreg` + 3 张基线 |
+| ⑩ | 自动 playtest | 完成 | `pkg/playtest` + `internal/playtest` |
+| ⑪ | `-race` 可用 | 完成 | `Makefile` 的 `race` 目标 |
+| ⑫ | 第二个示例 | 完成 | `examples/platformer` |
+| ⑬ | 横版"地面闪" + "物体穿模" | 完成 | `pkg/render`、`pkg/parallax`、`pkg/physics`、`examples/platformer` |
+
+---
+
+## ① 精灵帧动画
+
+`pkg/anim`。两个类型：`Clip{Name, Frames, FPS, Loop}` 是"一段帧序列"，`Set` 是"一组片段 + 当前状态"。
+
+- `Set.Play(name)` 幂等：同名再调不重置（每帧无脑调 Play 不会把动画锁在第一帧）。
+- `Set.Replay(name)` 强制从头播；`Set.Update(dt)` 推进；`Set.Index()` 取当前帧号；`Set.Frame()` 直接取 `Src` 矩形喂给 `render.Sprite.Src`；`Set.Done()` 判断非循环片段是否播完；`Set.SetSpeed(k)` 变速（受击慢放、跑步加速）。
+- 没有绘制：`pkg/anim` 不 import ebiten，画面全靠 `render` 那一条通路。
+
+证据：`pkg/anim` 9 个测试。示例里 `examples/platformer/art.go` 用 `foxStrip()` 生成 4 帧 16×16，`animClips()` 组出 `idle`/`run`，`game.go` 按速度切状态。
+
+```bash
+CGO_ENABLED=0 go test ./pkg/anim/ -v
+```
+
+## ② 单向平台 / 斜坡 / 台阶
+
+`pkg/physics`，四个字段和一条规则：
+
+- `OneWay`：从上方落下时阻挡，其余方向一律穿过。`prevBottom > o.Y+0.5` 才算"从上面来"，所以"跳上去"和"已经在平台里"是两件事。
+- `DropThrough`：一个秒级倒计时，>0 期间忽略单向平台——"按住下 + 跳"穿下去，`Step` 自己递减。
+- `Slope`（dy/dx）+ `SurfaceAt(x)`：斜坡在水平移动时**不是墙**（跳过），只在竖直求解时把脚贴到表面高度。正斜率以左上角为高锚点、负斜率以右上角为高锚点，一个公式两个方向。
+- `SlopeRise() = |Slope| * W`：这条斜坡越过多少高度。**若 rise > 方块自身高度，坡面会跑出碰撞体**——关卡编排错误，`examples/platformer` 的 `slopeCheck()` 在载入时检查并报错。
+- `StepUp`：走路的台阶辅助。被挡住时，如果脚下有支撑、目标位置在 `StepUp` 高度内是空的，就抬腿走上去（一单位一单位地试，取最小抬升）。没有它，斜坡顶端接平台就是一道隐形墙。
+
+证据：`pkg/physics` 44 个测试，其中 `stepup_test.go` 7 个（走上 4 单位台阶、只抬最少高度、12 单位墙拒绝、默认关闭、悬空不许爬、头顶有天花板拒绝、斜坡接平台能上去），`tunnel_test.go` 4 个，`platform_test.go` 覆盖单向/斜坡。
+
+```bash
+CGO_ENABLED=0 go test ./pkg/physics/ -run 'Slope|OneWay|StepUp' -v
+```
+
+## ③ 关卡切换编排
+
+`pkg/scene`。`Transition{OutTime, InTime}` + `Phase`（`Idle`→`FadingOut`→`Swapping`→`FadingIn`→`Idle`）+ `Loader` 接口（只要两个方法：`LoadScene(name)`、`ReleaseScene(name)`，所以它不认识 `assets`）。
+
+- `Go(name)` 只登记请求，真正换场景发生在淡出结束那一帧：先释放旧场景、再加载新场景、再淡入。
+- `OnSwap(func(string) error)` 挂钩、`OnError` / `LastError()` 收集失败、`SetCurrent(name)` 让引导（bootstrap）时不算一次切换。
+- 踩坑记一笔：淡出完成判断必须带 `timeEps = 1e-9`，12 帧 × 1/60 累加起来会差一点点，用 `>=` 会永远不 swap。
+
+证据：`pkg/scene` 7 个测试。示例里走出 `exitX` → 淡出 → 换关卡（`hills` ⇄ `cave`）→ 淡入，同时存档。
+
+```bash
+CGO_ENABLED=0 go test ./pkg/scene/ -v
+```
+
+## ④ 字体子集化
+
+`tools/subset-font.py`（fonttools 4.69.1），字符集 = ASCII `0x20–0x7E` + GB2312 一级汉字（`0xB0A1–0xD7F9`）+ 常用标点 + `--extra` + **`--scan DIR`**（遍历 `.go/.json/.md/.tmx/.txt/.yaml/.yml`，把仓库里真正出现过的字都收进来）。子集化保留 `layout_features=["*"]`、`name_IDs=["*"]`（OFL 许可要求）、`notdef_outline=True`。
+
+| | 之前 | 之后 |
+| --- | --- | --- |
+| 字体文件 | 7 316 996 B | **741 120 B / 3 919 字** |
+| `examples/topdown/assets` | 7.8 MB | **840 KB** |
+| `dist/game.pak` | 1.9 MB | **324 KB**（源的 35%） |
+
+全量字体移出素材目录（`tools/font-src/`，已 `.gitignore`），`make font` 重新生成；`PYTHON=/tmp/fontenv/bin/python` 是因为本机 `pip3 --user` 被禁。
+
+```bash
+make font && make pak && ls -l dist/game.pak
+```
+
+## ⑤ 刚体物理（box2d）
+
+选型是 `oliverbestmann/box2d-go v0.1.1`——**纯 Go**（ccgo 把 Box2D v3 的 C 翻成 Go），`grep 'import "C"'` 无命中，所以 `CGO_ENABLED=0` 也能用，这是关键。
+
+分两层，因为分层规则禁止兄弟包互引：
+
+- `pkg/physics/rigid.go`：契约，不含后端。`ShapeKind`（Box/Circle/Poly）、`Shape` + `BoxShape/CircleShape/PolyShape`、`RigidDef`、`Rigid` 接口、`RigidWorld`（`Add/Step/Bodies/Count/Close`）、`RigidContact{Begin/End/Hit}`（`Kind` 加了第四个值 `Hit`，带 `Speed` 与撞击点）。
+- `pkg/physics/box2d`：适配器（`pkg/a/...` 可以 import `pkg/a`，规则不破例）。`Config{Gravity,SubSteps,DisableSleep,MaxSpeed}`、`World.Add/Step/Bodies/Count/Stats/Close`、`Body.Position/SetPosition/Angle/Velocity/ApplyImpulse/Mass/Awake/Data`。
+- `pkg/physics/box2d/debug.go`：把 Box2D 的 `DebugDraw` 回调转成线段，喂给本地 `Wire` 接口（`debugdraw.Drawer` 结构化满足，不需要互相 import）。
+
+两处与 AABB 空间**不同**，都写在包注释里：圆心定位（AABB 是左上角）、Y 轴不翻转（正重力向 +Y = 屏幕向下）。
+
+证据：12 个测试（落地静止、restitution 反弹、Sensor 一进一出且不阻挡、Hit 带速度与点、销毁后安全、六边形落地、**同场景两次构建 180 步后逐位相同**、Mask 不交无接触、同冲量轻者更快且静态体不动、300 箱 180 步全有限、Close 后 Step 安全、线框出 ≥20 条线）。
+
+性能（`-benchtime 60x`）：
+
+| 场景 | 每步 | 占 16.6 ms 帧预算 |
+| --- | --- | --- |
+| 300 箱 | **0.574 ms** | 3.4% |
+| 300 箱 + 1000 子弹 | **2.714 ms** | 16% |
+
+另有 `examples/crates`（物理沙盒，不是第三个示例游戏，是验证台）：4 个静态体 + 20 箱 + 2 球，`FOX_WIRE=1` 开线框，`FOX_CAPTURE` 抓帧。
+
+```bash
+CGO_ENABLED=0 go test ./pkg/physics/box2d/ -v
+CGO_ENABLED=0 make bench            # 含 BenchmarkStep300 / BenchmarkStep300Plus1000Bullets
+CGO_ENABLED=0 make run-crates       # 或 make shot-crates 抓帧
+```
+
+## ⑥ 等距 / 自由相机
+
+`pkg/camera` 加 `Projection`（`Ortho` / `Iso`）+ `Rotation` + `IsoRatio`（默认 `0.5`，也就是 2:1 等距）。
+
+- 一个 `matrix()` 统一构造"缩放 → 旋转 → 等距 → 平移"，`GeoM` 与 `ScreenToWorld` 真矩阵求逆共用它，不会出现"画得对、点不准"。
+- `ViewRect()` 用反变换取四个角再求 AABB，所以旋转/等距视口下的剔除仍然正确。
+- `Billboards()` / `WorldMatrix(p)` 实现 `core.Projector`：精灵仍立在世界上（等距下是"西班牙式"立牌），`pkg/render` 在 `Projector && Billboards()` 时把精灵自己的世界矩阵叠上去。
+- 关掉 `Projection=Iso` 就是普通正交；`Rotation=0` 就是固定视角。"非固定视角"因此是**一个相机的三个参数**，不是三套相机。
+
+证据：`pkg/camera` 17 个测试（`iso_test.go` 专测投影、反变换、视口 AABB、billboard 矩阵）。
+
+```bash
+CGO_ENABLED=0 go test ./pkg/camera/ -v
+```
+
+## ⑦ 存档
+
+`pkg/save`：`Write` / `WriteBytes` 走"临时文件 + `Sync` + `Chmod 0644` + `Rename`"，断电也不会留半个文件；`Load` 把 `ErrNotExist`（第一次玩）和"文件坏了"分开；`Exists` / `Remove` / `Dir(app)` / `Path(app)` 走 `os.UserConfigDir()`。
+
+证据：8 个测试。示例里每次切关卡写一份（`FOX_NO_SAVE=1` 关掉，抓帧用）。
+
+```bash
+CGO_ENABLED=0 go test ./pkg/save/ -v
+```
+
+## ⑧ 视差背景
+
+`pkg/parallax`：`Layer{Image, Factor, Y, Scale, RepeatX, RepeatY, Alpha, Tint, ParallaxY}` + `System.Add/Len/Layers` + 纯函数 `Offset`/`wrap` + `Draw(dst, camX, camY, viewW, viewH)`。
+
+踩坑：最初平铺循环里复用同一个 `DrawImageOptions`，`GeoM` 累加导致整层跑出屏；现在每块 tile 复制 base options。另一个坑就是⑬里的像素对齐。
+
+证据：6 个测试。示例三层（因子 0 / 0.2 / 0.5）。
+
+```bash
+CGO_ENABLED=0 go test ./pkg/parallax/ -v
+```
+
+## ⑨ 视觉回归
+
+`internal/visreg`（CLI）：`-want/-got/-out/-json/-tolerance(默认2)/-max-diff(默认0.001)/-quiet`。差异像素涂洋红写 diff PNG，退出码 0/1/2。
+
+三张基线在 `docs/img/baselines/`，`make baseline` 重生成，`make visreg` 比对：
+
+```bash
+CGO_ENABLED=0 make baseline   # topdown 72 帧 / platformer 200 帧 / crates 240 帧
+CGO_ENABLED=0 make visreg
+# ok: 480x270 identical (129600 px)   ← 三条都是这句
+```
+
+**让视觉回归真正成立的关键改动**：`engine.Config.Deterministic`（时钟喂常量 `FixedStep` 而不是真实 dt）。没有它，同一份代码两次抓帧会有几十像素的随机漂移，比对毫无意义。
+
+- `platformer`：两次抓帧 129600 px 完全一致。
+- `topdown`：要同时 `FOX_DET=1 FOX_DEBUG=0 FOX_HUD=0`（`pkg/debug` 的帧面板画的是真实时间，本身就是变量）。
+
+## ⑩ 自动 playtest
+
+两层：`pkg/playtest`（`Report` 扁平 JSON + `Minimums` + `Check() → []Violation`，纯逻辑，7 个测试）和 `internal/playtest`（CLI，默认阈值 `min-frames 280 / distance 300 / shots 20 / broken 1 / damage 5 / entities 100 / fps 20`）。
+
+驱动在示例里：`examples/topdown/bot.go`，`FOX_PLAYTEST=<dir>` 打开、`FOX_PLAYTEST_FRAMES` 调长度；8 方向 × 45 帧固定路线、每 9 帧开火，跑完写 `playtest.json` 再 `os.Exit(0)`。
+
+实测 300 帧：535 单位位移 / 34 发子弹 / 破坏 6 / 伤害 13 / 209 实体 / 49.5 fps → `internal/playtest` 判 ok。
+
+```bash
+CGO_ENABLED=0 make playtest && cat dist/playtest/playtest.json | head -20
+```
+
+## ⑪ `-race` 可用
+
+两个独立的坑，都解决在 `Makefile` 的 `race` 目标里：
+
+1. `CGO_ENABLED=1` 时默认用 `/Library/Developer/CommandLineTools` 的老 `ld`，读不了 Xcode SDK 的 `.tbd`，报 `tapi error: malformed file`。解法：`SDK=$(xcrun --sdk macosx --show-sdk-path)`，把 `SDKROOT` / `CGO_CFLAGS` / `CGO_LDFLAGS` 都指到 `-isysroot $SDK`。
+2. `-race` 会打开 `checkptr`，而 box2d-go 的 unsafe 指针算术合法但不合 `checkptr` 的口味，直接 `fatal error: checkptr: pointer arithmetic result points to invalid allocation`。解法：只给这一个包关掉检查 `-gcflags="$(BOX2D)=-d=checkptr=0"`。
+
+```bash
+CGO_ENABLED=0 make race      # 切 cgo + Xcode SDK + checkptr 例外，35 个包全 ok、无 FAIL
+```
+
+## ⑫ 第二个示例（横版）
+
+`examples/platformer`，**全程序化美术，零素材文件**（`art.go` 里 `solid()` 1×1 白图、`gradient()`、`hills()`、`foxStrip()` 4 帧 16×16）。
+
+覆盖到的引擎件：`anim`（idle/run）、`physics`（重力 900、跑速 110、跳 260、土狼时间 0.08、跳跃缓冲 0.10、单向平台、斜坡、台阶）、`scene`（走出 `exitX` 切关）、`save`（切关存档）、`parallax`（三层）、`render`（y 排序 + 像素对齐）、`camera`（跟随 + 边界）、`feedback`（可选）。
+
+"通用"的实证：俯视示例和横版示例**没有共享任何玩法代码**，共享的是引擎包；两个示例的相机是同一个结构体，参数不同。
+
+```bash
+CGO_ENABLED=0 make run-platformer   # 手动玩：A/D 或 ←→ 跑，空格/W/↑ 跳，S/↓ 穿单向平台，R 清存档
+CGO_ENABLED=0 make shot-platformer  # 抓一帧到 dist/capture-platformer/
+```
+
+---
+
+## ⑬ 横版"地面会闪"与"物体穿模"
+
+这两条是你上手玩之后点出来的，原因各不相同，都不是"看起来的小毛病"。
+
+### 闪：相机的小数位移
+
+复现方式是抓连续两帧逐像素比：静止时两帧 129600 px 完全一致，说明不是"静止也闪"；但 `scene.json` 里 `camera.pos` 是 `373.571 / 375.405 / 377.238` 这种小数——相机平滑跟随产生非整数平移，方块边缘落在半像素上，Ebiten 的过滤把一条边摊到两列，地面砖缝就一开一合。
+
+三处修：
+
+1. `pkg/render`：新增 `Renderer.Snap`（默认开）。相机矩阵乘完之后调 `snapTranslation(&op.GeoM)`——反解线性部分，**只有纯平移相机**才把平移量 `math.Round` 到整像素；旋转/缩放/等距一律跳过（不能为了消闪把等距网格也拽偏）。billboard 分支不参与。
+2. `pkg/parallax`：瓦片尺寸是整像素时，每块 tile 的位置也取整（`nearlyInt` 判断），否则只会造成间距不均。
+3. `pkg/camera` 平滑跟随本身不动——闪是**采样**问题，不是**运动**问题。
+
+证据（实测两帧的色块边界）：地面那一行所有边界位移都是 **整数 2 px**（20→18、160→158、180→178、400→398），没有半像素过渡；视差层按因子位移 1 px。`pkg/render/snap_test.go` 4 组测试锁住几何。
+
+### 穿模：三个不同的原因
+
+1. **高速穿透**（子弹打薄墙、快落穿薄平台）：`Space.Move` 现在把位移按 `maxSubStep = 4` 切片，每片重新取脚底高度再解算；整段没有被推开时最后**精确赋值**成 `before+delta`，消除累加漂移。4 单位 = 8px 平台的一半，穿透是"不可能"而不是"不常见"。测试 `tunnel_test.go`：1000 单位/秒落 8px 平台必须停在 y=200；20 单位/步撞 4px 墙必须停住；无阻挡位移必须逐位相等。
+2. **斜坡表面跑出碰撞体**（数据错）：旧关卡里 `slope 0.5 × 宽 100 = 落差 50 > 块高 30`，坡面右端跑到地面块下面，狐狸走上去就被贴到画面外——看起来就是"陷进地里"。现在 `SlopeRise()` 让这种数据可判，`slopeCheck()` 在载入时报错；两个关卡按"rise ≤ 高度"重写。
+3. **美术与碰撞不一致**（画矩形、碰梯形）：斜坡以前按矩形精灵画，碰撞是楔形，两者天然对不上。现在示例里的 `terrain` 层（`examples/platformer/terrain.go`）用 `vector.Path` + `DrawTriangles` 按**同一组角点**（`block.corners()` 由 `SurfaceAt` 推导）填梯形，并沿可走边画 2 单位草线；平地也加了同一条草线（`groundCap`），所以坡道和平台边缘长得一样。
+
+最后一处细节值得记：斜坡顶端接平台时，脚是按**身体中心**贴到坡面的，所以前缘会先撞上平台的侧壁——差 slope×半宽 ≈ 3 px 的隐形墙。这就是 `StepUp`（②）存在的原因，示例里给狐狸 6 单位。
+
+![斜坡：楔形美术 + 草线，和碰撞面同一组角点](img/phase9-ramp.png)
+
+现场验证：
+
+```bash
+CGO_ENABLED=0 make run-platformer
+# 走完整张图（约 1360 单位）→ 自动切到 cave → 再走到 1200 → 回到 hills
+CGO_ENABLED=0 FOX_AUTO=run FOX_CAPTURE=/tmp/lv FOX_CAPTURE_FRAME=900 go run ./examples/platformer
+python3 -c "import json;d=json.load(open('/tmp/lv/scene.json'));print(d['world']['level'],d['world']['player'])"
+```
+
+---
+
+## 复跑全部验收
+
+```bash
+export CGO_ENABLED=0
+make check        # 35 个包，305 个测试函数
+make visreg       # 三条基线逐像素一致
+make playtest     # 机器人跑 300 帧，阈值判定 ok
+make bench        # 渲染 18.9 µs/帧；box2d 300 箱 0.574 ms/步、+1000 子弹 2.714 ms/步
+make race         # 数据竞争检测，35 个包全 ok
+make pak          # dist/game.pak 324 KB
+```
+
+生成物在 `dist/`（`capture-*` 抓帧、`playtest/playtest.json`、`game.pak`），基线在 `docs/img/baselines/`。
+`go build ./...` 会在仓库根留下 `platformer`/`visreg`/`crates` 等同名可执行文件，提交前记得 `rm -f`（`make build` 只输出 `dist/fox-topdown` 一个二进制，其余仍会落在根目录）。

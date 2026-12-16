@@ -9,8 +9,17 @@ PYTHON ?= python3
 
 # Ebiten does not need cgo on macOS, and some Command Line Tools installs ship a
 # linker older than their SDK, which makes the cgo link fail with a tapi error.
-# Building with cgo off avoids that whole class of problem.
+# Building with cgo off avoids that whole class of problem. The race detector
+# needs cgo, so `make race` switches it back on and points the C toolchain at the
+# Xcode SDK instead of the Command Line Tools one (see the target).
 export CGO_ENABLED ?= 0
+
+# `xcrun` resolves to whatever xcode-select points at; asking for the macOS SDK
+# explicitly is what `make race` needs.
+SDK ?= $(shell xcrun --sdk macosx --show-sdk-path 2>/dev/null)
+# The Box2D port does pointer arithmetic that the race detector's checkptr
+# rejects; see the race target.
+BOX2D ?= github.com/oliverbestmann/box2d-go
 EXAMPLE ?= ./examples/topdown
 
 .PHONY: help
@@ -37,12 +46,19 @@ cover: ## Run tests with a coverage report
 	$(GO) tool cover -func=coverage.out | tail -1
 
 .PHONY: race
-# Needs a working cgo link. On this machine the Command Line Tools linker is
-# older than the macOS SDK, so every cgo link dies with "tapi error: malformed
-# file" and this target cannot run; nothing in the engine is goroutine-driven,
-# so the plain `make test` is the safety net that matters.
-race: ## Run the full test suite with the race detector
-	$(GO) test -race ./...
+# The race detector links through cgo. With the Command Line Tools linker that
+# link dies with "tapi error: malformed file" (the linker is older than the SDK's
+# .tbd stubs). Pointing CC and the flags at the Xcode SDK fixes it, so this
+# target turns cgo back on for its own invocation only.
+#
+# The race detector also turns on checkptr, which rejects the unsafe pointer
+# arithmetic Box2D's Go port is built on ("checkptr: pointer arithmetic result
+# points to invalid allocation"). Turning checkptr off for that dependency only
+# keeps races in our own code visible while letting the solver run.
+race: ## Run the full test suite with the race detector (needs Xcode's linker)
+	CGO_ENABLED=1 SDKROOT=$(SDK) CGO_CFLAGS="-isysroot $(SDK)" \
+		CGO_LDFLAGS="-isysroot $(SDK)" \
+		$(GO) test -race -gcflags="$(BOX2D)=-d=checkptr=0" ./...
 
 .PHONY: assets
 assets: ## Rebuild the atlas and the pak from the asset directory
@@ -86,6 +102,70 @@ font: ## Re-cut the CJK font down to the characters the demo can draw (needs fon
 		tools/font-src/fusion-pixel-12px.ttf \
 		examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf \
 		--scan .
+
+PLATFORMER ?= ./examples/platformer
+CRATES ?= ./examples/crates
+
+# Deterministic capture: the engine feeds the clock a constant delta, so frame N
+# is always the same picture. The overlay and the HUD are off because they print
+# wall-clock numbers that change on every run.
+DET = FOX_DET=1 FOX_DEBUG=0 FOX_HUD=0
+
+.PHONY: run-platformer
+run-platformer: ## Run the platformer demo
+	$(GO) run $(PLATFORMER)
+
+.PHONY: shot-platformer
+shot-platformer: ## Capture one deterministic platformer frame into dist/capture-platformer/
+	rm -rf dist/capture-platformer
+	FOX_AUTO=run FOX_CAPTURE=dist/capture-platformer FOX_CAPTURE_FRAME=200 $(GO) run $(PLATFORMER)
+
+.PHONY: run-crates
+run-crates: ## Run the Box2D sandbox (F2 toggles the wireframe, R resets)
+	$(GO) run $(CRATES)
+
+.PHONY: shot-crates
+shot-crates: ## Capture the sandbox with the solver wireframe on
+	rm -rf dist/capture-crates
+	FOX_WIRE=1 FOX_CAPTURE=dist/capture-crates FOX_CAPTURE_FRAME=240 $(GO) run $(CRATES)
+
+.PHONY: bench
+bench: ## Time the rigid body backend at the engine's performance target
+	$(GO) test ./pkg/physics/box2d -run XXX -bench . -benchtime 120x
+
+.PHONY: playtest
+playtest: ## Let the top-down demo play itself, then judge the report
+	rm -rf dist/playtest
+	FOX_PLAYTEST=dist/playtest FOX_PLAYTEST_FRAMES=300 $(GO) run $(EXAMPLE)
+	$(GO) run ./internal/playtest -in dist/playtest/playtest.json
+
+.PHONY: baseline
+baseline: ## Refresh the visual regression baselines from fresh captures
+	rm -rf dist/capture-visreg
+	$(DET) FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/topdown FOX_CAPTURE_FRAME=70 $(GO) run $(EXAMPLE)
+	FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/platformer FOX_CAPTURE_FRAME=200 $(GO) run $(PLATFORMER)
+	FOX_WIRE=1 FOX_CAPTURE=dist/capture-visreg/crates FOX_CAPTURE_FRAME=240 $(GO) run $(CRATES)
+	mkdir -p docs/img/baselines
+	cp dist/capture-visreg/topdown/frame.png docs/img/baselines/topdown.png
+	cp dist/capture-visreg/platformer/frame.png docs/img/baselines/platformer.png
+	cp dist/capture-visreg/crates/frame.png docs/img/baselines/crates.png
+	@echo "baselines: docs/img/baselines/{topdown,platformer,crates}.png"
+
+.PHONY: visreg
+visreg: ## Compare fresh captures against the committed baselines
+	rm -rf dist/capture-visreg
+	$(DET) FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/topdown FOX_CAPTURE_FRAME=70 $(GO) run $(EXAMPLE)
+	FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/platformer FOX_CAPTURE_FRAME=200 $(GO) run $(PLATFORMER)
+	FOX_WIRE=1 FOX_CAPTURE=dist/capture-visreg/crates FOX_CAPTURE_FRAME=240 $(GO) run $(CRATES)
+	$(GO) run ./internal/visreg -want docs/img/baselines/topdown.png \
+		-got dist/capture-visreg/topdown/frame.png \
+		-out dist/capture-visreg/topdown.diff.png
+	$(GO) run ./internal/visreg -want docs/img/baselines/platformer.png \
+		-got dist/capture-visreg/platformer/frame.png \
+		-out dist/capture-visreg/platformer.diff.png
+	$(GO) run ./internal/visreg -want docs/img/baselines/crates.png \
+		-got dist/capture-visreg/crates/frame.png \
+		-out dist/capture-visreg/crates.diff.png
 
 .PHONY: shot-menu
 shot-menu: ## Render a frame with the pause menu open (UI layer evidence)

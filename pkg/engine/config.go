@@ -25,6 +25,12 @@ type Config struct {
 	// DisableVsync turns off vertical sync. On by default: without it the loop
 	// runs thousands of frames per second and burns a core for nothing.
 	DisableVsync bool
+	// Deterministic feeds the clock a constant frame delta instead of the real
+	// one. Every frame then advances the world by exactly one fixed step, so a
+	// given frame number always shows the same picture — which is what makes
+	// screenshots comparable and a captured run reproducible. It is for captures,
+	// replays and tests; a game you play should leave it off.
+	Deterministic bool
 }
 
 // withDefaults fills in every zero value with a sane one.

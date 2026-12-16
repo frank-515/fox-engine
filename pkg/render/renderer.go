@@ -1,6 +1,8 @@
 package render
 
 import (
+	"math"
+
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"github.com/frank515/fox-engine/pkg/core"
@@ -25,6 +27,18 @@ type Renderer struct {
 	cam core.Transform
 	q   Queue
 
+	// Snap rounds each sprite's final device position to whole pixels when the
+	// camera is a plain translation. Without it a smoothly following camera puts
+	// every edge on a fractional pixel, and Ebiten's filtering spreads one
+	// sprite edge over two columns: a ground tile then shimmers as the camera
+	// creeps, and the seam between two tiles opens and closes. Rounding the
+	// translation is what makes pixel art sit still.
+	//
+	// On by default. Turn it off for a camera that rotates, zooms fractionally
+	// or projects isometrically, where snapping would make motion stutter
+	// instead of smoothing it.
+	Snap bool
+
 	// TrackLastFrame keeps a plain-data copy of the last frame so tools can
 	// inspect what was drawn and what was culled. Off by default: it costs an
 	// allocation per frame and no game needs it at runtime.
@@ -41,7 +55,7 @@ type Renderer struct {
 
 // New creates a renderer that draws through cam. cam may be nil, in which case
 // world space and canvas space are the same (useful for menu screens).
-func New(cam core.Transform) *Renderer { return &Renderer{cam: cam} }
+func New(cam core.Transform) *Renderer { return &Renderer{cam: cam, Snap: true} }
 
 // Name implements engine.Module.
 func (r *Renderer) Name() string { return "render.sprite" }
@@ -135,6 +149,9 @@ func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 			if hasCam {
 				op.GeoM.Concat(camM)
 			}
+			if r.Snap {
+				snapTranslation(&op.GeoM)
+			}
 		}
 		dst.DrawImage(tex, op)
 		r.Drawn++
@@ -144,6 +161,30 @@ func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 	}
 
 	r.q.Reset()
+}
+
+// snapTranslation rounds the translation of a matrix whose linear part is the
+// identity — a camera that only translates. Anything else (rotation, zoom,
+// isometric squash) is left alone: rounding there turns smooth motion into
+// judder and cannot fix the seams anyway.
+func snapTranslation(m *ebiten.GeoM) {
+	ox, oy := m.Apply(0, 0)
+	xx, xy := m.Apply(1, 0)
+	yx, yy := m.Apply(0, 1)
+
+	const eps = 1e-9
+	if math.Abs(xx-ox-1) > eps || math.Abs(xy-oy) > eps ||
+		math.Abs(yx-ox) > eps || math.Abs(yy-oy-1) > eps {
+		return
+	}
+
+	dx, dy := math.Round(ox)-ox, math.Round(oy)-oy
+	if dx == 0 && dy == 0 {
+		return
+	}
+	// GeoM methods append on the right, so this shifts the finished point rather
+	// than the source: exactly what a pixel correction should do.
+	m.Translate(dx, dy)
 }
 
 // record appends one sprite to the frame snapshot.

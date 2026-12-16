@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
@@ -251,6 +252,10 @@ type game struct {
 	autoFire   bool
 	ticks      int
 	injectFire bool
+
+	// bot drives the fox itself when FOX_PLAYTEST is set, and reports what
+	// happened when it is done (see bot.go).
+	bot *bot
 }
 
 func newGame(cam *camera.Camera, rd *render.Renderer, dd *debugdraw.Drawer, in *input.Map, as *assets.Loader) *game {
@@ -261,6 +266,7 @@ func newGame(cam *camera.Camera, rd *render.Renderer, dd *debugdraw.Drawer, in *
 	return &game{
 		cam: cam, rd: rd, dd: dd, in: in, as: as,
 		auto: mode != "", autoFire: mode == "run",
+		bot: newBot(),
 	}
 }
 
@@ -386,6 +392,7 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 	if !g.seeded || g.paused {
 		return
 	}
+	stepStart := time.Now()
 	if g.in.JustPressed(actReload) {
 		g.reloadAll()
 	}
@@ -403,6 +410,14 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 			g.injectFire = true
 		}
 	}
+	fire := false
+	if g.bot != nil {
+		var pull bool
+		v, pull = g.bot.input(g.bot.frame)
+		if pull {
+			fire = true
+		}
+	}
 	if v.X != 0 || v.Y != 0 {
 		g.facing = v.Normalized()
 	}
@@ -413,9 +428,12 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 	g.space.Move(id, v.Mul(foxSpeed*dt))
 	g.clampPlayer(c, g.space.Body(id))
 
-	if g.in.JustPressed(actFire) || g.injectFire {
+	if g.in.JustPressed(actFire) || g.injectFire || fire {
 		g.injectFire = false
 		g.fire()
+		if g.bot != nil {
+			g.bot.shots++
+		}
 	}
 
 	contacts := g.space.Step(dt)
@@ -430,6 +448,10 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 	// Deferred destruction: entities stay valid for the whole step and vanish at
 	// the end of it, which keeps the loops above simple.
 	g.world.Flush()
+
+	if g.bot != nil {
+		g.bot.after(g, time.Since(stepStart))
+	}
 }
 
 // Update advances the camera and polls the asset files. Variable-rate work, as

@@ -4,6 +4,74 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.9.0-systems] - 2026-12-16
+
+第六到第九期：把 `docs/STATUS.md` 点名的 12 项缺口一次做完，并在你上手玩之后，
+修掉横版示例的"地面闪"和"物体穿模"。逐项验收见 `docs/ACCEPTANCE.md`。
+
+### Added
+- `pkg/anim`：帧动画。`Clip{Name,Frames,FPS,Loop}`、`Set`（`Play` 幂等 / `Replay` / `Update` / `Index` / `Frame` /
+  `Done` / `SetSpeed`）。不 import ebiten，9 个单测。
+- `pkg/scene`：关卡切换编排。`Transition{OutTime,InTime}` + `Phase` + `Loader`（只要 `LoadScene`/`ReleaseScene`）+
+  `Go`/`Update`/`Alpha`/`OnSwap`/`OnError`/`SetCurrent`。淡出 → 释放旧场景 → 加载新场景 → 淡入，7 个单测。
+- `pkg/save`：存档。`Write`/`WriteBytes`（临时文件 + `Sync` + `Chmod 0644` + `Rename`）、`Load`（`ErrNotExist`
+  与"损坏"分开）、`Exists`/`Remove`/`Dir`/`Path`。8 个单测。
+- `pkg/parallax`：多层视差。`Layer{Image,Factor,Y,Scale,RepeatX,RepeatY,Alpha,Tint,ParallaxY}`、`System`、纯函数
+  `Offset`/`wrap`、`Draw`。平铺时每块 tile 复制 options（复用会让 `GeoM` 累加）。6 个单测。
+- `pkg/playtest`：机器人报告（扁平 JSON）+ `Minimums` + `Check` → `[]Violation`。7 个单测。
+- `pkg/physics/rigid.go`：刚体契约（`ShapeKind`/`Shape`/`RigidDef`/`Rigid`/`RigidWorld`/`RigidContact`，
+  `Kind` 新增 `Hit`）。不含任何后端。
+- `pkg/physics/box2d`：Box2D v3（`oliverbestmann/box2d-go v0.1.1`，**纯 Go、无需 cgo**）适配器。
+  `Config{Gravity,SubSteps,DisableSleep,MaxSpeed}`、`World.Add/Step/Bodies/Count/Stats/Close`、
+  `Body.Position/Angle/Velocity/ApplyImpulse/Mass/Awake/Data`；`debug.go` 把求解器线框画进任意 `Wire` 接口。
+  12 个单测 + 2 个基准（300 箱 0.574 ms/步，+1000 子弹 2.714 ms/步）。
+- `pkg/physics`：`Body.OneWay` / `DropThrough` / `Slope` / `SurfaceAt(x)` / `SlopeRise()` / `StepUp`。
+  竖直求解支持负斜率（右上角为高锚点）；水平方向斜坡永不阻挡；台阶辅助三条件（有支撑、不超高、目标为空）。
+- `pkg/physics.Space.Move`：按 `maxSubStep = 4` 切片 + 无阻挡时精确赋值；`resolveAxis` 返回是否被推开。
+  `tunnel_test.go` 4 个测试（1000 单位/秒落 8px 平台、20 单位/步撞 4px 墙、无阻挡位移逐位相等、短位移原样应用）。
+- `pkg/camera`：`Projection`（Ortho/Iso）+ `Rotation` + `IsoRatio`（默认 0.5 = 2:1）；`matrix()` 统一构造，
+  `ViewRect` 用反变换取 AABB，`ScreenToWorld` 真矩阵求逆，`Billboards()`/`WorldMatrix(p)` 实现 `core.Projector`。
+  `pkg/render` 在 `Projector && Billboards()` 时叠加精灵世界矩阵。17 个单测（`iso_test.go`）。
+- `pkg/render`：`Renderer.Snap`（默认开）+ `snapTranslation`——只对纯平移相机把平移量取整到像素，
+  旋转/缩放/等距一律跳过。`snap_test.go` 4 组测试。
+- `pkg/engine.Config.Deterministic`：时钟喂常量 `FixedStep` 而不是真实 dt。视觉回归与抓帧对比的前提。
+- `internal/visreg`：逐像素回归 CLI（`-want/-got/-out/-json/-tolerance/-max-diff/-quiet`，差异涂洋红，退出码 0/1/2）。
+  8 个单测；3 张基线在 `docs/img/baselines/`。
+- `internal/playtest`：报告判定 CLI（默认阈值 min-frames 280 / distance 300 / shots 20 / broken 1 / damage 5 /
+  entities 100 / fps 20）。
+- `examples/platformer`：第二个示例（横版，全程序化美术、零素材文件）。跑跳 + 土狼时间 + 跳跃缓冲、单向平台、
+  斜坡、两关切换（hills ⇄ cave）+ 存档、三层视差、`terrain` 层用 `vector.Path` 填梯形斜坡并画 2 单位草线、
+  `slopeCheck()` 载入时校验坡高。
+- `examples/crates`：Box2D 验证台（不是第三个示例游戏）。4 静态体 + 20 箱 + 2 球，`FOX_WIRE=1` 打开线框，
+  `FOX_CAPTURE` 抓帧写 `frame.png` + `scene.json`（含 solver/contacts/islands/energy）。
+- `examples/topdown/bot.go`：自走机器人（`FOX_PLAYTEST=<dir>`，8 方向 × 45 帧 + 每 9 帧开火，跑完写
+  `playtest.json` 并退出）。
+- `tools/subset-font.py` + `make font`：字符集 = ASCII + GB2312 一级汉字 + 标点 + `--extra` + `--scan <dir>`
+  （扫仓库真实用字）。字体 7 316 996 B → **741 120 B / 3 919 字**。
+- `Makefile`：`race`（切 cgo + 指 Xcode SDK + 只给 box2d-go 关 checkptr）、`font`、`shot-platformer`、
+  `run-platformer`、`shot-crates`、`run-crates`、`playtest`、`baseline`、`visreg`、`bench`；变量 `PYTHON`/`SDK`/
+  `BOX2D`/`PLATFORMER`/`CRATES`/`DET`。
+- `docs/ACCEPTANCE.md`：12 项 + 闪/穿模修复的验收书（做了什么 / 证据 / 复跑命令）。
+
+### Changed
+- `pkg/physics.Kind` 增加第四个值 `Hit`（刚体的撞击事件，带 `Speed` 与撞击点）；`String()` 输出 `"hit"`。
+- `go.mod`：新增直接依赖 `oliverbestmann/box2d-go v0.1.1`（纯 Go，不破坏 `CGO_ENABLED=0`）。依赖总数 8 → 9。
+- 字体全量文件移出素材目录（`tools/font-src/`，已 `.gitignore`）；`examples/topdown/assets` 7.8 MB → 840 KB，
+  `dist/game.pak` 1.9 MB → **324 KB**。
+- `examples/platformer` 关卡数据重写：所有斜坡满足 `|slope| × W <= H`（原来的 `0.5 × 100 > 30`、`0.6 × 90 > 40`
+  会把坡面跑到地面块下面，就是"陷进地里"）；斜坡顶接平台时平台比坡顶低 2 单位，避免前缘撞侧壁。
+- 平地与斜坡现在共用同一条 2 单位草线（`groundCap`），屏幕上的可走边和碰撞面同源。
+
+### Fixed
+- 横版示例"固定不动的地方会闪（地面闪）"：相机平滑跟随产生小数平移，方块边缘落在半像素上，砖缝一开一合。
+  `Renderer.Snap` 在采样前把纯平移取整；视差瓦片同样取整。实测相邻两帧地面边界位移**全部是整数 2 px**。
+- "物体会穿模"三个原因分别修掉：高速穿透（子步进 + 精确落点）、斜坡数据越界（`SlopeRise` + 载入校验）、
+  美术与碰撞不一致（楔形按 `SurfaceAt` 的角点绘制）。
+- 斜坡顶接平台处的约 3 px 隐形墙：`Body.StepUp`（示例给狐狸 6 单位）。
+- `-race` 可用：根因是 CLT 的老 `ld` 读不了 Xcode SDK 的 `.tbd`（`tapi error`）+ box2d-go 的 unsafe 指针算术
+  触发 checkptr。`make race` 用 `-isysroot $SDK` 与 `-gcflags=github.com/oliverbestmann/box2d-go=-d=checkptr=0` 解决，
+  35 个包全 ok。
+
 ## [v0.8.0-ecosystem] - 2026-12-16
 
 第五期半：依赖盘点那一轮。用户的要求是「重复检查、完善一下，看还需要引入什么第三方依赖，

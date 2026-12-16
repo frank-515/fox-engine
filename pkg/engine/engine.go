@@ -182,7 +182,13 @@ func (l *gameLoop) Update() error {
 	raw := now.Sub(e.last).Seconds()
 	e.last = now
 
-	e.clock.Tick(raw)
+	if e.cfg.Deterministic {
+		// A constant delta: no real-time jitter, so frame N is always the same
+		// state. The stats still record the real wall-clock delta.
+		e.clock.Tick(e.clock.FixedStep)
+	} else {
+		e.clock.Tick(raw)
+	}
 
 	start := time.Now()
 	for e.clock.NextStep() {

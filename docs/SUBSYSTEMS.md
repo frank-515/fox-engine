@@ -268,3 +268,120 @@ r.Draw(dst, tilemap.View{X: camX, Y: camY, W: 480, H: 270, Zoom: 1})
   支持水平/垂直/对角翻转位、图层偏移与不透明度、对象层自定义属性。
 - **不是**：不做等距/六边形投影（数据读得进，画法要另写）、不做无限地图（go-tiled 未解 chunk）、
   不做自动图块/动画图块、不做碰撞生成（对象层交给游戏的物理或 ECS）。
+
+---
+
+## 六、P6–P9 新增的包（`v0.9.0-systems`）
+
+这一轮补的是"每个游戏都要、之前没有"的那批，以及两块工程能力。六个新包全部**不 import ebiten**
+（`pkg/anim`、`scene`、`save`、`playtest` 连 core 都不需要），所以它们能在 `go test` 里被直接断言，
+不需要开窗口。
+
+| 包 | 一句话 | 依赖 |
+| --- | --- | --- |
+| `pkg/anim` | 帧动画：片段 + 播放器状态 | 无 |
+| `pkg/scene` | 关卡切换编排：淡出 → 换场景 → 淡入 | 无 |
+| `pkg/save` | 原子写盘 + 读回 + 位置约定 | 标准库 |
+| `pkg/parallax` | 多层视差背景，可平铺 | core、ebiten |
+| `pkg/playtest` | 机器人报告 + 阈值判定 | 无 |
+| `pkg/physics/box2d` | Box2D v3（纯 Go 移植）适配器 | `pkg/physics`、ebiten（仅线框） |
+
+### `pkg/anim`：帧动画播放器
+
+```go
+clip := anim.Clip{Name: "run", Frames: []image.Rectangle{...}, FPS: 10, Loop: true}
+set := anim.NewSet(clip, anim.Clip{Name: "idle", ...})
+set.Play("run")           // 幂等：同名不重置
+set.Update(1.0 / 60)      // 每帧一次
+dst := set.Frame()        // 直接喂 render.Sprite.Src
+```
+
+- `Play` 幂等、`Replay` 强制重播、`SetSpeed` 变速、`Done` 判非循环片段结束。
+- **是**：片段表 + 状态。**不是**：不做混合（两个动画交叉淡入）、不做骨骼、不做事件帧
+  （要"第 3 帧生成一个火花"就在游戏里看 `Index()`）。
+
+### `pkg/scene`：切换编排
+
+```go
+tr := scene.New(scene.Transition{OutTime: 0.25, InTime: 0.25}, loader)
+tr.Go("cave")             // 只登记，不立刻换
+tr.Update(dt)             // 淡出 → 释放旧场景 → 加载新场景 → 淡入
+dst.DrawImage(black, &ebiten.DrawImageOptions{Alpha: tr.Alpha()}) // 或者直接读 Alpha()
+```
+
+- `Loader` 只要两个方法（`LoadScene` / `ReleaseScene`），所以它不认识 `pkg/assets`；
+  `OnSwap` 挂钩、`LastError()` 收失败。
+- 顺序保证：**旧场景先释放再加载新的**，内存峰值不会翻倍。
+- 坑：淡出结束判断必须带 `1e-9` 容差，逐帧累加会差最后一点点。
+
+### `pkg/save`：存档
+
+```go
+save.Write("fox-engine", "progress.json", v)   // 临时文件 + Sync + Rename
+var p Progress
+err := save.Load("fox-engine", "progress.json", &p) // ErrNotExist = 第一次玩
+```
+
+- 原子写：断电不会留下半个文件；`Load` 把"没有"和"坏了"分开（两个不同错误）。
+- 位置是 `os.UserConfigDir()`，不污染游戏目录。
+
+### `pkg/parallax`：视差背景
+
+```go
+bg := parallax.New()
+bg.Add(parallax.Layer{Image: hills, Factor: 0.2, Y: 60, RepeatX: true})
+bg.Draw(dst, camX, camY, 480, 270)
+```
+
+- `Factor` = 跟随相机的比例（0 = 完全不动，1 = 和主世界一样快）。
+- 平铺时**每块 tile 复制一份 options**：复用同一个 `DrawImageOptions` 会让 `GeoM` 累加，整层跑出屏幕。
+- 像素对齐：整像素瓦片的位置会取整（见第七节）。
+
+### `pkg/playtest`：自动对局判定
+
+```go
+rep := playtest.Report{Frames: 300, Distance: 535, Shots: 34, ...}
+for _, v := range playtest.Check(rep, playtest.Minimums{...}) {
+    log.Println("playtest:", v)
+}
+```
+
+- 报告是**扁平 JSON**（一个字段一个数），所以能被 `jq`、diff、baseline 直接吃。
+- 判定只有"低于最小值"一种规则：不猜"应该多少"，只防"突然变成 0"。
+
+### `pkg/physics/box2d`：刚体适配器
+
+```go
+w := box2d.New(box2d.Config{Gravity: box2d.DefaultGravity, SubSteps: 4})
+b := w.Add(box2d.RigidDef{Type: box2d.DynamicBody, Pos: core.V(240, 40),
+    Shape: box2d.BoxShape(8, 8), Friction: 0.6})
+w.Step(1.0 / 60)
+for _, c := range contacts { if c.Kind == physics.Hit { ... } }
+```
+
+- 与 `pkg/physics.Space` **并存**，不是替换：AABB 空间给横版手感，刚体世界给堆叠/物理解谜。
+- 差异（写在包注释）：**圆心定位**、**Y 轴不翻转**（正重力向 +Y = 向下）。
+- `World.DebugDraw(wire, color)` 把求解器线框画进任意 `Wire` 接口（`debugdraw.Drawer` 结构化满足）。
+
+## 七、像素对齐（这一轮修的两个"闪"）
+
+两条独立的通路，同一个原则：**画面上的东西必须落在整像素上**，否则像素画的边缝会一开一合。
+
+1. `pkg/render`：`Renderer.Snap`（默认开）。相机矩阵乘完之后，**只有当线性部分是单位矩阵**（纯平移相机）
+   才把平移量四舍五入到整像素；旋转、缩放、等距一律跳过，billboard 分支不参与。
+2. `pkg/parallax`：瓦片尺寸是整像素时，每块 tile 的落点取整。
+
+为什么不直接在相机里取整：相机位置是**游戏逻辑**（平滑跟随、震屏、插值都吃它），
+取整会让跟随变成阶梯；取整只应该发生在**最后一步采样**。
+
+## 八、台阶辅助（`Body.StepUp`）
+
+```go
+g.player = g.space.Add(physics.Body{Rect: ..., StepUp: 6})
+```
+
+被挡住时，如果①脚下有支撑、②抬升不超过 `StepUp`、③目标位置是空的，就抬腿走过去。
+三个条件缺一不可：没有①飞行中就能爬墙，没有②一单位也能爬楼，没有③会穿进天花板。
+
+为什么需要它：斜坡的脚是按**身体中心**贴到坡面的，所以走到坡顶接平台时，前缘会比脚早
+`slope × 半宽` 撞上平台的侧壁——3 px 的隐形墙。`StepUp` 把这类"物理正确、手感错误"的接缝抹平。

@@ -1,0 +1,597 @@
+package main
+
+// The world of the platformer: gravity, one-way platforms, a ramp, a player with
+// an animation state machine, parallax background, a level transition and a save
+// file. Everything here is a demo of an engine package rather than new engine
+// code — that is the point: if a second, very different game needs no engine
+// changes beyond a package, the abstraction held.
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"os"
+	"path/filepath"
+
+	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
+
+	"github.com/frank515/fox-engine/pkg/anim"
+	"github.com/frank515/fox-engine/pkg/camera"
+	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank515/fox-engine/pkg/engine"
+	"github.com/frank515/fox-engine/pkg/input"
+	"github.com/frank515/fox-engine/pkg/parallax"
+	"github.com/frank515/fox-engine/pkg/physics"
+	"github.com/frank515/fox-engine/pkg/render"
+	"github.com/frank515/fox-engine/pkg/save"
+	"github.com/frank515/fox-engine/pkg/scene"
+)
+
+const (
+	viewW, viewH   = 480, 270
+	worldW, worldH = 1600, 270
+	foxSize        = 16
+	// groundCap is the thickness of the grass line along a walkable surface. The
+	// terrain layer draws it on ramps, the world layer on flat ground: one value,
+	// one look, so a slope and a platform edge cannot drift apart.
+	groundCap = 2
+
+	gravity   = 900.0 // world units per second squared
+	runSpeed  = 110.0
+	jumpSpeed = 260.0
+	coyote    = 0.08 // seconds of grace after leaving a ledge
+	buffer    = 0.10 // seconds a jump press stays valid before landing
+)
+
+// Action names, so the bindings and the game agree on spelled strings.
+const (
+	actLeft  input.Action = "move.left"
+	actRight input.Action = "move.right"
+	actJump  input.Action = "jump"
+	actDown  input.Action = "crouch"
+)
+
+// block is one piece of level geometry.
+type block struct {
+	r      core.Rect
+	oneWay bool
+	slope  float64 // dy/dx of the walkable top, zero for a flat block
+}
+
+// corners returns the four points of the block's solid area, clockwise from the
+// top-left. For a flat block that is just its rectangle; for a ramp it is the
+// trapezoid under the walkable surface, which is the shape the collision
+// describes and therefore the shape that has to be drawn.
+func (b block) corners() [4]core.Vec2 {
+	if b.slope == 0 {
+		return [4]core.Vec2{
+			{X: b.r.X, Y: b.r.Y},
+			{X: b.r.Right(), Y: b.r.Y},
+			{X: b.r.Right(), Y: b.r.Bottom()},
+			{X: b.r.X, Y: b.r.Bottom()},
+		}
+	}
+	body := physics.Body{Rect: b.r, Slope: b.slope}
+	left := body.SurfaceAt(b.r.X)
+	right := body.SurfaceAt(b.r.Right())
+	return [4]core.Vec2{
+		{X: b.r.X, Y: left},
+		{X: b.r.Right(), Y: right},
+		{X: b.r.Right(), Y: b.r.Bottom()},
+		{X: b.r.X, Y: b.r.Bottom()},
+	}
+}
+
+// slopeCheck reports the ramps whose surface would leave their own collider. A
+// ramp needs a height of at least |slope| * width, otherwise the walkable line
+// runs past the bottom of the block and a character following it walks into the
+// floor — which looks exactly like clipping through the ground.
+func slopeCheck(l levelDef) []string {
+	var bad []string
+	for i, b := range l.blocks {
+		if b.slope == 0 {
+			continue
+		}
+		body := physics.Body{Rect: b.r, Slope: b.slope}
+		if rise := body.SlopeRise(); rise > b.r.H {
+			bad = append(bad, fmt.Sprintf("level %s block %d: ramp rises %.1f but is only %.1f tall", l.name, i, rise, b.r.H))
+		}
+	}
+	return bad
+}
+
+// levelDef is a whole level: its geometry, where the fox starts, where the exit
+// is, and which palette it is painted in.
+type levelDef struct {
+	name   string
+	pal    palette
+	blocks []block
+	spawn  core.Vec2
+	exitX  float64
+}
+
+// saveFile is what persists between runs.
+type saveFile struct {
+	Level  string  `json:"level"`
+	Clears int     `json:"clears"`
+	Deaths int     `json:"deaths"`
+	BestX  float64 `json:"best_x"`
+}
+
+// game is the world module.
+type game struct {
+	rd *render.Renderer
+	in *input.Map
+
+	space  *physics.Space
+	player physics.BodyID
+
+	white *ebiten.Image
+	strip *ebiten.Image
+	sky   *ebiten.Image
+	hill  *ebiten.Image
+	tree  *ebiten.Image
+	par   *parallax.System
+	clips *anim.Set
+	state *anim.State
+
+	trans *scene.Transition
+
+	cur     levelDef
+	bodies  []physics.BodyID
+	facing  float64
+	ground  bool
+	coyoteT float64
+	jumpBuf float64
+
+	save     saveFile
+	savePath string
+	saveNote string
+
+	frames int
+	clears int
+
+	// noSave makes a run reproducible: a capture must not start in whichever
+	// level the developer happened to leave the save file in.
+	noSave bool
+
+	// auto drives the fox to the right and jumps on a fixed cadence, so a
+	// headless capture shows the run cycle, a jump, the one-way platforms and the
+	// level transition without a hand on the keyboard.
+	auto bool
+}
+
+func newGame(rd *render.Renderer, in *input.Map) *game {
+	return &game{rd: rd, in: in}
+}
+
+func (g *game) Name() string  { return "game.world" }
+func (g *game) Priority() int { return 10 }
+
+func (g *game) Init(*engine.Ctx) error {
+	g.space = physics.NewSpace()
+	g.white = solid()
+
+	p := dayPalette
+	g.sky = gradient(viewW, viewH, p.Sky, p.SkyLow)
+	g.hill = hills(viewW, 90, p.Hill, 3, 0)
+	g.tree = hills(viewW, 70, p.Tree, 5, 2)
+
+	// Sky does not move, the far hills crawl, the near trees move at half speed:
+	// three factors are enough to sell depth without bookkeeping.
+	g.par = parallax.New().
+		Add(parallax.Layer{Image: g.sky, Factor: 0, Y: 0}).
+		Add(parallax.Layer{Image: g.hill, Factor: 0.2, Y: float64(viewH) - 140, RepeatX: true}).
+		Add(parallax.Layer{Image: g.tree, Factor: 0.5, Y: float64(viewH) - 90, RepeatX: true})
+
+	g.strip = foxStrip(p)
+	idle, run := animClips()
+	g.clips = anim.NewSet()
+	g.clips.Add(anim.Clip{Name: "idle", Frames: []image.Rectangle{idle}, FPS: 4, Loop: true})
+	g.clips.Add(anim.Clip{Name: "run", Frames: run, FPS: 12, Loop: true})
+	g.state = anim.NewState(g.clips)
+	g.state.Play("idle")
+
+	// Progress: a missing file is a first run, a corrupt one is reported and
+	// ignored rather than blocking the game.
+	if dir, err := save.Dir("fox-platformer"); err == nil && !g.noSave {
+		g.savePath = save.Path(dir, "progress.json")
+		switch err := save.Load(g.savePath, &g.save); {
+		case err == nil:
+			g.saveNote = fmt.Sprintf("save: %d clears", g.save.Clears)
+		case save.ErrNotExist == err:
+			g.saveNote = "save: new"
+		default:
+			g.saveNote = "save: corrupt, ignored"
+		}
+	}
+	g.clears = g.save.Clears
+
+	g.trans = scene.New(0.28, 0.28)
+	g.trans.SetLoader(levelLoader{})
+	g.trans.OnSwap(g.enterLevel)
+
+	start := "hills"
+	if g.save.Level == "cave" {
+		start = "cave"
+	}
+	g.enterLevel(start)
+	g.trans.SetCurrent(start)
+
+	// Follow has to be switched on: the default camera is a free one, which is
+	// what a level editor or a cutscene wants.
+	if cam, ok := g.rd.Camera().(*camera.Camera); ok {
+		cam.Follow = true
+		cam.Bounds = core.R(0, 0, worldW, worldH)
+		cam.Snap(core.Vec2{X: g.cur.spawn.X, Y: g.cur.spawn.Y})
+	}
+
+	g.player = g.space.Add(physics.Body{
+		Rect:  core.R(g.cur.spawn.X, g.cur.spawn.Y, foxSize, foxSize),
+		Layer: physics.Player,
+		Mask:  physics.Bit(physics.Solid),
+		// Six units: three quarters of the fox, so a ramp meeting a ledge or a
+		// kerb is walked over rather than hit. Taller than that and the fox could
+		// climb walls; shorter and the ramp tops still feel like a wall.
+		StepUp: 6,
+	})
+	return nil
+}
+
+// levelLoader adapts this game to scene.Loader: the "assets" of a procedural
+// game are its level definitions, and the contract is the same two methods.
+type levelLoader struct{}
+
+func (levelLoader) LoadScene(string) error    { return nil }
+func (levelLoader) ReleaseScene(string) error { return nil }
+
+// enterLevel rebuilds the world for a level: clear the old geometry, build the
+// new, drop the fox at the spawn, and refill the parallax palette.
+func (g *game) enterLevel(name string) {
+	for _, id := range g.bodies {
+		g.space.Remove(id)
+	}
+	g.bodies = g.bodies[:0]
+
+	g.cur = levelFor(name)
+	for _, problem := range slopeCheck(g.cur) {
+		fmt.Fprintf(os.Stderr, "level: %s\n", problem)
+	}
+	p := g.cur.pal
+	g.sky = gradient(viewW, viewH, p.Sky, p.SkyLow)
+	g.hill = hills(viewW, 90, p.Hill, 3, 0)
+	g.tree = hills(viewW, 70, p.Tree, 5, 2)
+	g.par = parallax.New().
+		Add(parallax.Layer{Image: g.sky, Factor: 0, Y: 0}).
+		Add(parallax.Layer{Image: g.hill, Factor: 0.2, Y: float64(viewH) - 140, RepeatX: true}).
+		Add(parallax.Layer{Image: g.tree, Factor: 0.5, Y: float64(viewH) - 90, RepeatX: true})
+
+	for _, b := range g.cur.blocks {
+		id := g.space.Add(physics.Body{
+			Rect:   b.r,
+			Layer:  physics.Solid,
+			Mask:   physics.Bit(physics.Player),
+			OneWay: b.oneWay,
+			Slope:  b.slope,
+		})
+		g.bodies = append(g.bodies, id)
+	}
+
+	if body := g.space.Body(g.player); body != nil {
+		body.X, body.Y = g.cur.spawn.X, g.cur.spawn.Y
+		body.Vel = core.Vec2{}
+	}
+}
+
+// levelFor returns the level definition. Two levels is the smallest number that
+// makes a transition meaningful.
+func levelFor(name string) levelDef {
+	if name == "cave" {
+		return levelDef{
+			name:  "cave",
+			pal:   cavePalette,
+			spawn: core.Vec2{X: 24, Y: 150},
+			exitX: 1200,
+			blocks: []block{
+				{r: core.R(0, 240, 140, 30)},                // floor
+				{r: core.R(180, 220, 80, 50), slope: -0.25}, // ramp up, 20 units of climb
+				{r: core.R(260, 222, 80, 48)},               // ledge, two units below the ramp top
+				{r: core.R(300, 176, 70, 8), oneWay: true},  // platform above the ledge
+				{r: core.R(360, 240, 140, 30)},              // floor again
+				{r: core.R(400, 200, 70, 8), oneWay: true},
+				{r: core.R(540, 240, 120, 30)},
+				{r: core.R(700, 232, 90, 38), slope: 0.25}, // ramp down into the dip
+				{r: core.R(790, 254, 210, 16)},             // the dip
+				{r: core.R(820, 210, 80, 8), oneWay: true},
+				{r: core.R(1040, 240, 260, 30)}, // final floor, the exit is here
+			},
+		}
+	}
+	return levelDef{
+		name:  "hills",
+		pal:   dayPalette,
+		spawn: core.Vec2{X: 24, Y: 120},
+		exitX: 1360,
+		// A ramp's height is part of its geometry, not a decoration: the surface
+		// climbs across the block's width, so the block has to be tall enough to
+		// contain that climb. See slopeCheck.
+		blocks: []block{
+			{r: core.R(0, 240, 180, 30)},               // ground
+			{r: core.R(220, 240, 120, 30)},             // across the pit at 180..220
+			{r: core.R(240, 200, 80, 8), oneWay: true}, // platform to jump through
+			{r: core.R(340, 212, 70, 58), slope: -0.4}, // ramp up to the plateau
+			{r: core.R(410, 212, 90, 58)},              // plateau
+			{r: core.R(440, 172, 60, 8), oneWay: true}, // shelf above it
+			{r: core.R(520, 240, 140, 30)},             // back down on the grass
+			{r: core.R(540, 205, 70, 8), oneWay: true},
+			{r: core.R(680, 240, 200, 30)}, // long ground
+			{r: core.R(700, 190, 80, 8), oneWay: true},
+			{r: core.R(900, 240, 160, 30)},
+			{r: core.R(940, 200, 70, 8), oneWay: true},
+			{r: core.R(1080, 240, 280, 30)}, // final stretch
+		},
+	}
+}
+
+// FixedUpdate is the simulation: input to velocity, gravity, one physics step.
+func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
+	if g.trans.Active() {
+		g.trans.Update(dt)
+		return
+	}
+	g.frames++
+
+	body := g.space.Body(g.player)
+	if body == nil {
+		return
+	}
+
+	// Horizontal control is instant on the ground and slightly floaty in the air,
+	// which is the cheapest way to make a jump feel like it has momentum.
+	dir := 0.0
+	if g.in.Pressed(actLeft) {
+		dir -= 1
+	}
+	if g.in.Pressed(actRight) {
+		dir += 1
+	}
+	jumpPressed := g.in.JustPressed(actJump)
+	dropPressed := g.in.Pressed(actDown)
+	if g.auto {
+		dir = 1
+		// Jump when the ground ahead runs out, which is what a player does: probe
+		// one body-width in front of the feet and hop if nothing is there. Still
+		// deterministic, but it gets across the level instead of into the first pit.
+		ahead := core.Rect{X: body.X + body.W + 2, Y: body.Bottom() + 1, W: 6, H: 4}
+		if g.ground && len(g.space.Overlap(ahead, physics.Bit(physics.Solid))) == 0 {
+			jumpPressed = true
+		}
+	}
+	if dir != 0 {
+		g.facing = dir
+	}
+	accel := 1.0
+	if !g.ground {
+		accel = 0.6
+	}
+	body.Vel.X += (dir*runSpeed - body.Vel.X) * accel * 12 * dt
+
+	// Jump buffering and coyote time: both are tiny timers, both are the
+	// difference between "responsive" and "my inputs get eaten".
+	if jumpPressed {
+		g.jumpBuf = buffer
+	}
+	if g.ground {
+		g.coyoteT = coyote
+	} else {
+		g.coyoteT -= dt
+	}
+	g.jumpBuf -= dt
+
+	if g.jumpBuf > 0 && g.coyoteT > 0 {
+		if dropPressed {
+			// Dropping through: the body ignores one-way platforms for a moment.
+			body.DropThrough = 0.18
+		} else {
+			body.Vel.Y = -jumpSpeed
+		}
+		g.jumpBuf, g.coyoteT = 0, 0
+	}
+
+	body.Vel.Y += gravity * dt
+	if body.Vel.Y > 420 {
+		body.Vel.Y = 420 // terminal velocity, so a long fall stays visible
+	}
+
+	g.space.Step(dt)
+
+	// Grounded is a probe, not a flag physics writes: one thin box under the feet
+	// against the solid layer.
+	probe := core.Rect{X: body.X + 1, Y: body.Bottom(), W: body.W - 2, H: 2}
+	g.ground = len(g.space.Overlap(probe, physics.Bit(physics.Solid))) > 0 && body.Vel.Y >= 0
+
+	// Falling out of the world is a death, not a soft lock.
+	if body.Y > float64(worldH)+40 {
+		g.save.Deaths++
+		g.die()
+		return
+	}
+
+	// The exit is a column of world X: touching it starts the transition.
+	if body.X > g.cur.exitX && !g.trans.Active() {
+		next := "cave"
+		if g.cur.name == "cave" {
+			next = "hills"
+		}
+		g.save.Level = next
+		g.save.Clears++
+		g.clears = g.save.Clears
+		g.persist()
+		g.trans.Go(next)
+	}
+
+	if body.X > g.save.BestX {
+		g.save.BestX = body.X
+	}
+
+	// Animation follows velocity, and only switches clips when the state changes:
+	// Play is idempotent, so calling it every step is safe.
+	if g.ground && abs(body.Vel.X) > 8 {
+		g.state.Play("run")
+	} else if g.ground {
+		g.state.Play("idle")
+	}
+	g.state.Update(dt)
+}
+
+// die respawns the fox at the level's spawn point.
+func (g *game) die() {
+	body := g.space.Body(g.player)
+	if body == nil {
+		return
+	}
+	body.X, body.Y = g.cur.spawn.X, g.cur.spawn.Y
+	body.Vel = core.Vec2{}
+	g.persist()
+}
+
+// Update pushes this frame's sprites and follows the player with the camera.
+func (g *game) Update(c *engine.Ctx) {
+	body := g.space.Body(g.player)
+	if body == nil {
+		return
+	}
+	cam := g.rd.Camera().(*camera.Camera)
+	cam.Bounds = core.R(0, 0, worldW, worldH)
+	cam.Target = core.Vec2{X: body.Center().X, Y: body.Center().Y - 10}
+	cam.Update(c.Clock.DeltaTime)
+
+	// Geometry as sprites: a ground block is the 1x1 white texture scaled up, so
+	// it sorts against the fox by its bottom edge like any other sprite.
+	for _, b := range g.cur.blocks {
+		if b.slope != 0 {
+			continue // the terrain layer fills ramps: a quad cannot be a trapezoid
+		}
+		if b.oneWay || b.r.H <= groundCap {
+			s := render.Sprite{
+				Name:  "block",
+				Image: g.white,
+				Pos:   core.Vec2{X: b.r.X, Y: b.r.Y},
+				Scale: core.Vec2{X: b.r.W, Y: b.r.H},
+				SortY: b.r.Bottom(),
+			}
+			if b.oneWay {
+				s.Layer = -1 // platforms draw behind the actors that stand on them
+			}
+			g.rd.Push(tinted(s, g.cur.pal))
+			continue
+		}
+		// Thick ground: body plus a two unit grass cap, the same cap the ramps
+		// get from the terrain layer, so every walkable edge in the level looks
+		// the same whether it is flat or sloped.
+		g.rd.Push(tinted(render.Sprite{
+			Name:  "ground",
+			Image: g.white,
+			Pos:   core.Vec2{X: b.r.X, Y: b.r.Y + groundCap},
+			Scale: core.Vec2{X: b.r.W, Y: b.r.H - groundCap},
+			SortY: b.r.Bottom(),
+		}, g.cur.pal))
+		g.rd.Push(tinted(render.Sprite{
+			Name:  "ground-cap",
+			Image: g.white,
+			Pos:   core.Vec2{X: b.r.X, Y: b.r.Y},
+			Scale: core.Vec2{X: b.r.W, Y: groundCap},
+			SortY: b.r.Bottom(),
+		}, g.cur.pal))
+	}
+
+	sp := render.Sprite{
+		Name:  "fox",
+		Image: g.strip,
+		Src:   g.state.Frame(),
+		Pos:   core.Vec2{X: body.X, Y: body.Y},
+		SortY: body.Bottom(),
+		FlipX: g.facing < 0,
+	}
+	g.rd.Push(sp)
+}
+
+// tinted paints a geometry sprite in the level palette, with the top row of a
+// ground block lighter so a platform edge is readable.
+func tinted(s render.Sprite, p palette) render.Sprite {
+	c := p.Ground
+	if s.Scale.Y <= 10 {
+		c = p.GroundTop
+	}
+	// Sprite.Color is an Ebiten colour scale, which multiplies the texture: the
+	// texture is white, so the scale *is* the colour.
+	s.Color.Scale(float32(c.R)/255, float32(c.G)/255, float32(c.B)/255, 1)
+	return s
+}
+
+// persist writes progress, ignoring failures: a save that cannot be written is
+// worth a log line, not a crash in the middle of a jump.
+func (g *game) persist() {
+	if g.savePath == "" {
+		return
+	}
+	if err := save.Write(g.savePath, g.save); err != nil {
+		fmt.Fprintf(os.Stderr, "save: %v\n", err)
+		return
+	}
+	g.saveNote = fmt.Sprintf("save: %d clears", g.save.Clears)
+}
+
+// DrawOverlay paints the fade and the HUD. Terrain and the fox go through the
+// renderer at priority 500, so this sits after it.
+type overlay struct{ g *game }
+
+func (o *overlay) Name() string  { return "game.overlay" }
+func (o *overlay) Priority() int { return 600 }
+
+func (o *overlay) Draw(c *engine.Ctx, dst *ebiten.Image) {
+	g := o.g
+	// The fade is a black rectangle over everything the world drew.
+	if a := g.trans.Alpha(); a > 0 {
+		fillRect(dst, 0, 0, viewW, viewH, color.RGBA{0, 0, 0, uint8(a * 255)})
+	}
+	ebitenutil.DebugPrintAt(dst, fmt.Sprintf("%s  x=%.0f", g.cur.name, g.space.Body(g.player).X), 4, 4)
+	ebitenutil.DebugPrintAt(dst, g.saveNote, 4, 16)
+}
+
+// background draws the parallax stack before the world sprites.
+type background struct{ g *game }
+
+func (b *background) Name() string  { return "game.bg" }
+func (b *background) Priority() int { return 400 }
+
+func (b *background) Draw(c *engine.Ctx, dst *ebiten.Image) {
+	cam := b.g.rd.Camera().(*camera.Camera)
+	b.g.par.Draw(dst, cam.Pos.X, cam.Pos.Y, viewW, viewH)
+}
+
+// fillRect is the HUD's only drawing primitive.
+func fillRect(dst *ebiten.Image, x, y, w, h int, c color.RGBA) {
+	img := ebiten.NewImage(w, h)
+	img.Fill(c)
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Translate(float64(x), float64(y))
+	dst.DrawImage(img, op)
+}
+
+func abs(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// saveDir is where progress lives, exposed so the capture path can print it.
+func saveDir() string {
+	dir, err := save.Dir("fox-platformer")
+	if err != nil {
+		return ""
+	}
+	return filepath.Clean(dir)
+}

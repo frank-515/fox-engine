@@ -1,7 +1,7 @@
 # 第三方依赖盘点（Dependency audit）
 
 - 日期：2026-12-16
-- 阶段：P5.5（`v0.8.0-ecosystem`）
+- 阶段：P6–P9（`v0.9.0-systems`）；上一版是 P5.5（`v0.8.0-ecosystem`）
 - 触发：用户要求「重复检查、完善一下，看还需要引入什么第三方依赖，选择较好的那批引入，把集成系统做好。很多别的引擎都有的，我们不能少」
 
 这份文档回答三个问题：**现在依赖了什么**、**这一轮新引入了什么以及为什么**、**评估过但没引入的是什么以及卡在哪里**。
@@ -9,7 +9,7 @@
 
 ---
 
-## 一、现有依赖（8 个直接依赖）
+## 一、现有依赖（9 个直接依赖）
 
 | 模块 | 版本 | 用来做什么 | 在哪用到 | 谁决定的 |
 | --- | --- | --- | --- | --- |
@@ -20,7 +20,8 @@
 | `lafriks/go-tiled` | v0.15.0 | 解析 Tiled `.tmx` | `pkg/tilemap` | **本轮** |
 | `hajimehoshi/go-mp3` | v0.3.4 | 解 MP3 | `pkg/audio` | **本轮** |
 | `jfreymuth/oggvorbis` | v1.0.6 | 解 OGG Vorbis | `pkg/audio` | **本轮** |
-| `fsnotify/fsnotify` | v1.10.1 | 监听素材目录变化 | `pkg/assets`（`Watcher`） | **本轮** |
+| `fsnotify/fsnotify` | v1.10.1 | 监听素材目录变化 | `pkg/assets`（`Watcher`） | P5.5 |
+| `oliverbestmann/box2d-go` | v0.1.1 | 真刚体：堆叠、斜坡、关节、碰撞回调 | `pkg/physics/box2d` | **本轮 P9**（用户选型批准） |
 
 传递依赖（不直接 import，记录以备排查）：`ebitengine/oto/v3`、`jfreymuth/pulse`（oto 的 Linux 后端）、
 `frustra/bbcode`、`golang.org/x/exp`（ebitenui 的）、`go-text/typesetting`（Ebiten 的排版器）、`golang.org/x/sync`。
@@ -59,11 +60,24 @@
 - 效果：10 个单测覆盖几何、图集切分、翻转位、对象属性、范围剔除；`Drawn/Culled` 计数可以直接进调试面板。
 - 已知边界：外部 `.tsx` 只能走 `LoadFS`（需要文件系统），`LoadTMX(bytes)` 只支持内嵌图集。
 
+## 二·五、本轮（P9）新接入的一个：`box2d-go`
+
+- 为什么现在接：用户明确点名 ⑤「刚体物理（box2d）」并给了选型 `oliverbestmann/box2d-go`，要求"P5 做好"。上一版把它列在"暂不接入"，这一版把它划掉。
+- **决定性优点：它是纯 Go**。ccgo 把 Box2D v3 的 C 源码机械翻成 Go，`grep -rn 'import "C"'` 在包内无命中，所以 `CGO_ENABLED=0` 也能编——这条硬约束（见第四节）没被破坏，是本轮唯一能接它的原因。
+- 包名是 `b2`，导入路径是模块根，版本 v0.1.1。
+- 接入形态：**接口包住**（问卷第二轮"用接口包住（PhysicsWorld / Body）"）。契约在 `pkg/physics/rigid.go`（`RigidWorld` / `Rigid` / `RigidDef` / `RigidContact`），实现在 `pkg/physics/box2d`。这样 `pkg/physics` 的 AABB 空间（横版手感）与刚体世界（堆叠/物理解谜）可以并存，游戏按玩法挑一个，不需要二选一。
+- 代价与坑：
+  - 圆心定位 ≠ AABB 空间的左上角定位，Y 轴不翻转（正重力向 +Y = 屏幕向下）。两条都写在包注释第一段。
+  - `-race` 会打开 checkptr，而它的 unsafe 指针算术会被判非法 → `make race` 只给这一个包 `-d=checkptr=0`。
+  - `b2.Body.IsValid()` 返回 `uint8`（不是 `bool`），`b2.DefaultBodyDef()` 的字段叫 `Type1`（不是 `Type`）。
+- 实测：300 箱 180 步，`BenchmarkStep300` **0.574 ms/步**；再加 1000 子弹 **2.714 ms/步**（帧预算的 3.4% / 16%）。
+- 验证台：`examples/crates`（不是第三个示例游戏，是物理沙盒；`FOX_WIRE=1` 开求解器线框）。
+
 ## 三、评估过但这一轮不引入
 
 | 候选 | 用途 | 结论 | 理由 |
 | --- | --- | --- | --- |
-| `oliverbestmann/box2d-go` v0.1.1 | 真刚体物理 | **暂不接入**（选型保留） | 24 万行 Box2D v3 机械移植；现有 `pkg/physics` 是 AABB + 六层的具体 struct，示例依赖"轴分离滑动"。接入要先抽 `World` 接口 + 胶水 + 接受行为变更，是独立一期（D-117） |
+| ~~`oliverbestmann/box2d-go`~~ | 真刚体物理 | **已接入**（P9） | 见第二·五节：纯 Go、无需 cgo，接口包住，与 AABB 空间并存 |
 | `LDtk` 解析器（社区若干） | 关卡编辑器 | 不做 | 用户已选 Tiled 路线（问卷第三轮"用社区现成 Go 解析库"），同时支持两种地图格式没有收益 |
 | `hajimehoshi/ebiten/examples/...` 各类 | 示例 | 不引 | 直接抄算法，不引包 |
 | `spf13/pflag` | 更好的命令行 | 不做 | 示例只有 4 个 flag，标准库 `flag` 够 |
@@ -78,4 +92,5 @@
 - **不许兄弟子系统互引**（archtest 规则三）：这是为什么 `pkg/ui` 收 `text/v2.Face` 而不是 `*text.Font`，
   为什么 `pkg/tilemap` 收 `View` 而不是 `*camera.Camera`。看似绕，实际上每个包都能单独测。
 - **每加一个直接依赖，必须有**：一个包、一组单测、一节文档、一条 DECISIONS 记录。
-- **依赖总数控制在 10 个以内**：现在 8 个。下一个候选应该是 `box2d-go`（独立一期），而不是再堆工具库。
+- **依赖总数控制在 10 个以内**：现在 9 个（`box2d-go` 已接入）。下一个候选要么替换现有依赖，要么先证明"没有它做不了"，
+  否则宁可自己写 300 行——`pkg/save`、`pkg/anim`、`pkg/scene`、`pkg/parallax` 四个包加起来 900 行，比任何一个库都小，且没有 API 兼容包袱。

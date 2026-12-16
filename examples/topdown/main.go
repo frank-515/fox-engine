@@ -108,6 +108,9 @@ func main() {
 		Width:       viewW,
 		Height:      viewH,
 		WindowScale: 3,
+		// FOX_DET=1 makes a captured frame reproducible; it is off by default
+		// because a hitstop capture is more useful when it follows real time.
+		Deterministic: envBool("FOX_DET", false),
 	})
 	// Priority order decides the phases: input is sampled first at 1, world
 	// pushes sprites at 10, the renderer sorts and blits at 500, the HUD draws at
@@ -121,8 +124,15 @@ func main() {
 		// order, so the HUD has to be built first: it is, at 700 against 800.
 		menu,
 		dd,
-		debug.New(),
 	)
+
+	// The developer overlay prints frame timings, which change every run, so a
+	// reproducible capture turns it off: FOX_DEBUG=0.
+	if !envBool("FOX_DEBUG", true) {
+		// nothing to add
+	} else {
+		eng.Add(debug.New())
+	}
 
 	// Optional capture hook: writes frame.png + scene.json and exits, off
 	// unless FOX_CAPTURE is set. This is what the MCP server drives.
