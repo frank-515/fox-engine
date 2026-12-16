@@ -6,7 +6,12 @@
 // is pure data, so a test can assert a frame number without a window.
 package anim
 
-import "image"
+import (
+	"fmt"
+	"image"
+	"sort"
+	"strings"
+)
 
 // Event is a name attached to one frame of a clip: "hit" on the third frame of
 // an attack, "step" on the second frame of a run cycle, "spawn" on the frame a
@@ -18,6 +23,15 @@ import "image"
 type Event struct {
 	Frame int
 	Name  string
+	// Arg is the event's payload: "left" for a footstep, "arrow" for a spawn,
+	// "3" for a damage number. One string is enough for the cases that actually
+	// occur, and unlike map[string]any it cannot push a type error to the frame
+	// the event fires on.
+	Arg string
+	// Track names the mixer track that produced this event. Empty for a bare
+	// State. When a base and a layer track fire the same name on the same frame
+	// the mixer reports one event, and this says which track owns it.
+	Track string
 }
 
 // Clip is one named sequence of frames.
@@ -64,17 +78,27 @@ func (c *Clip) At(frame int, name string) *Clip {
 	return c
 }
 
+// AtArg is At with a payload, for events whose meaning depends on more than
+// their name ("spawn" what, "step" which foot).
+func (c *Clip) AtArg(frame int, name, arg string) *Clip {
+	if frame < 0 || frame >= len(c.Frames) || name == "" {
+		return c
+	}
+	c.Events = append(c.Events, Event{Frame: frame, Name: name, Arg: arg})
+	return c
+}
+
 // eventsBetween returns the names of events on the frames (from, to], in order.
 // Frame 0 is not special: it fires when the playhead wraps or when a frame is
 // skipped backwards, which is what "entered" means.
-func (c *Clip) eventsBetween(from, to int) []string {
+func (c *Clip) eventsBetween(from, to int) []Event {
 	if len(c.Events) == 0 || to <= from {
 		return nil
 	}
-	var out []string
+	var out []Event
 	for _, e := range c.Events {
 		if e.Frame > from && e.Frame <= to {
-			out = append(out, e.Name)
+			out = append(out, e)
 		}
 	}
 	return out
@@ -154,14 +178,14 @@ func (s *State) Replay() {
 // Update and move on. A frame far longer than a frame duration still fires each
 // crossed event once, in order, and a non-looping clip fires its last frame's
 // events exactly once.
-func (s *State) Update(dt float64) []string {
+func (s *State) Update(dt float64) []Event {
 	if s.clip == nil || len(s.clip.Frames) == 0 || s.done {
 		return nil
 	}
 	before := s.Index()
 	s.t += dt * s.speed
 	last := len(s.clip.Frames) - 1
-	var out []string
+	var out []Event
 	switch {
 	case s.clip.Loop:
 		// Keep t bounded: a menu left open for an hour must not lose precision.
@@ -229,3 +253,49 @@ func (s *State) SetSpeed(v float64) {
 
 // Speed is the current playback rate.
 func (s *State) Speed() float64 { return s.speed }
+
+// Validate checks the errors a hand-written clip set makes, and reports every
+// one of them instead of the first.
+//
+// An event on frame 9 of a 4-frame clip is unreachable: the clip plays and the
+// "hit" never happens, with no error anywhere. That is a two-hour debugging
+// session at 2am, so it belongs here, at load time.
+func (s *Set) Validate() error {
+	var errs []string
+	if s == nil {
+		return fmt.Errorf("anim: nil set")
+	}
+	for _, name := range s.order {
+		c := s.clips[name]
+		if name == "" {
+			errs = append(errs, "clip with an empty name")
+		}
+		if len(c.Frames) == 0 {
+			errs = append(errs, fmt.Sprintf("clip %q has no frames", name))
+		}
+		seen := map[int]map[string]bool{}
+		for _, e := range c.Events {
+			if e.Name == "" {
+				errs = append(errs, fmt.Sprintf("clip %q has an event with an empty name on frame %d", name, e.Frame))
+			}
+			if e.Frame < 0 || e.Frame >= len(c.Frames) {
+				errs = append(errs, fmt.Sprintf("clip %q has event %q on frame %d, outside its %d frames",
+					name, e.Name, e.Frame, len(c.Frames)))
+				continue
+			}
+			if seen[e.Frame] == nil {
+				seen[e.Frame] = map[string]bool{}
+			}
+			key := e.Name + "\x00" + e.Arg
+			if seen[e.Frame][key] {
+				errs = append(errs, fmt.Sprintf("clip %q fires %q twice on frame %d", name, e.Name, e.Frame))
+			}
+			seen[e.Frame][key] = true
+		}
+	}
+	if len(errs) > 0 {
+		sort.Strings(errs)
+		return fmt.Errorf("anim: %s", strings.Join(errs, "; "))
+	}
+	return nil
+}

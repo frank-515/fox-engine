@@ -286,6 +286,38 @@ func (p *headlessProvider) Tools() []*Tool {
 			Handler: s.toolHeadlessDiff,
 		},
 		{
+			Name:  "fox_headless_talk",
+			Title: "Open a conversation",
+			Description: "Start the conversation the player could start with the talk key: the nearest speaker, or the " +
+				"one named by target (\"owl\"). Returns the node now on screen — speaker, the text visible so far, " +
+				"whether the typewriter is still running, and the choices if this node asks something. A speaker " +
+				"out of reach is an error, not an empty conversation.",
+			Schema: objSchema(map[string]any{
+				"target": strProp("actor name to talk to; empty means whoever is in reach"),
+			}),
+			Handler: s.toolHeadlessTalk,
+		},
+		{
+			Name:  "fox_headless_advance",
+			Title: "Advance the conversation",
+			Description: "The talk key pressed again: finish the typewriter first, then move to the next node. On a " +
+				"node that waits for a choice it refuses, because advancing past a question would answer it for the " +
+				"player. Returns the new node.",
+			Schema:  objSchema(nil),
+			Handler: s.toolHeadlessAdvance,
+		},
+		{
+			Name:  "fox_headless_choose",
+			Title: "Pick a dialogue option",
+			Description: "Answer the current node by index into its choices (0 is the first, the same number " +
+				"fox_headless_ui shows as dlg.choice.N). Choosing is not advancing, so it works even while the " +
+				"question is still typing out. Returns the node the answer led to.",
+			Schema: objSchema(map[string]any{
+				"index": intProp("0-based choice index; -1 or less is an error", -1),
+			}),
+			Handler: s.toolHeadlessChoose,
+		},
+		{
 			Name:        "fox_headless_actions",
 			Title:       "List actions",
 			Description: "The action names the running game accepts, so a caller does not have to guess.",
@@ -901,6 +933,55 @@ func (s *Server) toolHeadlessActions(_ context.Context, _ map[string]any) (*call
 	return textResult("%s actions: %s", sess.game, strings.Join(rep.Actions, ", ")), nil
 }
 
+func (s *Server) toolHeadlessTalk(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	rep, err := callWithTimeout(sess, headless.Request{Cmd: "talk", Target: argString(args, "target", "")})
+	if err != nil {
+		return s.headlessFailure(sess, "talk", err), nil
+	}
+	if !rep.OK {
+		return errorResult("talk refused: %s", rep.Error), nil
+	}
+	return textResult("%s", formatDialogue(sess.game, rep.Dialogue)), nil
+}
+
+func (s *Server) toolHeadlessAdvance(_ context.Context, _ map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	rep, err := callWithTimeout(sess, headless.Request{Cmd: "advance"})
+	if err != nil {
+		return s.headlessFailure(sess, "advance", err), nil
+	}
+	if !rep.OK {
+		return errorResult("advance refused: %s", rep.Error), nil
+	}
+	return textResult("%s", formatDialogue(sess.game, rep.Dialogue)), nil
+}
+
+func (s *Server) toolHeadlessChoose(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	i := argInt(args, "index", -1)
+	if i < 0 {
+		return errorResult("choose needs a choice index (0 is the first option)"), nil
+	}
+	rep, err := callWithTimeout(sess, headless.Request{Cmd: "choose", Index: i})
+	if err != nil {
+		return s.headlessFailure(sess, "choose", err), nil
+	}
+	if !rep.OK {
+		return errorResult("choose refused: %s", rep.Error), nil
+	}
+	return textResult("%s", formatDialogue(sess.game, rep.Dialogue)), nil
+}
+
 func (s *Server) toolHeadlessReset(_ context.Context, _ map[string]any) (*callResult, error) {
 	sess := s.headless()
 	if sess == nil {
@@ -1154,6 +1235,37 @@ func (s *Server) toolHeadlessHover(_ context.Context, args map[string]any) (*cal
 }
 
 // orNone keeps a printed name readable when there is none.
+// formatDialogue renders one node as the three lines a caller needs: where the
+// conversation is, what the player can read right now, and what to answer with.
+// The visible text is quoted as it stands — a typewriter halfway through a line
+// is a fact worth seeing, not a detail to hide behind the full paragraph.
+func formatDialogue(game string, st *headless.DialogueState) string {
+	if st == nil || !st.Open {
+		return "no conversation is open"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s · %s/%s", game, st.Script, st.Node)
+	if st.Speaker != "" {
+		fmt.Fprintf(&b, " — %s", st.Speaker)
+	}
+	b.WriteString("\n")
+	if st.Text != "" {
+		fmt.Fprintf(&b, "  \"%s\"", st.Text)
+	}
+	if st.Typing {
+		b.WriteString(" (still typing; advance finishes the line)")
+	} else {
+		b.WriteString(" (complete)")
+	}
+	if len(st.Choices) > 0 {
+		b.WriteString("\n  choices:")
+		for i, c := range st.Choices {
+			fmt.Fprintf(&b, "\n   %d) %s", i, c)
+		}
+	}
+	return b.String()
+}
+
 func orNone(name string) string {
 	if name == "" {
 		return "(none)"

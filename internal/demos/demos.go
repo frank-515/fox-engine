@@ -16,6 +16,7 @@ package demos
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/frank-515/fox-engine/examples/diorama/game"
 	enchant "github.com/frank-515/fox-engine/examples/enchant/game"
@@ -69,7 +70,8 @@ var registry = []Demo{
 		Summary: "side-scroller: run, jump, one-way platforms, slopes, two levels",
 		Build: func(o Options) (headless.World, error) {
 			return demohost.New(platformer.NewWorld(platformer.WorldOptions{
-				Auto: o.Auto,
+				Auto:      o.Auto,
+				OpenStory: os.Getenv("FOX_STORY"),
 				// A test must not inherit a save file from the developer.
 				NoSave:        true,
 				TrackSprites:  true,
@@ -218,6 +220,9 @@ var shots = []Shot{
 	{Name: "topdown", Dir: "./examples/topdown", Frame: 70,
 		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run")},
 	{Name: "platformer", Dir: "./examples/platformer", Frame: 200, Env: []string{"FOX_AUTO=run"}},
+	// The story baseline: the dialogue box with a whole line typed out, which is the
+	// one surface every screenshot before P20 was missing.
+	{Name: "platformer-story", Dir: "./examples/platformer", Frame: 20, Args: []string{"-story", "owl"}, Env: Deterministic},
 	{Name: "crates", Dir: "./examples/crates", Frame: 240, Env: []string{"FOX_WIRE=1"}},
 	{Name: "uilab", Dir: "./examples/uilab", Frame: 20, Env: Deterministic},
 	{Name: "uilab-chat", Dir: "./examples/uilab", Frame: 20, Args: []string{"-tab", "3"}, Env: Deterministic},

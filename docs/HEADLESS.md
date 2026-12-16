@@ -36,7 +36,7 @@
 pkg/engine        Prepare() / Step(dt) / Render() / Buffer()   ← 手动步进（库能力）
 pkg/headless      World 接口 + Request/Reply + Session + Client ← 协议与会话（不碰窗口）
 cmd/fox-headless  隐形窗口宿主，JSON lines over stdio           ← 独立进程
-internal/mcpserver tools_headless.go：12 个 fox_headless_* 工具 ← 给 AI 的手
+internal/mcpserver tools_headless.go：25 个 fox_headless_* 工具 ← 给 AI 的手
 ```
 
 分层不是装饰：`pkg/headless` 只依赖 Ebiten 和标准库，**不 import `pkg/render`**（引擎子系统之间互不引用，由 `internal/archtest` 守着），也不 import `examples/`（所以 `examples/*` 被拆成 `main.go` + 可 import 的 `game/` 子包，窗口版和无头版共用同一套模块）。
@@ -128,6 +128,9 @@ type World interface {
 | `drag` | `x`、`y`、`x2`、`y2` | 按住 → 移几帧 → 松开；`hit` 是**接住落下**的控件，`hitValue` 是它落下后的值 |
 | `scroll` | `x`、`y`、`dy` | 在该点滚滚轮（`dy` 为正值 = 向下，跟鼠标一致）；`hit` 是滚动后指针下的控件，`hitValue` 是它的新状态 |
 | `type` | `text` | 把**字符本身**送进当前有焦点的输入框（不是键名：中文、emoji 直接打字）；`hit` 是指针下的控件（打字前刚点过那个字段，所以通常是它） |
+| `talk` | `target`（可省） | 打开最近的对话，或 `target` 指定的那个（`"owl"`）；回复 `dialogue`：`open`、`script`、`node`、`speaker`、`text`（**当前可见**的字符）、`typing`、`choices` |
+| `advance` | — | 说话键再按一次：先补完打字机，再前进；节点在等选择时**拒绝**（替玩家回答问题是错的） |
+| `choose` | `index`（0 起） | 按 `dialogue.choices` 的下标作答；和 `ui` 里的 `dlg.choice.N` 同一个编号。选择不是前进，打字中也能选 |
 | `overlay` | `visible`、`details`（都可省） | 读或拨 F1/F3 调试浮层：省参数 = 只读（`overlayShown`/`overlayDetail`/`overlay[]`）；给了开关就改，改完补跑一帧让文字与本帧一致；demo 没编进浮层时**改**会报错，**读**答"隐藏、0 行" |
 | `shot` | `script`、`clip`、`path` | 先跑一段脚本，再抓那一帧；`clip` 裁剪放大，`ran` 报告跑了几步 |
 | `diff` | `path`、`out` | 和磁盘上的 PNG 比：`changed/total/ratio/maxDelta/box`，`out` 写出把差异标红的图 |
@@ -150,6 +153,14 @@ type World interface {
 `type` 送的是**字符串**而不是键名，因为它走的是 `ebiten.AppendInputChars` 那条路——键盘布局、IME、死键、
 Shift 组合都在宿主那一侧解好了，无头侧只负责"这些字符出现了"。要测"按住了某个物理键"属于 `input` 动作层，
 不在这条命令里（见 D-221）。世界实现可选接口 `Typer`（`UIType(s string) error`）就获得这条命令。
+
+### 对话为什么是一条命令，不是"点按钮"
+
+一个分支对话要跑通，需要三件事：**现在屏幕上是什么**、**按一下说话键**、**选第几个**。前两件可以硬用 `click` + `ui` 拼出来，但拼出来的不是玩家那套语义：`ui` 只告诉你有几个按钮，不告诉你这条线**还在打字**（玩家看到的前三个字，和一个测试读到的整段，是两件事），也不告诉你"这个节点在等选择，所以说话键此刻应该被拒绝"。
+
+所以对话走可选接口 `Dialoguer`（`Dialogue()` / `DialogueTalk(target)` / `DialogueAdvance()` / `DialogueChoose(i)`），和 `Interactive` 一个模式：实现了就有这三条命令，没实现就明确报"this world has no conversations"。它和控件层是两条平行通路，**不互相依赖**：`pkg/dialogue` 不认识 `pkg/ui`，盒子由游戏自己拼；一个没有 UI 层的游戏照样能有无头可驱动的对话。
+
+三条命令的每一次回复都**先步进一帧**再读状态，理由和 `click` 一样：打字机是按帧走的，"talk 之后立刻读"会读到第 0 个字符。
 
 ### 树形 dump：`parent` 与 `depth`
 
@@ -247,7 +258,7 @@ fmt.Println(rep.Hash, rep.Width, rep.Height, rep.Bytes)
 
 ### 给 AI（MCP）
 
-`internal/mcpserver/tools_headless.go` 暴露 23 个工具，一个回合大概长这样：
+`internal/mcpserver/tools_headless.go` 暴露 26 个工具，一个回合大概长这样：
 
 ```
 fox_headless_start   game=platformer auto=true     # 起子进程（必要时先 go build）

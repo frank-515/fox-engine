@@ -31,6 +31,7 @@ const platformerSettle = 0.6
 
 func main() {
 	cap := demohost.DefineCapture(60)
+	story := flag.String("story", "", `open this conversation on frame zero (a pose for screenshots: "owl")`)
 	flag.Parse()
 
 	w := game.NewWorld(game.WorldOptions{
@@ -39,6 +40,11 @@ func main() {
 		// frame number always shows the same level.
 		NoSave:        cap.Asked() || demohost.EnvBool("FOX_NO_SAVE", false),
 		Deterministic: cap.Deterministic(),
+		// A window has a mouse; the dialogue box wants it.
+		Devices: true,
+		// A pose only makes sense for a capture; a player who asked for -story by
+		// hand gets the same thing, which is why it is a flag and not an env var.
+		OpenStory: *story,
 	})
 	if cap.Asked() {
 		w.Renderer().TrackLastFrame = true
@@ -48,7 +54,7 @@ func main() {
 	}
 	defer w.Close()
 
-	if err := w.Run(); err != nil {
+	if err := demohost.Run(w); err != nil {
 		log.Fatal(err)
 	}
 }

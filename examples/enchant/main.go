@@ -43,7 +43,7 @@ func main() {
 	}
 	defer w.Close()
 
-	if err := w.Run(); err != nil {
+	if err := demohost.Run(w); err != nil {
 		log.Fatal(err)
 	}
 }

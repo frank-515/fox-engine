@@ -1,0 +1,39 @@
+{
+  "zones": [
+    {
+      "id": "hills_wind",
+      "rect": [560, 140, 90, 130],
+      "once": true,
+      "then": [
+        { "do": "shake", "num": 2 },
+        { "do": "say", "text": "风从北边灌下来。" }
+      ]
+    },
+    {
+      "id": "hills_first_platform",
+      "rect": [220, 170, 120, 90],
+      "once": true,
+      "then": [
+        { "do": "set", "flag": "sawPlatform" },
+        { "do": "say", "text": "一格平台，从下面能跳上来。" }
+      ]
+    },
+    {
+      "id": "cave_dark",
+      "rect": [180, 160, 160, 110],
+      "once": true,
+      "when": { "not": { "flag": "metOwl" } },
+      "then": [
+        { "do": "say", "text": "（没和猫头鹰说过话就进来了）" }
+      ]
+    },
+    {
+      "id": "cave_shelf",
+      "rect": [820, 150, 90, 90],
+      "once": false,
+      "then": [
+        { "do": "spawn", "text": "dust", "at": [860, 240] }
+      ]
+    }
+  ]
+}

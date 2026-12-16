@@ -19,6 +19,7 @@ import (
 	"github.com/frank-515/fox-engine/pkg/anim"
 	"github.com/frank-515/fox-engine/pkg/camera"
 	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/dialogue"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/input"
 	"github.com/frank-515/fox-engine/pkg/parallax"
@@ -26,6 +27,9 @@ import (
 	"github.com/frank-515/fox-engine/pkg/render"
 	"github.com/frank-515/fox-engine/pkg/save"
 	"github.com/frank-515/fox-engine/pkg/scene"
+	"github.com/frank-515/fox-engine/pkg/script"
+	"github.com/frank-515/fox-engine/pkg/trigger"
+	"github.com/frank-515/fox-engine/pkg/ui"
 )
 
 const (
@@ -50,6 +54,7 @@ const (
 	actRight input.Action = "move.right"
 	actJump  input.Action = "jump"
 	actDown  input.Action = "crouch"
+	actTalk  input.Action = "interact"
 )
 
 // block is one piece of level geometry.
@@ -109,16 +114,27 @@ type levelDef struct {
 	blocks []block
 	spawn  core.Vec2
 	exitX  float64
+	// doorX is where the level's locked door stands, zero for a level without
+	// one. The door is a body while the fox has no key and a sprite always, so a
+	// player can see the thing that is stopping them.
+	doorX float64
 }
 
-// saveFile is what persists between runs. Version 2 of the schema: the first
+// saveFile is what persists between runs. Version 3 of the schema: the first
 // shipped build wrote {"clears":…,"best_x":…} with no version at all, and those
 // files still load — see saveCodec.
+//
+// Version 3 added the story: Flags is the world's memory (a key already found, a
+// wind zone already fired) and Seen is which conversations have been opened. What
+// is deliberately *not* saved is "the 12th character of the owl's third line":
+// that is a rendering position, and a save that remembers it reopens mid-sentence.
 type saveFile struct {
-	Level       string  `json:"level"`
-	ClearsTotal int     `json:"clearsTotal"`
-	Deaths      int     `json:"deaths"`
-	Best        float64 `json:"best"`
+	Level       string          `json:"level"`
+	ClearsTotal int             `json:"clearsTotal"`
+	Deaths      int             `json:"deaths"`
+	Best        float64         `json:"best"`
+	Flags       map[string]bool `json:"flags"`
+	Seen        []string        `json:"seen"`
 }
 
 // saveCodec is the schema history of the file above. Two steps, both of which
@@ -129,10 +145,24 @@ type saveFile struct {
 // reads "0 clears": json.Unmarshal leaves a renamed field at its zero value and
 // says nothing.
 var saveCodec = save.Codec{
-	Version: 2,
+	Version: 3,
 	Migrations: map[int]save.Migration{
 		// Pre-version file -> v1: the keys the first build wrote.
 		0: func(raw []byte) ([]byte, error) { return save.RenameKey(raw, "clears", "clearsTotal") },
+		// v2 -> v3: the story arrives. The maps are created here, not left nil:
+		// a nil map panics on the first write, and the first write is a key pickup
+		// three seconds into the game.
+		2: func(raw []byte) ([]byte, error) {
+			return save.EditKeys(raw, func(m map[string]any) error {
+				if _, ok := m["flags"]; !ok {
+					m["flags"] = map[string]any{}
+				}
+				if _, ok := m["seen"]; !ok {
+					m["seen"] = []any{}
+				}
+				return nil
+			})
+		},
 		// v1 -> v2: best_x becomes best, and a nonsensical value is repaired.
 		1: func(raw []byte) ([]byte, error) {
 			return save.EditKeys(raw, func(m map[string]any) error {
@@ -182,6 +212,31 @@ type game struct {
 	ground  bool
 	coyoteT float64
 	jumpBuf float64
+
+	// The story: one environment both runners write, the zone watcher, the
+	// conversation, and the widget that shows it.
+	env    *script.Env
+	zones  *trigger.Runner
+	dlg    *dialogue.Runner
+	ui     *ui.Scene
+	box    *ui.DialogueBox
+	actors []storyActor
+
+	// doorBody is the solid body a locked door adds, zero while it is open.
+	doorBody physics.BodyID
+	// pending is a goto a script asked for, applied when the conversation closes.
+	pending string
+	// openStory is the -story pose: a script to open on frame zero for captures.
+	openStory string
+	// note is the HUD's transient line and noteT its remaining life.
+	note  string
+	noteT float64
+	// devices says whether this run may read a mouse and a keyboard: true in a
+	// window, false under the headless host.
+	devices bool
+	// animEvents is what the animation fired on the last simulated frame, kept so
+	// the scene document can report it. A sound cannot be photographed.
+	animEvents []string
 
 	save     saveFile
 	savePath string
@@ -249,6 +304,12 @@ func (g *game) Init(*engine.Ctx) error {
 			g.saveNote = "save: corrupt, ignored"
 		}
 	}
+	// A save from an older schema, or a first run, arrives with no flags map: the
+	// migration creates one, but the zero value of saveFile does not, and the
+	// first write is a key pickup.
+	if g.save.Flags == nil {
+		g.save.Flags = map[string]bool{}
+	}
 	g.clears = g.save.ClearsTotal
 
 	g.trans = scene.New(0.28, 0.28)
@@ -270,6 +331,10 @@ func (g *game) Init(*engine.Ctx) error {
 		cam.Snap(core.Vec2{X: g.cur.spawn.X, Y: g.cur.spawn.Y})
 	}
 
+	if err := g.initStory(); err != nil {
+		return err
+	}
+
 	g.player = g.space.Add(physics.Body{
 		Rect:  core.R(g.cur.spawn.X, g.cur.spawn.Y, foxSize, foxSize),
 		Layer: physics.Player,
@@ -279,6 +344,17 @@ func (g *game) Init(*engine.Ctx) error {
 		// climb walls; shorter and the ramp tops still feel like a wall.
 		StepUp: 6,
 	})
+	g.refreshDoor()
+	if g.openStory != "" {
+		// Skip, not just Start: the baseline wants the whole line, and a typewriter
+		// frozen twelve characters in would make the picture depend on the frame
+		// number a capture happened to land on.
+		if err := g.dlg.Start(g.openStory); err != nil {
+			return fmt.Errorf("platformer: -story %q: %w", g.openStory, err)
+		}
+		g.dlg.Skip()
+		g.syncBox()
+	}
 	return nil
 }
 
@@ -325,6 +401,17 @@ func (g *game) enterLevel(name string) {
 		body.X, body.Y = g.cur.spawn.X, g.cur.spawn.Y
 		body.Vel = core.Vec2{}
 	}
+	if g.doorBody != 0 {
+		g.space.Remove(g.doorBody)
+		g.doorBody = 0
+	}
+	if g.zones != nil {
+		// Zone edges are about this level: "you are standing in the wind" must not
+		// survive a transition, or the gust fires the moment you come back.
+		g.zones.Forget()
+	}
+	g.actors = actorsFor(g.cur.name)
+	g.refreshDoor()
 }
 
 // levelFor returns the level definition. Two levels is the smallest number that
@@ -336,6 +423,7 @@ func levelFor(name string) levelDef {
 			pal:   cavePalette,
 			spawn: core.Vec2{X: 24, Y: 150},
 			exitX: 1200,
+			doorX: 1180,
 			blocks: []block{
 				{r: core.R(0, 240, 140, 30)},                // floor
 				{r: core.R(180, 220, 80, 50), slope: -0.25}, // ramp up, 20 units of climb
@@ -356,6 +444,7 @@ func levelFor(name string) levelDef {
 		pal:   dayPalette,
 		spawn: core.Vec2{X: 24, Y: 120},
 		exitX: 1360,
+		doorX: 1340,
 		// A ramp's height is part of its geometry, not a decoration: the surface
 		// climbs across the block's width, so the block has to be tall enough to
 		// contain that climb. See slopeCheck.
@@ -390,6 +479,16 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 		return
 	}
 
+	// A conversation owns the world: the fox stops, gravity waits, and the only
+	// input that counts is the one that advances the line. Freezing the clock
+	// rather than the body is what stops a fox from sliding off a ledge while the
+	// owl is talking.
+	if g.dlg != nil && g.dlg.Open() {
+		body.Vel = core.Vec2{}
+		g.updateStory(dt)
+		return
+	}
+
 	// Horizontal control is instant on the ground and slightly floaty in the air,
 	// which is the cheapest way to make a jump feel like it has momentum.
 	dir := 0.0
@@ -401,6 +500,11 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 	}
 	jumpPressed := g.in.JustPressed(actJump)
 	dropPressed := g.in.Pressed(actDown)
+	if g.in.JustPressed(actTalk) {
+		if err := g.talk(); err != nil {
+			g.say(err.Error())
+		}
+	}
 	if g.auto {
 		dir = 1
 		// Jump when the ground ahead runs out, which is what a player does: probe
@@ -469,6 +573,12 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 		}
 		g.save.Level = next
 		g.save.ClearsTotal++
+		// A save from an older schema, or a first run, arrives with no flags map: the
+		// migration creates one, but the zero value of saveFile does not, and the
+		// first write is a key pickup.
+		if g.save.Flags == nil {
+			g.save.Flags = map[string]bool{}
+		}
 		g.clears = g.save.ClearsTotal
 		g.persist()
 		g.trans.Go(next)
@@ -485,12 +595,38 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 	} else if g.ground {
 		g.state.Play("idle")
 	}
+	g.animEvents = g.animEvents[:0]
 	for _, ev := range g.state.Update(dt) {
-		if ev == "step" && g.ground {
+		line := ev.Name
+		if ev.Arg != "" {
+			line += "@" + ev.Arg
+		}
+		g.animEvents = append(g.animEvents, line)
+		if ev.Name == "step" && g.ground {
 			g.puff()
 		}
 	}
 	g.updateDust(dt)
+	g.updateStory(dt)
+
+	// Walking into a locked door gets one line, not one per frame: the door is a
+	// wall, and the wall says why once. The flag is cleared when the fox backs
+	// off, so leaving and trying again is a new conversation, not a silent room.
+	if g.cur.doorX > 0 && !g.env.Flag("hasKey") && !g.trans.Active() && !g.dlg.Open() {
+		right := body.Rect.Right()
+		switch {
+		case right > g.cur.doorX-10 && right < g.cur.doorX+2:
+			if !g.env.Flag("doorTold") {
+				g.env.SetFlag("doorTold", true)
+				if err := g.dlg.Start("door"); err != nil {
+					g.say(err.Error())
+				}
+				g.syncBox()
+			}
+		case right < g.cur.doorX-30:
+			g.env.SetFlag("doorTold", false)
+		}
+	}
 }
 
 // dust is one puff: a pixel that drifts up and out.
@@ -618,6 +754,8 @@ func (g *game) Update(c *engine.Ctx) {
 		})
 	}
 
+	g.drawActors()
+
 	sp := render.Sprite{
 		Name:  "fox",
 		Image: g.strip,
@@ -670,6 +808,9 @@ func (o *overlay) Draw(c *engine.Ctx, dst *ebiten.Image) {
 	}
 	ebitenutil.DebugPrintAt(dst, fmt.Sprintf("%s  x=%.0f", g.cur.name, g.space.Body(g.player).X), 4, 4)
 	ebitenutil.DebugPrintAt(dst, g.saveNote, 4, 16)
+	if line := g.noteOrHint(); line != "" && !g.box.Visible() {
+		ebitenutil.DebugPrintAt(dst, line, 4, viewH-24)
+	}
 }
 
 // background draws the parallax stack before the world sprites.

@@ -18,9 +18,12 @@ import (
 var SnapshotKeys = []string{
 	"camera.pos", "camera.view", "camera.zoom", "frame", "renderer.culled",
 	"renderer.drawn", "renderer.queued", "screen.h", "screen.scale", "screen.w",
-	"stats.fixedMs", "stats.fps", "world.anim", "world.anim_frame",
-	"world.bodies", "world.clears", "world.dust", "world.fade", "world.grounded", "world.level",
-	"world.player", "world.save",
+	"stats.fixedMs", "stats.fps", "world.anim", "world.anim_events",
+	"world.anim_frame", "world.bodies", "world.clears", "world.dlg.choices",
+	"world.dlg.node", "world.dlg.open", "world.dlg.script", "world.dlg.speaker",
+	"world.dlg.text", "world.dlg.typing", "world.dust", "world.fade",
+	"world.grounded", "world.level", "world.player", "world.save",
+	"world.zones.fired", "world.zones.near",
 }
 
 // platformScene is the machine-readable half. Field names shared with the top-down
@@ -57,6 +60,24 @@ type platformScene struct {
 		AnimFrame int        `json:"anim_frame"`
 		Fade      float64    `json:"fade"`
 		Dust      int        `json:"dust"`
+		// AnimEvents is what the animation fired this frame: "step", or "step@left"
+		// when the event carried an argument. A tool that wants to know whether the
+		// footstep sound played has to be able to see it, and a screenshot cannot
+		// show a sound.
+		AnimEvents []string `json:"anim_events"`
+		Zones      struct {
+			Near  []string `json:"near"`
+			Fired []string `json:"fired"`
+		} `json:"zones"`
+		Dlg struct {
+			Open    bool     `json:"open"`
+			Script  string   `json:"script"`
+			Node    string   `json:"node"`
+			Speaker string   `json:"speaker"`
+			Text    string   `json:"text"`
+			Typing  bool     `json:"typing"`
+			Choices []string `json:"choices"`
+		} `json:"dlg"`
 	} `json:"world"`
 }
 
@@ -91,6 +112,22 @@ func platformSceneOf(frame int, ctx *engine.Ctx, rd *render.Renderer, cam *camer
 	d.World.AnimFrame = g.state.Index()
 	d.World.Fade = g.trans.Alpha()
 	d.World.Dust = len(g.dust)
+	d.World.AnimEvents = g.animEvents
+	if g.zones != nil {
+		d.World.Zones.Near = g.zones.Inside()
+		d.World.Zones.Fired = g.zones.FiredZone()
+	}
+	if g.dlg != nil && g.dlg.Open() {
+		d.World.Dlg.Open = true
+		d.World.Dlg.Script = g.dlg.Script()
+		d.World.Dlg.Node = g.dlg.NodeID()
+		d.World.Dlg.Speaker = g.dlg.Speaker()
+		d.World.Dlg.Text = g.dlg.Text()
+		d.World.Dlg.Typing = g.dlg.Typing()
+		for _, c := range g.dlg.Choices() {
+			d.World.Dlg.Choices = append(d.World.Dlg.Choices, c.Text)
+		}
+	}
 
 	return d
 }

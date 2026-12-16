@@ -4,6 +4,43 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.20.0-story] - 2026-12-16
+
+第二十期：**会讲故事**。动画事件带参数、一个会混合的播放器、关卡脚本与触发器、分支对话，
+四件事共用一条边界：地形是代码，内容是 JSON。验收见 `docs/ACCEPTANCE.md` 第 ㉕ 节。
+
+### Added
+- `pkg/anim`：`Event{Frame,Name,Arg,Track}`、`Clip.AtArg`、`State.Update` 返回 `[]Event`、
+  `Set.Validate()`（一次报全部内容错误：越界帧/空名/同帧同名同参重复）。
+- `pkg/anim/mixer.go`：`Mixer` + `Track`/`Band`/`Sample`，Play/Queue/Fade/Blend1D/Layer，
+  fade 权重互补、出场轨道不发事件、同帧同名去重、30fps 与 60fps 事件序列逐条一致。
+- `pkg/script`：`Env`（flag/var/text）、`Cond`/`Cmp`（flag、var、AND、NOT）、9 个动作
+  （`set`/`unset`/`add`/`setvar` 由引擎执行，`say`/`spawn`/`goto`/`sfx`/`shake` 交 `Handler`）、
+  `ApplyAll`、`Timeline`。
+- `pkg/trigger`：矩形 `Zone`（`once`、`when`、`then`）、`Runner.Step(probe)` 边沿检测、
+  按 id 排序求值、`Forget`（跨关卡）、JSON 装载（`DisallowUnknownFields` + 尾部检查）。
+- `pkg/dialogue`：`Book`/`Script`/`Node`/`Choice` + `Runner`（打字机、条件选项、`{变量}` 替换、
+  `Seen` 往返、`LoadBook`/`SaveBook`）。
+- `pkg/ui.DialogueBox`：`dlg`/`dlg.portrait`/`dlg.speaker`/`dlg.text`/`dlg.next`/`dlg.choice.N`，
+  向上生长，`SetPortrait` 缺图即隐藏（不画空框）。
+- `pkg/headless`：`talk`/`advance`/`choose` 三条命令 + `Dialoguer` 接口 + `DialogueState`。
+- `internal/mcpserver`：`fox_headless_talk`/`fox_headless_advance`/`fox_headless_choose`（42 → 45 工具）。
+- `examples/platformer`：`content/dialogue.json`、`content/zones.json`、`story.go`
+  （木牌/猫头鹰/钥匙/锁门/洞口 + 三个 zone）、`headless.go`（对话适配）、`-story` 姿态旗标、
+  存档 v3（`Flags`/`Seen`）、`story_test.go`（6 条内容级测试）。
+- 基线 `platformer-story.png`（第 14 张）。
+- `internal/headlesscheck`：`checkStory` 20 条（115 → 133）。
+
+### Fixed
+- `inspect` 作为会话第一条命令时 panic（世界未初始化就读活状态）：现在先步进一次。
+- `choose` 在打字过程中原本"先补完再说"，导致同一个下标在两种时机下含义不同：选择现在就是选择。
+- `ui` 的无头验收假设 platformer 没有 UI 层（P20 之后不再成立）：改用 `topdown` 作"没有控件"的样本。
+- 对话框的"继续 ▸"在像素字体里是缺字（空心方块）：换成 `→`。
+- v2 存档没有 `Flags`/`Seen`：迁移 2→3 建空值，补真实 v2 文件的测试。
+
+### Changed
+- `make check` 的文档数字（59 包 / 604 测试 / 45 工具 / 14 基线 / 47.8k 行）由 doccheck 对账。
+
 ## [v0.19.0-portable] - 2026-12-16
 
 第十九期：**工程化，能给别人**。门禁能跑在 PR 上，许可证有了，新开一个 demo 是一条命令，

@@ -58,6 +58,7 @@ func main() {
 	checkWindows()
 	checkDiorama()
 	checkOverlay()
+	checkStory()
 	if *parity {
 		checkParity("platformer", 200,
 			map[string]string{"FOX_AUTO": "run"},
@@ -540,11 +541,23 @@ func checkUI() {
 		fmt.Sprintf("%d widgets after cancel", after.Count))
 
 	// A world without widgets must say so instead of inventing an empty screen.
-	sprites := start("ui-none", "-game", "platformer")
+	// topdown is that world: the shooter draws its HUD from the renderer and has no
+	// control tree at all.
+	sprites := start("ui-none", "-game", "topdown")
 	defer sprites.stop()
 	none := sprites.cmd(headless.Request{Cmd: "ui"})
 	ok("ui: a sprite-only world refuses to list widgets", !none.OK && strings.Contains(none.Error, "no UI layer"),
 		fmt.Sprintf("ok=%v err=%s", none.OK, none.Error))
+
+	// The platformer gained a UI layer in P20 (the dialogue box), and it starts
+	// hidden: the honest answer is "no widgets on screen", not an error and not a
+	// panel nobody can see.
+	story := start("ui-story", "-game", "platformer")
+	defer story.stop()
+	empty := story.cmd(headless.Request{Cmd: "ui"})
+	ok("ui: a hidden dialogue box lists no widgets and is not an error",
+		empty.OK && empty.Count == 0,
+		fmt.Sprintf("ok=%v count=%d err=%s", empty.OK, empty.Count, empty.Error))
 }
 
 // checkWindows is the acceptance harness for the floating-window layer: the
@@ -632,6 +645,176 @@ func checkChat() {
 
 	shot := h.cmd(headless.Request{Cmd: "shot", Path: filepath.Join(h.dir, "chat.png")})
 	ok("chat: the page captures", shot.OK, shot.Error)
+}
+
+// checkStory is the acceptance harness for the conversation protocol: talk,
+// advance, choose. Every assertion below is a rule a player would notice being
+// broken — the talk key opening the wrong speaker, an advance answering a
+// question, a choice index that means something different while the typewriter
+// runs. The box's widgets are checked through `ui`, because that is how an agent
+// clicks them.
+func checkStory() {
+	h := start("story", "-game", "platformer")
+	defer h.stop()
+
+	h.cmd(headless.Request{Cmd: "step", N: 4})
+	opened := h.cmd(headless.Request{Cmd: "talk"})
+	ok("story: talk with nothing in reach is an error", !opened.OK && strings.Contains(opened.Error, "close enough"),
+		fmt.Sprintf("ok=%v err=%s", opened.OK, opened.Error))
+
+	// Walk to the sign at x=70. The fox starts at 24 and the reach is 26 pixels, so
+	// twenty frames of running is enough and does not overshoot into the hills.
+	h.cmd(headless.Request{Cmd: "hold", Action: "move.right", N: 20})
+	rep := h.cmd(headless.Request{Cmd: "talk"})
+	if !ok("story: the talk key opens the nearest speaker", rep.OK && rep.Dialogue != nil &&
+		rep.Dialogue.Open && rep.Dialogue.Script == "sign",
+		fmt.Sprintf("ok=%v dlg=%+v err=%s", rep.OK, rep.Dialogue, rep.Error)) {
+		return
+	}
+	// One frame after the talk key: typing has started and the visible text may
+	// still be empty. That is the honest state of a typewriter at 38 characters a
+	// second — the test says "it is typing", not "it has produced a character".
+	if !ok("story: a fresh line is typing", rep.Dialogue.Typing,
+		fmt.Sprintf("typing=%v text=%q", rep.Dialogue.Typing, rep.Dialogue.Text)) {
+		return
+	}
+
+	full := h.cmd(headless.Request{Cmd: "advance"})
+	ok("story: the first advance finishes the typewriter instead of moving on",
+		full.OK && full.Dialogue.Node == "hi" && !full.Dialogue.Typing && len([]rune(full.Dialogue.Text)) > 10,
+		fmt.Sprintf("node=%q typing=%v text=%q", node(full), typing(full), text(full)))
+
+	next := h.cmd(headless.Request{Cmd: "advance"})
+	ok("story: the second advance moves to the next node", next.OK && node(next) != "hi",
+		fmt.Sprintf("node=%q err=%s", node(next), next.Error))
+
+	// The sign's second node has no choices, so a choice request must be refused by
+	// name rather than silently answering something.
+	bad := h.cmd(headless.Request{Cmd: "choose", Index: 0})
+	ok("story: choosing on a node without choices is refused",
+		!bad.OK && strings.Contains(bad.Error, "no choices"), fmt.Sprintf("ok=%v err=%s", bad.OK, bad.Error))
+
+	// Close the sign before testing anything else: an open conversation freezes the
+	// fox, so a walk that follows it would silently move nothing.
+	for i := 0; i < 8 && h.cmd(headless.Request{Cmd: "advance"}).OK; i++ {
+	}
+
+	// The owl is the branching one. A named target still has to be within reach,
+	// and "out of reach" must be the error — not "sign is already open", which is
+	// what the same request says when a conversation is left hanging.
+	far := h.cmd(headless.Request{Cmd: "talk", Target: "owl"})
+	ok("story: a named speaker out of reach is an error, not an empty conversation",
+		!far.OK && strings.Contains(far.Error, "not within reach"), fmt.Sprintf("ok=%v err=%s", far.OK, far.Error))
+
+	// Walk to the owl the honest way would mean jumping the pit at x=180, which is
+	// level design, not protocol: a harness that blind-runs right falls in, dies and
+	// respawns, and then reports "not within reach" for a reason nobody can see.
+	// teleport is the inspect verb that exists for exactly this — put the subject
+	// where the test needs it and let the rest be real.
+	hop := h.cmd(headless.Request{Cmd: "call", Key: "world/player", Value: "teleport", Arg: "296,200"})
+	if !ok("story: teleport puts the fox beside the owl", hop.OK, fmt.Sprintf("ok=%v err=%s", hop.OK, hop.Error)) {
+		return
+	}
+	h.cmd(headless.Request{Cmd: "step", N: 4})
+	owl := h.cmd(headless.Request{Cmd: "talk", Target: "owl"})
+	if !ok("story: talking by name opens that script", owl.OK && owl.Dialogue.Script == "owl",
+		fmt.Sprintf("ok=%v dlg=%+v err=%s", owl.OK, owl.Dialogue, owl.Error)) {
+		return
+	}
+	h.cmd(headless.Request{Cmd: "advance"})
+	ask := h.cmd(headless.Request{Cmd: "advance"})
+	if !ok("story: the owl asks a question with two options before the key",
+		ask.OK && len(ask.Dialogue.Choices) == 2,
+		fmt.Sprintf("node=%q choices=%v", node(ask), choices(ask))) {
+		return
+	}
+
+	// One more advance does one job: it finishes the question's typewriter and stays
+	// on the question. Pressing again is refused, because advancing past a question
+	// would answer it for the player.
+	still := h.cmd(headless.Request{Cmd: "advance"})
+	ok("story: advance on a typing question finishes the line and stays",
+		still.OK && node(still) == node(ask) && !typing(still),
+		fmt.Sprintf("node=%q typing=%v err=%s", node(still), typing(still), still.Error))
+
+	refused := h.cmd(headless.Request{Cmd: "advance"})
+	ok("story: advancing past a question is refused rather than answered",
+		!refused.OK && strings.Contains(refused.Error, "waiting on a choice"),
+		fmt.Sprintf("ok=%v err=%s", refused.OK, refused.Error))
+
+	// The widget layer shows one button per choice, numbered in the same order.
+	nodes := h.cmd(headless.Request{Cmd: "ui"})
+	ok("story: the box shows a button per choice, numbered from zero",
+		findUI(nodes.UI, "dlg.choice.0") != nil && findUI(nodes.UI, "dlg.choice.1") != nil &&
+			findUI(nodes.UI, "dlg.text") != nil && findUI(nodes.UI, "dlg.speaker") != nil,
+		fmt.Sprintf("%d widgets", len(nodes.UI)))
+
+	// A click on the second button is the same choice as choose 1: the widget path
+	// and the protocol path must not disagree about what index 1 means.
+	btn := findUI(nodes.UI, "dlg.choice.1")
+	if btn == nil {
+		return
+	}
+	clicked := h.cmd(headless.Request{Cmd: "click", X: float64(btn.Rect[0] + btn.Rect[2]/2), Y: float64(btn.Rect[1] + btn.Rect[3]/2)})
+	ok("story: clicking a choice button answers with that choice", clicked.OK && clicked.Hit == "dlg.choice.1",
+		fmt.Sprintf("hit=%q err=%s", clicked.Hit, clicked.Error))
+	after := h.cmd(headless.Request{Cmd: "state"})
+	ok("story: the answer leaves the question node", answeredNode(after) != "" && answeredNode(after) != node(ask),
+		fmt.Sprintf("node=%q was %q", answeredNode(after), node(ask)))
+
+	// Closing the conversation hides the box: the dialogue commands then report an
+	// honest "nothing is open" instead of the last node forever.
+	for i := 0; i < 8 && h.cmd(headless.Request{Cmd: "advance"}).OK; i++ {
+	}
+	done := h.cmd(headless.Request{Cmd: "advance"})
+	ok("story: after the last node the conversation is closed",
+		!done.OK && strings.Contains(done.Error, "no conversation is open"),
+		fmt.Sprintf("ok=%v err=%s", done.OK, done.Error))
+	hidden := h.cmd(headless.Request{Cmd: "ui"})
+	ok("story: the closed box leaves no widgets behind", hidden.OK && hidden.Count == 0,
+		fmt.Sprintf("count=%d err=%s", hidden.Count, hidden.Error))
+}
+
+func node(r headless.Reply) string {
+	if r.Dialogue == nil {
+		return ""
+	}
+	return r.Dialogue.Node
+}
+
+func typing(r headless.Reply) bool { return r.Dialogue != nil && r.Dialogue.Typing }
+
+func text(r headless.Reply) string {
+	if r.Dialogue == nil {
+		return ""
+	}
+	return r.Dialogue.Text
+}
+
+func choices(r headless.Reply) []string {
+	if r.Dialogue == nil {
+		return nil
+	}
+	return r.Dialogue.Choices
+}
+
+// answeredNode reads world.dlg.node out of the scene document: the story's section
+// is nested under "world", the same place every other platformer field lives.
+func answeredNode(r headless.Reply) string {
+	m, ok := r.State.(map[string]any)
+	if !ok {
+		return ""
+	}
+	w, ok := m["world"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	d, ok := w["dlg"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	v, _ := d["node"].(string)
+	return v
 }
 
 func checkWindows() {

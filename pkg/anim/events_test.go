@@ -7,6 +7,15 @@ import (
 )
 
 // A 4-frame loop at 10 fps: one frame every 0.1s.
+// names strips the payload, for tests whose subject is which events fired.
+func names(evs []Event) []string {
+	out := make([]string, len(evs))
+	for i, e := range evs {
+		out[i] = e.Name
+	}
+	return out
+}
+
 func fourFrames() *Set {
 	set := NewSet()
 	set.Add(Clip{
@@ -42,7 +51,7 @@ func TestEventsFireWhenTheirFrameBegins(t *testing.T) {
 		t.Fatalf("update 1 fired %v, want nothing", got)
 	}
 	// Frame 1 -> 2: the event.
-	if got := s.Update(0.1); !slices.Equal(got, []string{"step"}) {
+	if got := s.Update(0.1); !slices.Equal(names(got), []string{"step"}) {
 		t.Fatalf("update 2 fired %v, want [step]", got)
 	}
 	// Frame 2 -> 3: nothing again.
@@ -66,7 +75,7 @@ func TestEventsFireOncePerCrossingNotOncePerTick(t *testing.T) {
 		t.Fatalf("fired %v while still inside frame 1", got)
 	}
 	got = s.Update(0.1) // 0.21s -> frame 2
-	if !slices.Equal(got, []string{"step"}) {
+	if !slices.Equal(names(got), []string{"step"}) {
 		t.Fatalf("fired %v, want [step] once", got)
 	}
 }
@@ -80,7 +89,7 @@ func TestAFrameLongerThanTheTickFiresEverythingItCrossedInOrder(t *testing.T) {
 	// A 0.45s tick starts at frame 0 and lands back on frame 0, wrapping once: it
 	// crossed 1, 2 and 3 on the way.
 	got := s.Update(0.45)
-	if !slices.Equal(got, []string{"a", "b", "c"}) {
+	if !slices.Equal(names(got), []string{"a", "b", "c"}) {
 		t.Fatalf("fired %v, want [a b c]", got)
 	}
 }
@@ -100,7 +109,7 @@ func TestANonLoopingClipFiresItsLastFrameOnce(t *testing.T) {
 	var fired []string
 	// 0.5s of ticks is far longer than the clip; the event must appear once.
 	for range 30 {
-		fired = append(fired, s.Update(1.0/60)...)
+		fired = append(fired, names(s.Update(1.0/60))...)
 	}
 	if !slices.Equal(fired, []string{"gone"}) {
 		t.Fatalf("fired %v, want exactly [gone]", fired)
@@ -118,7 +127,7 @@ func TestSpeedScalesEventsWithPlayback(t *testing.T) {
 	s.Play("run")
 	s.SetSpeed(2)
 	// At double speed one 0.1s tick crosses two frames: 0 -> 2.
-	if got := s.Update(0.1); !slices.Equal(got, []string{"step"}) {
+	if got := s.Update(0.1); !slices.Equal(names(got), []string{"step"}) {
 		t.Fatalf("fired %v at 2x, want [step]", got)
 	}
 }

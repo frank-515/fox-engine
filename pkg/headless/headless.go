@@ -132,6 +132,11 @@ type Request struct {
 	Text string `json:"text,omitempty"`
 	// DY is the wheel delta for scroll, in rows: positive scrolls down.
 	DY float64 `json:"dy,omitempty"`
+	// Target names what to talk to for the talk command: an actor name, or empty
+	// for "whatever is in reach".
+	Target string `json:"target,omitempty"`
+	// Index is the choice number for the choose command.
+	Index int `json:"index,omitempty"`
 	// Clip crops and magnifies the written frame (frame, shot). Optional.
 	Clip *Clip `json:"clip,omitempty"`
 	// Script is a tape of step/press/hold/input operations run by shot, in order,
@@ -140,6 +145,12 @@ type Request struct {
 	Script []Request `json:"script,omitempty"`
 	// Out is the diff image path for diff. Optional.
 	Out string `json:"out,omitempty"`
+	// Key names a live field ("world/player/x") or an object ("world/player") for
+	// the inspect family. Value is the new value for set, and the action name for
+	// call; Arg is that action's argument.
+	Key   string `json:"key,omitempty"`
+	Value string `json:"value,omitempty"`
+	Arg   string `json:"arg,omitempty"`
 	// Visible and Details are the overlay switches. nil means "leave it alone",
 	// which is what makes {"cmd":"overlay"} a read.
 	Visible *bool `json:"visible,omitempty"`
@@ -183,6 +194,8 @@ type Reply struct {
 	Focused string `json:"focused,omitempty"`
 	// Diff is how the canvas differs from a reference PNG (diff).
 	Diff *Diff `json:"diff,omitempty"`
+	// Dialogue is the conversation state (talk, advance, choose).
+	Dialogue *DialogueState `json:"dialogue,omitempty"`
 	// Overlay is the debug panel as lines, and its two switches (overlay).
 	Overlay       []string `json:"overlay,omitempty"`
 	OverlayShown  bool     `json:"overlayShown"`
@@ -191,6 +204,15 @@ type Reply struct {
 	Commands []string `json:"commands,omitempty"`
 	// Actions lists the accepted input names (hello, actions).
 	Actions []string `json:"actions,omitempty"`
+
+	// Tree is the inspector's object list (inspect), Field is the value a get/set/
+	// call produced, Undone is the path the last undo restored.
+	Tree      any      `json:"tree,omitempty"`
+	Paths     []string `json:"paths,omitempty"`
+	Field     any      `json:"field,omitempty"`
+	Undone    string   `json:"undone,omitempty"`
+	UndoneOK  bool     `json:"undoneOk,omitempty"`
+	UndoDepth int      `json:"undoDepth,omitempty"`
 
 	// FramePath, Width, Height, Bytes and Hash describe a written frame.
 	FramePath string `json:"framePath,omitempty"`
@@ -205,6 +227,8 @@ var Commands = []string{
 	"hello", "ping", "step", "input", "press", "hold", "state", "sprites",
 	"hierarchy", "pick", "shot", "diff", "frame", "actions", "reset", "quit",
 	"ui", "click", "hover", "drag", "scroll", "type", "overlay",
+	"inspect", "get", "set", "call", "undo",
+	"talk", "advance", "choose",
 }
 
 // Session owns a world and serves commands against it. It is not safe for
@@ -221,6 +245,13 @@ type Session struct {
 	WindowScale int
 	// Logf, if set, receives one line per command.
 	Logf func(format string, args ...any)
+
+	// OnFail, if set, is called with the error behind every failed command, before
+	// the reply is written. The reply carries only the error's text (it is JSON),
+	// so this is the one place a host can still see the error itself — including
+	// a recovered panic, whose stack would otherwise be lost by the time a human
+	// reads "panic: runtime error".
+	OnFail func(req Request, err error)
 
 	// pending holds taps queued by "press" that the next step has not consumed
 	// yet. A tap cannot be delivered between two samples of a polling input map:
@@ -304,7 +335,9 @@ func (s *Session) handle(req Request) (rep Reply, quit bool) {
 		// as a failed command, not as a dead host: the whole point of driving a
 		// game from a test harness is that the harness survives it.
 		if p := recover(); p != nil {
-			rep = s.decorate(Reply{ID: req.ID, OK: false, Error: fmt.Sprintf("panic: %v", p)})
+			err := fmt.Errorf("panic: %v", p)
+			s.notify(req, err)
+			rep = s.decorate(Reply{ID: req.ID, OK: false, Error: err.Error()})
 		}
 	}()
 
@@ -439,6 +472,35 @@ func (s *Session) handle(req Request) (rep Reply, quit bool) {
 		rep.Hierarchy = &h
 		rep.Count = len(h.Nodes)
 
+	case "talk", "advance", "choose":
+		d, err := s.dialogue()
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		// A conversation command is often the first thing a client sends, and a
+		// world initialises on its first step: take one, so "talk" on a fresh
+		// session talks instead of reporting that no dialogue is loaded.
+		if _, err := s.World.Step(1); err != nil {
+			return s.fail(req, err), false
+		}
+		switch req.Cmd {
+		case "talk":
+			err = d.DialogueTalk(req.Target)
+		case "advance":
+			err = d.DialogueAdvance()
+		case "choose":
+			err = d.DialogueChoose(req.Index)
+		}
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		st, err := s.dialogueState()
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.Dialogue = st
+
 	case "ui":
 		nodes, err := s.uiNodes()
 		if err != nil {
@@ -564,6 +626,9 @@ func (s *Session) handle(req Request) (rep Reply, quit bool) {
 		rep.OK = true
 		rep.State = state
 
+	case "inspect", "get", "set", "call", "undo":
+		return s.inspectCmd(req, rep), false
+
 	case "quit":
 		rep.OK = true
 		quit = true
@@ -634,8 +699,14 @@ func (s *Session) decorate(rep Reply) Reply {
 }
 
 func (s *Session) fail(req Request, err error) Reply {
-	rep := s.decorate(Reply{ID: req.ID, OK: false, Error: err.Error()})
-	return rep
+	s.notify(req, err)
+	return s.decorate(Reply{ID: req.ID, OK: false, Error: err.Error()})
+}
+
+func (s *Session) notify(req Request, err error) {
+	if s.OnFail != nil {
+		s.OnFail(req, err)
+	}
 }
 
 func (s *Session) maxStep() int {

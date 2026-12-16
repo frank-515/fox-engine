@@ -75,7 +75,7 @@ enough to orient without guessing.
 
 ## The tools
 
-42 tools in 9 providers. `fox_status` prints exactly this grouping, so
+45 tools in 9 providers. `fox_status` prints exactly this grouping, so
 an agent can rediscover it at runtime instead of trusting a stale list.
 
 | Provider | Tool | What it does | Notable arguments |

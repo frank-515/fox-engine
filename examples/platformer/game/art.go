@@ -195,3 +195,34 @@ func maxInt(a, b int) int {
 	}
 	return b
 }
+
+// portrait draws a 40x40 face for the dialogue box: the one piece of art a
+// conversation needs to not look like a placeholder. Drawn from the same
+// rectangles as everything else, so it changes with the palette and costs no
+// asset file.
+func portrait(kind string, p palette) *ebiten.Image {
+	const n = 40
+	img := ebiten.NewImage(n, n)
+	bg := color.RGBA{R: 34, G: 32, B: 40, A: 255}
+	fill(img, 0, 0, n, n, bg)
+
+	switch kind {
+	case "owl":
+		body := color.RGBA{R: 126, G: 112, B: 96, A: 255}
+		belly := color.RGBA{R: 168, G: 152, B: 128, A: 255}
+		eye := color.RGBA{R: 242, G: 216, B: 96, A: 255}
+		pupil := color.RGBA{R: 28, G: 24, B: 28, A: 255}
+		fill(img, 6, 8, 28, 26, body)    // head
+		fill(img, 2, 6, 6, 8, body)      // left tuft
+		fill(img, 32, 6, 6, 8, body)     // right tuft
+		fill(img, 12, 22, 16, 12, belly) // chest
+		fill(img, 11, 13, 8, 8, eye)     // left eye
+		fill(img, 21, 13, 8, 8, eye)     // right eye
+		fill(img, 14, 16, 3, 3, pupil)
+		fill(img, 24, 16, 3, 3, pupil)
+		fill(img, 18, 23, 4, 4, eye) // beak
+	default:
+		fill(img, 8, 10, 24, 22, color.RGBA{R: 122, G: 90, B: 54, A: 255})
+	}
+	return img
+}

@@ -870,3 +870,67 @@ go run ./cmd/fox-new -name smoke && go build ./... && go run ./cmd/fox-new -name
   不生成美术、不生成存档、不替你设计玩法。
 - Kind 行为表只覆盖"六个通用问题"；控件自己的布局和绘制仍在 `control.go` / `draw.go`，
   表不是万能的，只是把"每个 Kind 都得分一遍的 switch"收成一处。
+
+---
+
+## ㉕ P20：动画事件、混合、关卡脚本、触发器、对话（`v0.20.0-story`）
+
+这一期做的是"游戏会讲故事"的四件套：**动画事件帧补完**、**动画混合**、**关卡脚本/触发器**、
+**对话/剧情**。四件事共用一个决定：**地形保持程序化，只有内容走数据**（D-260）。因此
+`content/dialogue.json` 与 `content/zones.json` 是这一期唯一的素材，两者都在启动时校验，错一条就起不来。
+
+| # | 做了什么 | 证据（复跑） |
+| --- | --- | --- |
+| 1 | **事件带参数与轨道**：`Event{Frame,Name,Arg,Track}`，`Clip.AtArg(frame,name,arg)`，`State.Update` 返回 `[]Event` | `go test ./pkg/anim -run 'Event\|AtArg' -v` |
+| 2 | **`Set.Validate()` 一次报全部内容错误**：越界帧、空名、同帧同名同参重复（排序后 join，不是遇到第一个就返回） | `go test ./pkg/anim -run Validate -v` |
+| 3 | **`Mixer`**：Play/Queue/Fade/Blend1D/Layer，权重互补（prev 1−w、base w），**出场轨道不发事件**，同帧同名去重，30/60fps 事件序列逐条一致 | `go test ./pkg/anim -run 'Mixer\|Blend\|Fade' -v`（12 条） |
+| 4 | **`pkg/script`**：`Env`（flag/var/text 三种值，nil 安全）、`Cond{Flag,Var,Not,All}`、`Cmp`、9 个动作常量、`Action.Validate`、`Timeline`（按延迟、同延迟按声明序） | `go test ./pkg/script -v`（14 条） |
+| 5 | **`pkg/trigger`**：矩形 zone、`once`、`when` 条件、按 id 排序求值（map 序遍历 = 不可复现）、错误聚合成 `zone X: …`、`Forget` 清边沿与 once 但保留 flags | `go test ./pkg/trigger -v`（10 条） |
+| 6 | **JSON 装载器会说人话**：`DisallowUnknownFields` + 尾部多余数据检查；`zones.json` 里 `"not":[...]` 与漏 `at` 都在启动时报出确切字段 | 故意改坏一行，`go run ./examples/platformer` 立刻指名 |
+| 7 | **`pkg/dialogue`**：`Book`/`Script`/`Node`/`Choice` + `Runner`（打字机按 rune、`Text` 是**可见**字符数、条件选项、`{var}` 替换、`Seen` 往返） | `go test ./pkg/dialogue -v`（15 条） |
+| 8 | **`Choose` 不是 `Advance`**：选择在打字过程中也照选（下标含义不随帧计时器改变）；`Advance` 先补完再前进；等选择时 `Advance` 拒绝 | `pkg/dialogue` 的 `TestChooseDuringTypingStillChooses` |
+| 9 | **`pkg/ui.DialogueBox`**：`dlg`/`dlg.portrait`/`dlg.speaker`/`dlg.text`/`dlg.next`/`dlg.choice.N`，**向上生长**（bottom 固定），只用现有 Kind 拼 | `go test ./pkg/ui -run Dialogue -v`（11 条） |
+| 10 | **画像缺图不画空框**：`SetPortrait(key,img)`，没有图的 key 直接隐藏（空框在截图里像渲染 bug） | `go test ./pkg/ui -run Portrait -v` |
+| 11 | **platformer 的剧情**：木牌/老猫头鹰（三选项，其一带 `when:{flag:hasKey}`）/钥匙/锁门/洞口；风区 shaking、平台提示区、洞穴问候（`when:{not:{flag:metOwl}}`） | `content/dialogue.json`、`content/zones.json` |
+| 12 | **存档 v3**：`Flags` + `Seen`，迁移链 0→1→2→3 各有一条真实测试（v2 文件读进来必须能写 flag，不能是 nil map） | `go test ./examples/platformer/game -run Save -v` |
+| 13 | **内容级测试**（不需要窗口）：每段对话 32 键内必然结束、钥匙才出现的第三选项、`Seen` 往返、风区 once + `Forget`、洞穴问候两分支 | `go test ./examples/platformer/game -v` |
+| 14 | **无头三条命令**：`talk` / `advance` / `choose`，回复带 `dialogue{open,script,node,speaker,text,typing,choices}` | `go test ./pkg/headless -v`；`make headless-check` 的 `checkStory`（20 条） |
+| 15 | **MCP 三个工具**：`fox_headless_talk`/`_advance`/`_choose`（42 → 45） | `python3` 手搓 JSON-RPC：`tools/list` 45 个；`talk→advance→choose` 走完猫头鹰分支 |
+| 16 | **`world.dlg` 进快照**：`open/script/node/speaker/text/typing/choices`，`world.zones.near/fired`、`world.anim_events` | `{"cmd":"state"}` 与 `docs/HEADLESS.md` 的字段表 |
+| 17 | **新基线 `platformer-story.png`**（第 14 张）：对话框 + 完整一行 + 画像 + 前进按钮；旧的 13 张里 12 张逐字节未变，`platformer.png` 因关卡里多了木牌/猫头鹰/钥匙而更新 | `make visreg` → `14 baselines match` |
+
+### 复跑
+
+```bash
+export CGO_ENABLED=0
+make check              # 59 包 / 604 测试函数 / 45 工具 / 14 基线（doccheck 全对）
+make visreg             # 14 张基线一致
+make headless-check     # 133 条（新增 checkStory 20 条）
+make playtest           # 300 帧 "the run still plays"
+```
+
+### 这一期被自己的门禁抓到的错（全部是真错）
+
+- **`inspect` 在第一步之前 panic**：registry 的 getter 读活的世界的 `g.space`，而世界在第一次 `Step`
+  之前还没 Init。修法不是给每个 getter 加 nil 判断，而是**让 `inspect` 命令先步进一次**——和
+  `talk`/`click` 同一条规矩；顺带给 `click`/`talk` 也补上（"第一条命令就能用"）。
+- **`choose` 在打字中先补完再选**：原型写的是"点击常发生在字还没打完时，所以先补完"，结果同一个
+  `index` 在两种时机下含义不同。改成"选择就是选择"，并把测试改名成 `TestChooseDuringTypingStillChooses`。
+- **`ui` 的验收假设 platformer 没有 UI 层**：P20 给它加了对话框，这条断言就红了。红得对——那条断言
+  真正想说的是"没有控件的世界要报错"，于是把"没有"的样本换成 `topdown`，另加一条"隐藏的对话框
+  列 0 个控件、且不是错误"。
+- **`hold` 撞进坑里死一次又读成"够不到"**：验收里"走过去和猫头鹰说话"最初是盲跑 200 帧，
+  狐狸掉进 x=180 的坑、死亡重生，最后报"not within reach"——一个和真正原因无关的错。改成
+  `call world/player teleport`，让"把人放到位"和"剩下的都是真的"分开。
+- **`继续 ▸` 画成空心方块**：像素字体没有 U+25B8。截图里看着像渲染 bug，实际是缺字。换成 `→`
+  （字体有），并把缺字检查写进 `pkg/text` 的既有断言。
+- **老存档没有 `Flags`**：v2 文件读进来是 nil map，第一次拾钥匙就 panic。迁移 2→3 建空 map，并补一条
+  真实 v2 文件的测试。
+
+### 已知边界
+
+- 脚本**没有 VM**：只有 flag/var/AND/NOT，没有循环、没有函数、没有算术表达式。够 2D 关卡用，
+  多的逻辑属于游戏代码（D-258）。
+- 地形仍然程序化：没有关卡编辑器，也没有从 JSON 生成地形。改坡的收益/成本不对等（D-260）。
+- 对话是一次性的图，没有历史回看、没有语音、没有逐字音效；`Seen` 只记"看过哪段"。
+- `Mixer` 与 `State` 并存：单人动画继续用 `State`（更省），玩家/NPC 才需要混合（D-255）。

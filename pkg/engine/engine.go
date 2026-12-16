@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"sort"
 	"time"
 
@@ -332,8 +333,7 @@ func (e *Engine) Step(dt float64) (steps int, err error) {
 	if !e.cfg.CrashOnPanic {
 		defer func() {
 			if r := recover(); r != nil {
-				e.failErr = fmt.Errorf("engine: panic during step (frame %d): %v",
-					e.clock.TotalSteps, r)
+				e.failErr = &PanicError{Phase: "step", Frame: int(e.clock.TotalSteps), Value: r, Stack: debug.Stack()}
 				steps, err = 0, e.failErr
 			}
 		}()
@@ -389,8 +389,7 @@ func (e *Engine) Render() *ebiten.Image {
 	if !e.cfg.CrashOnPanic {
 		defer func() {
 			if r := recover(); r != nil {
-				e.failErr = fmt.Errorf("engine: panic during draw (frame %d): %v",
-					e.clock.TotalSteps, r)
+				e.failErr = &PanicError{Phase: "draw", Frame: int(e.clock.TotalSteps), Value: r, Stack: debug.Stack()}
 			}
 		}()
 	}

@@ -32,6 +32,7 @@ var gameBindings = []bindingDef{
 	{"move.right", actRight, []ebiten.Key{ebiten.KeyD, ebiten.KeyRight}},
 	{"jump", actJump, []ebiten.Key{ebiten.KeySpace, ebiten.KeyW, ebiten.KeyUp}},
 	{"crouch", actDown, []ebiten.Key{ebiten.KeyS, ebiten.KeyDown}},
+	{"interact", actTalk, []ebiten.Key{ebiten.KeyE, ebiten.KeyEnter}},
 }
 
 // bindAll installs the game's bindings into a map.
@@ -56,6 +57,15 @@ type WorldOptions struct {
 	// can ask what is on screen. Off by default: it allocates once per frame and
 	// a player never asks.
 	TrackSprites bool
+	// OpenStory starts that conversation on frame zero, as if the player had walked
+	// up and pressed E. It exists so a screenshot can pin the dialogue box: a
+	// baseline of a panel that only appears after twenty keypresses is a baseline
+	// nobody regenerates. Empty means "start the way a player does".
+	OpenStory string
+	// Devices lets the story module read a real mouse. It is on in a window and off
+	// under the headless host, where intent arrives as a protocol request instead
+	// of from an OS device.
+	Devices bool
 }
 
 // World is one running platformer, stepped by hand.
@@ -89,6 +99,8 @@ func NewWorld(opts WorldOptions) *World {
 	g := newGame(rd, in)
 	g.auto = opts.Auto
 	g.noSave = opts.NoSave
+	g.devices = opts.Devices
+	g.openStory = opts.OpenStory
 
 	eng := engine.New(engine.Config{
 		Title:         "Fox Engine - platformer (headless)",
@@ -106,6 +118,7 @@ func NewWorld(opts WorldOptions) *World {
 		&terrain{g: g},
 		rd,
 		&overlay{g: g},
+		&storyModule{g: g},
 	)
 
 	return &World{opts: opts, eng: eng, cam: cam, rd: rd, in: in, keys: keys, g: g}
