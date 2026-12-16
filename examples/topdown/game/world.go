@@ -69,6 +69,9 @@ type WorldOptions struct {
 	// on the fox plus a light vignette. Off by default so the old baseline is
 	// the old picture to the pixel (D-368).
 	Vision bool
+	// Lights multiplies the world by a 2D light map with a lamp on the fox. Off
+	// by default for the same reason (D-376).
+	Lights bool
 	// TrackSprites keeps each frame's draw list for tools.
 	TrackSprites bool
 	// Deterministic feeds the clock a fixed delta: frame N is always the same
@@ -198,8 +201,8 @@ func NewWorld(opts WorldOptions) (*World, error) {
 		}})
 	}
 
-	if opts.Vision {
-		p := newPost(g, viewW, viewH, true)
+	if opts.Vision || opts.Lights {
+		p := newPost(g, viewW, viewH, opts.Vision, opts.Lights)
 		g.post = p
 		// The renderer writes into the same target the ground fills, so one
 		// composite covers both. Setting Target also means the sprite counts in
@@ -208,6 +211,9 @@ func NewWorld(opts WorldOptions) (*World, error) {
 		eng.Add(p)
 		if dbg != nil {
 			dbg.AddSection(debug.Section{Title: "post", Lines: p.Lines})
+			if opts.Lights {
+				dbg.AddSection(debug.Section{Title: "light", Lines: p.LightLines})
+			}
 		}
 	}
 

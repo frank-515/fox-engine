@@ -60,6 +60,7 @@ func main() {
 	checkDiorama()
 	checkOverlay()
 	checkAnim()
+	checkLights()
 	checkStory()
 	checkEdit()
 	checkInspect()

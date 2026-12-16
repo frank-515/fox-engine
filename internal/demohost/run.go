@@ -2,6 +2,7 @@ package demohost
 
 import (
 	"fmt"
+	"image"
 	"os"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -41,8 +42,14 @@ func Run(w Runnable) error {
 		fmt.Fprintf(os.Stderr, "fox: %s window hidden (FOX_HIDDEN=1)\n", w.Name())
 		ebiten.SetWindowVisible(false)
 	} else if Asked() {
-		// A capture is a tool call; it stays quiet.
+		// A capture is a tool call; it stays quiet. It also must not inherit the
+		// OS cursor: a menu highlights whatever row the mouse happens to be over,
+		// so the same capture gave two different pictures depending on where the
+		// person's hand was — which is a baseline that fails for a reason that is
+		// not in the tree. Off the canvas is what "nobody is pointing" means to a
+		// widget (D-377).
 		ebiten.SetWindowVisible(false)
+		Cursor = func() (image.Point, bool) { return image.Pt(-1, -1), true }
 	}
 	// Settings load once per process, for every demo, and this is the one place
 	// they are guaranteed to be read: the window, the volume and the language the

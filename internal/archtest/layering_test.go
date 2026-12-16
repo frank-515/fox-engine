@@ -113,6 +113,9 @@ var declaredEdges = map[string]string{
 
 	modulePath + "/pkg/render->" + modulePath + "/pkg/shader": "the renderer is what hands a program to the device: Sprite.Shader is a name and DrawTrianglesShader needs the compiled program. pkg/shader imports only ebiten, so taking it drags nothing in (D-366).",
 
+	modulePath + "/pkg/light->" + modulePath + "/pkg/render": "a light map is an offscreen target: pkg/render already owns Target, Clear and the allocation counters, and re-implementing that here would be a second answer to the same question (D-372).",
+	modulePath + "/pkg/light->" + modulePath + "/pkg/shader": "the lighting is two Kage programs; light composes them and must be able to name them. Same leaf as render's edge, so no cycle (D-372).",
+
 	modulePath + "/pkg/dialogue->" + modulePath + "/pkg/script": "a dialogue choice is gated by script.Cond; script is a leaf evaluator with no imports of its own.",
 	modulePath + "/pkg/trigger->" + modulePath + "/pkg/script":  "a zone fires on script.Cond for the same reason.",
 }

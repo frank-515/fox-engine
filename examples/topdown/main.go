@@ -54,6 +54,10 @@ func main() {
 		// field-of-view on the fox + vignette). Off by default: it changes the
 		// picture, so only the vision baseline turns it on.
 		Vision: demohost.EnvBool("FOX_VISION", false),
+		// FOX_LIGHTS=1 turns the 2D lighting on: a warm lamp on the fox and a cold
+		// fill in the corner, multiplied over the world. Off by default so the
+		// topdown baseline still measures the pre-R6 picture (D-376).
+		Lights: demohost.EnvBool("FOX_LIGHTS", false),
 		// FOX_DET=1 makes a captured frame reproducible; it is off by default
 		// because a hitstop capture is more useful when it follows real time.
 		Deterministic: cap.Deterministic(),

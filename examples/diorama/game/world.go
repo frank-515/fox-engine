@@ -21,6 +21,7 @@ import (
 	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/gfx3d"
+	"github.com/frank-515/fox-engine/pkg/light"
 	"github.com/frank-515/fox-engine/pkg/render"
 	"github.com/frank-515/fox-engine/pkg/text"
 	"github.com/frank-515/fox-engine/pkg/ui"
@@ -72,6 +73,10 @@ type Options struct {
 	// blur, added back on top. The embers and the lantern glass are what it is
 	// for — before R5 the only way to make them glow was to draw them brighter.
 	Bloom bool
+	// Lit puts a 2D light map over the room and a tiled normal map under it, so
+	// the floor catches the light as a surface instead of as a flat picture. Off
+	// by default: the old baselines have to stay byte-identical (D-376).
+	Lit bool
 }
 
 // mode is which screen is in front.
@@ -171,6 +176,13 @@ type World struct {
 	post  *render.Chain
 	room  *render.Target
 	bloom int
+
+	// lit is the light pipeline: room → lit → bloom → screen. The extra image
+	// exists because the composite reads the room while it writes (D-372).
+	lit     *render.Target
+	lmap    *light.Map
+	normals *ebiten.Image
+	lights  int
 }
 
 // themeIndex resolves a preset name to its row, falling back to the first.
@@ -238,12 +250,28 @@ func NewWorld(opts Options) (*World, error) {
 	w.syncVisibility()
 	w.refresh()
 
+	if opts.Lit {
+		// Half-resolution light map over the full canvas: the falloff has no detail
+		// worth more, and the composite is one texture fetch per pixel either way.
+		w.lit = render.NewTarget(viewW, viewH)
+		w.lmap = light.NewMap(viewW/2, viewH/2, viewW, viewH)
+		// A tiled bevel: 24px planks, strong enough that the lamp has something to
+		// graze. Generated, so the demo ships no art it does not have.
+		w.normals = light.NormalTile(viewW, viewH, 24, 9)
+		w.lmap.SetNormals(w.normals, 0.85)
+	}
+	// The room target exists whenever anything needs to look at the finished room:
+	// bloom extracts its glow, and the light composite reads it while writing a
+	// second image (D-372). Without either, the hall draws straight to the screen
+	// and this is the old path.
+	if opts.Bloom || opts.Lit {
+		w.room = render.NewTarget(viewW, viewH)
+	}
 	if opts.Bloom {
 		// render.Bloom is bright-pass then two separable blurs at half resolution.
 		// The bright pass keeps its threshold in the alpha channel, so drawing the
 		// result over the room is additive in effect (only lit pixels land) without
 		// needing an additive blend: dark pixels come back fully transparent.
-		w.room = render.NewTarget(viewW, viewH)
 		w.post = render.Bloom(0.5, 3.0)
 	}
 
@@ -995,6 +1023,7 @@ func (m *screenModule) Update(c *engine.Ctx) {
 		dt = c.Clock.FixedStep
 	}
 	w.advance(dt)
+	w.lightFrame()
 
 	if !w.opts.Devices {
 		return
@@ -1017,6 +1046,34 @@ func (m *screenModule) Update(c *engine.Ctx) {
 	}
 	w.enterDown = enter
 	w.Apply(in)
+}
+
+// lightFrame queues this frame's lights. Two of them: a warm lamp over the
+// exhibit, which is where the eye is, and a cold rim from the left so the normal
+// map has a second direction to be lit from and the floor reads as a surface.
+//
+// The positions are canvas constants rather than world coordinates: the room is
+// the whole screen at a fixed camera, so a light in scene pixels is already the
+// light in the room. If the diorama ever gets a moving camera, this is the line
+// that has to change.
+func (w *World) lightFrame() {
+	if w.lmap == nil {
+		return
+	}
+	w.lmap.Clear()
+	w.lmap.Add(light.Light{
+		Kind: light.Point, X: float64(viewW) * 0.50, Y: float64(viewH) * 0.52,
+		Radius: 150, Intensity: 1.2, Color: [3]float32{1.0, 0.84, 0.58},
+	})
+	w.lmap.Add(light.Light{
+		Kind: light.Point, X: 38, Y: float64(viewH) * 0.36,
+		Radius: 128, Intensity: 0.75, Color: [3]float32{0.44, 0.58, 1.0},
+	})
+	if err := w.lmap.Draw(); err != nil {
+		w.lights = -1
+		return
+	}
+	w.lights = w.lmap.Drawn()
 }
 
 func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
@@ -1042,9 +1099,20 @@ func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 		// picture, not of the geometry.
 		w.room.Clear()
 		w.stats = w.hall.Draw(w.room.Image(), image.Rect(0, 0, viewW, viewH), w.camera())
-		dst.DrawImage(w.room.Image(), nil)
-		w.post.Apply(dst, w.room.Image(), viewW, viewH)
-		w.bloom++
+		// The light composite is a second image, never the same one: the shader
+		// reads the room while it writes, and a texture cannot be both (D-372).
+		src := w.room.Image()
+		if w.lmap != nil && w.lit != nil {
+			w.lit.Resize(viewW, viewH)
+			if err := light.Composite(w.lit.Image(), src, w.lmap.Image(), 0.36); err == nil {
+				src = w.lit.Image()
+			}
+		}
+		dst.DrawImage(src, nil)
+		if w.post != nil {
+			w.post.Apply(dst, src, viewW, viewH)
+			w.bloom++
+		}
 	} else {
 		w.stats = w.hall.Draw(dst, image.Rect(0, 0, viewW, viewH), w.camera())
 	}

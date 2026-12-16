@@ -34,7 +34,7 @@
 | 打包 | `atlasgen` 图集工具、`pakgen` → `.pak`（zip + 清单 + 逐文件 SHA-256）、字体子集化（7.3 MB → 741 KB） |
 | 画面 | **着色器**：精灵可挂 Kage（`Sprite.Shader`/`Uniforms`）；**后处理链**：世界 → 离屏目标 → N 个全屏 pass（两池 ping-pong、半分辨率、加法混合）→ 屏幕；内置 11 段（dissolve/outline/wave/scanline/grayscale/radial + bright/blur/vignette/chromatic/crt），`Bloom` 配方现成；坐标系跟 device scale 与图集偏移无关（D-370） |
 | 调试 | F1 浮层（FPS/帧时间/alpha/缩放）、F3 分区（`Section{Title,Lines}`：场景树、每总线电平表、素材计数）、F2 线框；**浮层文本可无头 dump**（`overlay` 命令 + `scene.json.debug[]`） |
-| 工程 | 视觉回归（21 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移；**PR 门禁在 CI 上跑（Linux：fmt/vet/test/doc/registry/build + 脚手架往返），GPU 作业走 macOS nightly**；MIT 许可证；**`fox new` 一条命令开新 demo** |
+| 工程 | 视觉回归（23 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移；**PR 门禁在 CI 上跑（Linux：fmt/vet/test/doc/registry/build + 脚手架往返），GPU 作业走 macOS nightly**；MIT 许可证；**`fox new` 一条命令开新 demo** |
 | 本地化 | `pkg/i18n`：zh/en 两张平铺文本表（65 键）、`T/SetLang/Lang/Langs/N/NativeName`；未知语言回退 zh 不 panic；数字按 locale 走 `message.Printer`（en 下 12345 → `12,345`）；设置页语言行即时生效、写盘、重建整页；`i18ncheck` 挡三种漂移（代码键 ⊆ zh 表、zh 与 en 键集相等、表里无孤儿键）；`FOX_LOCALE=en` 让截图和工具强制一种语言 |
 | 玩法零件 | `prefab`（代码构造 + JSON 覆盖）、`attr`（属性 + 变化事件）、`particles`（确定性池）、`feedback`（顿帧/闪白/飘字） |
 | 剧情 | **关卡脚本** `pkg/script`（条件 flag/var/AND/NOT；动作用引擎自执行 set/unset/add/setvar + 交游戏处理的 say/spawn/goto/sfx/shake；`Timeline` 按延迟）；**触发器** `pkg/trigger`（矩形 zone、once、条件、按 id 排序求值、`Forget` 跨关卡）；**对话** `pkg/dialogue`（图 + 打字机 + 条件选项 + `{变量}` 替换 + 看过哪段进存档）；**对话框** `pkg/ui.DialogueBox`（`dlg.*` 控件名，可点可选，向上生长） |
@@ -61,8 +61,8 @@
 
 ## 二、代码地图
 
-**70 个包**（39 个 `pkg` + 15 个 `internal` + 5 个 `cmd` + 11 个示例包），约 71.3k 行 Go（含测试），
-**835 个测试函数 + 8 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
+**71 个包**（40 个 `pkg` + 15 个 `internal` + 5 个 `cmd` + 11 个示例包），约 72.4k 行 Go（含测试），
+**842 个测试函数 + 10 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -128,11 +128,11 @@
 | 3D 场景 | 11 物体 / 530 三角形 / 剔除 162 / 绘制 361 / 覆盖 80 474 px / 被遮 2 426 px / 合批 1 / 1 个点光源 / 1 个 glTF 网格（480×270，第 40 帧） | `fox_headless_state` |
 | 3D 光栅成本（480×270） | 满屏地面 + 点光源 **1.56–1.61 ms/帧**（≈635 fps 的余量，`Apple M4`，`-benchtime 2s -count 2`） | `go test ./pkg/gfx3d -bench BenchmarkDraw480x270` |
 | 3D 光栅成本（960×540） | 同一场景 **5.82–6.13 ms/帧**（像素 ×4，耗时 ×3.8——三角形装配被摊薄，不是纯线性） | `go test ./pkg/gfx3d -bench BenchmarkDraw960x540` |
-| 视觉回归 | 21 张基线（`topdown`/`topdown-vision`/`topdown-menu`/`platformer`/`platformer-dissolve`/`platformer-story`/`platformer-anim`/`crates`/`uilab`/`uilab-chat`/`uilab-modal`/`enchant` 四态/`diorama`/`diorama-bloom`/`diorama-ember`/`diorama-menu`/`settings-en`/`settings-audio`）逐像素比对 | `make visreg` |
+| 视觉回归 | 23 张基线（`topdown`/`topdown-vision`/`topdown-lights`/`topdown-menu`/`platformer`/`platformer-dissolve`/`platformer-story`/`platformer-anim`/`crates`/`uilab`/`uilab-chat`/`uilab-modal`/`enchant` 四态/`diorama`/`diorama-bloom`/`diorama-lit`/`diorama-ember`/`diorama-menu`/`settings-en`/`settings-audio`）逐像素比对 | `make visreg` |
 | playtest | 300 帧 = 535 单位 / 34 发 / 6 破坏 / 13 伤害 / 209 实体 / 49.5 fps | `make playtest` |
 | 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧、UI 页第 20 帧、附魔台第 20 帧（背包开着）、陈列室第 20 帧（木箱展品）同样相同 | `make headless-check`（**168 条全过**） |
 | 无头吞吐 | `step 600` ≈ 数十毫秒（命令排空，不等 60 次 tick） | `fox_headless_step` 实测 180 帧 6.1 ms |
-| 测试 | 835 个函数 + 8 基准，`make check` 全绿，70 包 | `go test ./...` |
+| 测试 | 842 个函数 + 10 基准，`make check` 全绿，71 包 | `go test ./...` |
 | 数据竞争 | `make race` 31 包全 ok（无 DATA RACE） | `make race` |
 
 ## 四、AI 原生开发桥

@@ -9,10 +9,11 @@ import (
 // a typo in one is invisible to the Go compiler; if this test is green, every
 // effect the game can name is known to compile on the device.
 func TestBuiltinsCompile(t *testing.T) {
-	if len(SpriteEffects)+len(PostPasses) == 0 {
+	if len(SpriteEffects)+len(PostPasses)+len(Blends) == 0 {
 		t.Fatal("no built-ins registered")
 	}
-	for _, name := range append(append([]string{}, SpriteEffects...), PostPasses...) {
+	all := append(append(append([]string{}, SpriteEffects...), PostPasses...), Blends...)
+	for _, name := range all {
 		s, ok := Get(name)
 		if !ok {
 			t.Errorf("%s: not registered", name)
@@ -113,5 +114,21 @@ func TestMergedNormalizes(t *testing.T) {
 	// A default the caller did not touch survives.
 	if m["Softness"] == nil {
 		t.Error("default Softness was dropped")
+	}
+}
+
+// Merged is called per frame by the light pass and its result is mutated in
+// place. If the underlying slices were shared with the registry, the first frame
+// would rewrite the built-in defaults for every frame after it.
+func TestMergedDoesNotAliasDefaults(t *testing.T) {
+	a := Merged("light2d", nil)
+	col, ok := a["Color"].([]float32)
+	if !ok || len(col) != 3 {
+		t.Fatalf("Color: %T %v", a["Color"], a["Color"])
+	}
+	col[0] = 0.25
+	b := Merged("light2d", nil)
+	if got := b["Color"].([]float32)[0]; got != 1 {
+		t.Fatalf("mutating one Merged result changed the default: %v", got)
 	}
 }

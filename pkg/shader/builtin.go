@@ -24,6 +24,10 @@ var (
 	SpriteEffects = []string{"dissolve", "outline", "wave", "scanline", "grayscale", "radial"}
 	// PostPasses are applied to a render target.
 	PostPasses = []string{"bright", "blur", "vignette", "chromatic", "crt"}
+	// Blends combine two images: they are neither a sprite effect nor a chain
+	// pass. multiply lights a picture from a light map; light2d paints one light
+	// into that map.
+	Blends = []string{"multiply", "light2d"}
 )
 
 // InitBuiltins registers the built-in library and its default uniforms. It runs
@@ -61,6 +65,14 @@ func InitBuiltins() {
 	})
 	register("crt", crtSrc, map[string]any{
 		"Strength": 0.35, "Curve": 0.06,
+	})
+	register("multiply", multiplySrc, map[string]any{
+		"Ambient": 0.18,
+	})
+	register("light2d", light2dSrc, map[string]any{
+		"LightPos": []float32{0, 0}, "Radius": 64.0, "Scene": []float32{480, 270},
+		"Color": []float32{1, 0.86, 0.66}, "Intensity": 1.0,
+		"Kind": 0.0, "Angle": 0.0, "Cone": 0.9, "NormalMix": 0.0, "Spec": 0.0,
 	})
 }
 
@@ -302,4 +314,96 @@ func Fragment(dst vec4, src vec2, color vec4) vec4 {
 	c := imageSrc0At(imageSrc0Origin() + q*ss)
 	band := 0.5 + 0.5*cos(q.y*sz.y*3.14159265)
 	return vec4(c.rgb*mix(1.0, band, Strength), c.a)
+}`
+
+// --- blends ------------------------------------------------------------------
+
+// multiply is the 2D lighting composite: scene × (light map + ambient). The two
+// images are different sizes — the light map runs at half resolution — so the
+// scene is read at its own texel coordinate and the light map through a
+// normalised uv, which is the only way to keep them aligned (D-370).
+//
+// The bridge is subtler than it looks: imageSrcNAt takes a position in image 0's
+// texture and only *translates* it, so a half-size source must be addressed as
+// imageSrc0Origin() + uv*imageSrc1Size(). Writing imageSrc1Origin()+uv*size
+// double-applies the origin, and the region test then rejects most of the map —
+// which reads as "the light map is black" rather than as a coordinate bug
+// (D-372).
+//
+// Ambient is a floor, not a gain: a room with no light in reach must still show
+// its shapes, or the picture reads as a broken renderer rather than as night.
+const multiplySrc = `//kage:unit pixels
+package main
+
+var Ambient float
+
+func Fragment(dst vec4, src vec2, color vec4) vec4 {
+	c := imageSrc0At(src)
+	uv := (dst.xy - imageDstOrigin()) / imageDstSize()
+	l := imageSrc1At(imageSrc0Origin() + uv*imageSrc1Size())
+	v := clamp(l.rgb+vec3(Ambient, Ambient, Ambient), 0.0, 1.6)
+	return vec4(c.rgb*v, c.a)
+}`
+
+// light2d paints one light into the light map: a full-target quad per light,
+// added up. No normals means a plain radial falloff (Kind 0), a cone mask on top
+// of it (Kind 1), or — with NormalMix above zero — a real N·L term read from a
+// normal map, plus an optional highlight.
+//
+// Every position is in scene pixels: LightPos from the caller, and the pixel
+// under the fragment from the light map's own uv × Scene. The shader therefore
+// knows nothing about device scale, and the half-resolution light map costs
+// nothing in correctness.
+const light2dSrc = `//kage:unit pixels
+package main
+
+var LightPos vec2
+var Radius float
+var Scene vec2
+var Color vec3
+var Intensity float
+var Kind float
+var Angle float
+var Cone float
+var NormalMix float
+var Spec float
+
+func Fragment(dst vec4, src vec2, color vec4) vec4 {
+	uv := (dst.xy - imageDstOrigin()) / imageDstSize()
+	p := uv * Scene
+	toL := LightPos - p
+	d := length(toL)
+	t := d / max(Radius, 0.001)
+	att := max(1.0-t, 0.0)
+	att = att * att
+	if Kind > 0.5 && Kind < 1.5 {
+		dir := -toL / max(d, 0.001)
+		a := atan2(dir.y, dir.x)
+		delta := abs(a-Angle)
+		if delta > 3.14159265 {
+			delta = 6.2831853 - delta
+		}
+		att = att * (1.0 - smoothstep(Cone*0.65, Cone, delta))
+	}
+	var out vec3
+	out = Color * Intensity * att
+	if NormalMix > 0.0 {
+		n := imageSrc0At(imageSrc0Origin() + uv*imageSrc0Size()).rgb*2.0 - 1.0
+		nz := normalize(n)
+		// The lamp floats above the floor: without a height, the fragment directly
+		// under it has no light direction at all (N·L of a level surface and a
+		// horizontal ray is 0), so the middle of every pool would go black. A
+		// height proportional to the radius keeps the cone the same shape at any
+		// scale.
+		hgt := max(Radius*0.35, 0.001)
+		l3 := normalize(vec3(toL, hgt))
+		ndl := max(dot(nz, l3), 0.0)
+		out = Color * Intensity * att * mix(1.0, ndl, NormalMix)
+		if Spec > 0.0 {
+			h := normalize(l3 + vec3(0.0, 0.0, 1.0))
+			sh := pow(max(dot(nz, h), 0.0), max(Spec, 1.0))
+			out = out + vec3(sh, sh, sh)*att*Intensity*0.5
+		}
+	}
+	return vec4(out, att)
 }`

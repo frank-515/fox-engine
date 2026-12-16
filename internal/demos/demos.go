@@ -99,6 +99,12 @@ var registry = []Demo{
 				Auto:          autoMode(o.Auto),
 				TrackSprites:  true,
 				Deterministic: true,
+				// The two picture switches are env-driven in the window build and
+				// were not forwarded here, so a host could not be asked for them at
+				// all: FOX_VISION=1 on the headless side drew the plain frame. Same
+				// names, same defaults, one source of truth (D-376).
+				Vision: demohost.EnvBool("FOX_VISION", false),
+				Lights: demohost.EnvBool("FOX_LIGHTS", false),
 			})
 			if err != nil {
 				return nil, err
@@ -272,6 +278,9 @@ var shots = []Shot{
 	// fox, a bloom pass over the room.
 	{Name: "topdown-vision", Dir: "./examples/topdown", Frame: 70,
 		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run", "FOX_VISION=1")},
+	{Name: "topdown-lights", Dir: "./examples/topdown", Frame: 70,
+		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run", "FOX_LIGHTS=1")},
+	{Name: "diorama-lit", Dir: "./examples/diorama", Frame: 30, Args: []string{"-lit"}, Env: Deterministic},
 	{Name: "platformer-dissolve", Dir: "./examples/platformer", Frame: 200,
 		Env: []string{"FOX_AUTO=run", "FOX_DISSOLVE=0.55"}},
 	{Name: "diorama-bloom", Dir: "./examples/diorama", Frame: 20, Args: []string{"-exhibit", "crate", "-bloom"}, Env: Deterministic},

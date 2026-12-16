@@ -211,6 +211,11 @@ func normalize(in map[string]any) map[string]any {
 	out := make(map[string]any, len(in))
 	for k, v := range in {
 		switch t := v.(type) {
+		case []float32:
+			// Copied, not shared: Merged hands out a map the caller is expected to
+			// mutate per frame, and aliasing the registered default would let one
+			// frame's light colour rewrite the library's idea of a light forever.
+			out[k] = append([]float32(nil), t...)
 		case float64:
 			out[k] = float32(t)
 		case int:
@@ -221,6 +226,8 @@ func normalize(in map[string]any) map[string]any {
 			out[k] = []float32{float32(t[0]), float32(t[1]), float32(t[2]), float32(t[3])}
 		case [2]float32:
 			out[k] = []float32{t[0], t[1]}
+		case [3]float32:
+			out[k] = []float32{t[0], t[1], t[2]}
 		case [4]float32:
 			out[k] = []float32{t[0], t[1], t[2], t[3]}
 		default:

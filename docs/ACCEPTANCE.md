@@ -1748,3 +1748,60 @@ go run ./examples/diorama -bloom                          # 雕像发光
 go run ./internal/captureall -out dist/capture-visreg -only topdown-vision -quiet
 cp dist/capture-visreg/topdown-vision/frame.png docs/img/baselines/topdown-vision.png
 ```
+
+## ㊴ R6：2D 光照（2D lighting）
+
+**交付**：`pkg/light`（`Light`/`Map`/`Composite`/`NormalTile`）；`pkg/shader` 新增 `Blends` 组
+（`multiply` + `light2d`）；topdown 的随身灯 + F3 光照面板；diorama 的主灯 + 平铺法线图；
+两张新基线。
+
+### 保证
+
+- **点光在半径内单调衰减、半径外恰好为 0**：`Attenuation(t)` 与 `light2d` 里同一个 `(1-t)²`，
+  `TestAttenuationIsMonotoneAndZeroAtTheRim` 逐 1% 步长断言不回涨、`t=1` 与 `t>1` 都是 0。
+- **光图不会每帧泄漏**：`TestMapDoesNotAllocatePerFrame` 跑 30 帧 `Clear`+`Draw`，`Allocs()` 不动；
+  同样的尺寸调 `Resize` 不重分配。
+- **合成能做、会拒绝**：`TestCompositeRefusesNil` 对三个 nil 里任何一个返回 `ErrNilImage`；ambient
+  超出 0..1 被钳制而不是被拒（它是一个旋钮，不是一个契约）。
+- **法线图平铺**：`TestNormalTileTilesAndIsUnitLength` 断言 64×64 的图里 `x` 与 `x+16`、
+  `y` 与 `y+16` 逐字节相同（横竖都不漏缝）、alpha 全 255、z 分量始终朝观察者；`depth=0` 是纯平的
+  `(128,128,255)`。
+- **有环境光兜底**：`checkLights`（`internal/headlesscheck`）跑真隐藏窗口抓两帧，比较 30×30 tile
+  的均值——最亮 tile > **右上角** tile × 1.8；开灯后该角 < 关灯时 × 0.92；角落仍 > 关灯时 × 0.25
+  且 > 1（不是全黑）。取右上角而不是四角，是因为底部一溜是按键提示条、画在合成之后（D-378）。
+  这两帧带的是 `FOX_LIGHTS=1`，由 `internal/demos` 的 `Build` 转发（同一个 env 名，D-378）——
+  转发之前这里比的是"灯关 vs 灯关"，四条断言里三条是空转。
+- **关灯就是没开过**：同一段 `checkLights` 再跑一遍"灯关"，`sameTiles` 逐 tile 精确比较，
+  与第一次关灯完全一致；21 张旧基线里 topdown/diorama 两张在 R6 之后仍然逐像素通过。
+- **可观测**：topdown 的 F3 有 `light on  map 240x135  ambient 0.50` / `lights 2  drawn 2
+  cost 0.21ms  fails 0`；`Map.Cost()`/`Drawn()`/`Fails()` 都是公开数字。
+- **性能**：`BenchmarkMap64Lights`（1280×720 场景、640×360 光图、64 盏点光）在这台 M4 上
+  **32µs/op、407 allocs**；`BenchmarkComposite` **0.96µs/op**。计划的目标是 ≤2ms，实测低两个数量级
+  ——注意 benchmark 没有 GPU 上下文，这个数应读作上限，真实数字在 F3 上。
+
+### 不保证
+
+见 `docs/DECISIONS.md` 四十一节末尾：没有阴影投射（灯会穿墙）、没有逐 sprite 法线、衰减不是
+inverse-square、没有烘焙/脏区、`Spec` 高光没有 demo 在用、enchant 没接光照（改成了 topdown）。
+
+### 复跑
+
+```sh
+cd /Users/frank515/Desktop/fox-engine
+export CGO_ENABLED=0
+
+go test ./pkg/light -count=1 -v          # 衰减 / 光图 / 合成 / 法线平铺
+go test ./pkg/shader -count=1            # 含 Blends 两个程序的真编译
+go test ./pkg/light -run XXX -bench . -benchtime 200x    # 64 灯 vs 单次合成
+make check                               # 842 tests / 50 tools / 11 providers / 23 baselines
+make visreg                              # 23/23
+make headless-check                      # 含 checkLights 的四条像素断言
+
+# 真人路径（默认关灯，所以要显式开）
+FOX_LIGHTS=1 FOX_AUTO=run go run ./examples/topdown     # 狐狸身上有暖光，四角是冷色环境光
+go run ./examples/diorama -lit                          # 雕像被一盏主灯照亮，地板有起伏
+
+# 单独重拍一张基线
+go run ./internal/captureall -out dist/capture-visreg -only topdown-lights -quiet
+cp dist/capture-visreg/topdown-lights/frame.png docs/img/baselines/topdown-lights.png
+```
