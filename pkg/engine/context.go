@@ -1,6 +1,6 @@
 package engine
 
-import "github.com/frank515/fox-engine/pkg/core"
+import "github.com/frank-515/fox-engine/pkg/core"
 
 // Ctx is the per-frame context handed to every module callback.
 //

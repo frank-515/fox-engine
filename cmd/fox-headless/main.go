@@ -35,9 +35,9 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
-	"github.com/frank515/fox-engine/examples/platformer/game"
-	topdown "github.com/frank515/fox-engine/examples/topdown/game"
-	"github.com/frank515/fox-engine/pkg/headless"
+	"github.com/frank-515/fox-engine/examples/platformer/game"
+	topdown "github.com/frank-515/fox-engine/examples/topdown/game"
+	"github.com/frank-515/fox-engine/pkg/headless"
 )
 
 func main() {

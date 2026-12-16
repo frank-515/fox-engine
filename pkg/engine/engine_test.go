@@ -6,7 +6,7 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 // probe is a configurable test module.

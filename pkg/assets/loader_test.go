@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/frank515/fox-engine/pkg/text"
+	"github.com/frank-515/fox-engine/pkg/text"
 )
 
 // ---- fixtures ---------------------------------------------------------

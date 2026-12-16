@@ -15,7 +15,7 @@ import (
 	"math"
 	"math/rand"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 // Particle is one live square. MaxLife is kept so a renderer can fade by

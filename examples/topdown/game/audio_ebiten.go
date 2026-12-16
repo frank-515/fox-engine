@@ -7,7 +7,7 @@ import (
 
 	ebaudio "github.com/hajimehoshi/ebiten/v2/audio"
 
-	fxa "github.com/frank515/fox-engine/pkg/audio"
+	fxa "github.com/frank-515/fox-engine/pkg/audio"
 )
 
 // audioRate is the sample rate of the whole game. Ebiten's audio context is

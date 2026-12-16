@@ -14,7 +14,7 @@ package physics
 import (
 	"math"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 // Layer names a collision channel. Six layers plus a sensor channel, as decided

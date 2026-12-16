@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 // platformer builds a space with one 16x16 actor that masks solids.

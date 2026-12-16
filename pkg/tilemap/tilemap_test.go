@@ -3,7 +3,7 @@ package tilemap
 import (
 	"testing"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 // testTMX is a four-by-two map with an embedded tileset, one tile layer, one

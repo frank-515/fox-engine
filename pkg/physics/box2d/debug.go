@@ -6,7 +6,7 @@ import (
 
 	b2 "github.com/oliverbestmann/box2d-go"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 // Wire is the drawing sink used by DebugDraw: one stroked line in world space.

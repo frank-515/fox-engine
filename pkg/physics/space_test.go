@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 func staticBody(x, y, w, h float64) Body {

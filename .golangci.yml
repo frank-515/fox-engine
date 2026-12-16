@@ -23,9 +23,9 @@ linters:
           files:
             - "**/pkg/core/**"
           deny:
-            - pkg: "github.com/frank515/fox-engine/pkg/"
+            - pkg: "github.com/frank-515/fox-engine/pkg/"
               desc: "pkg/core must not import any other engine package"
-            - pkg: "github.com/frank515/fox-engine/examples/"
+            - pkg: "github.com/frank-515/fox-engine/examples/"
               desc: "pkg/core must not import examples"
 
         # The facade composes modules through interfaces only.
@@ -33,7 +33,7 @@ linters:
           files:
             - "**/pkg/engine/**"
           deny:
-            - pkg: "github.com/frank515/fox-engine/examples/"
+            - pkg: "github.com/frank-515/fox-engine/examples/"
               desc: "pkg/engine must not import examples"
 
         # The library must never depend on the demos.
@@ -41,7 +41,7 @@ linters:
           files:
             - "**/pkg/**"
           deny:
-            - pkg: "github.com/frank515/fox-engine/examples/"
+            - pkg: "github.com/frank-515/fox-engine/examples/"
               desc: "engine packages must not import examples"
 
 formatters:

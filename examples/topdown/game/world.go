@@ -14,15 +14,15 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
-	"github.com/frank515/fox-engine/pkg/assets"
-	"github.com/frank515/fox-engine/pkg/camera"
-	"github.com/frank515/fox-engine/pkg/debug"
-	"github.com/frank515/fox-engine/pkg/debugdraw"
-	"github.com/frank515/fox-engine/pkg/engine"
-	"github.com/frank515/fox-engine/pkg/headless"
-	"github.com/frank515/fox-engine/pkg/input"
-	"github.com/frank515/fox-engine/pkg/pak"
-	"github.com/frank515/fox-engine/pkg/render"
+	"github.com/frank-515/fox-engine/pkg/assets"
+	"github.com/frank-515/fox-engine/pkg/camera"
+	"github.com/frank-515/fox-engine/pkg/debug"
+	"github.com/frank-515/fox-engine/pkg/debugdraw"
+	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/headless"
+	"github.com/frank-515/fox-engine/pkg/input"
+	"github.com/frank-515/fox-engine/pkg/pak"
+	"github.com/frank-515/fox-engine/pkg/render"
 )
 
 // AssetsDir is where the manifest lives in a source checkout.

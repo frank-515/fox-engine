@@ -1,6 +1,6 @@
 package physics
 
-import "github.com/frank515/fox-engine/pkg/core"
+import "github.com/frank-515/fox-engine/pkg/core"
 
 // This file is the rigid-body half of the collision layer.
 //

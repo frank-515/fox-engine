@@ -26,13 +26,13 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
-	"github.com/frank515/fox-engine/pkg/camera"
-	"github.com/frank515/fox-engine/pkg/core"
-	"github.com/frank515/fox-engine/pkg/debugdraw"
-	"github.com/frank515/fox-engine/pkg/engine"
-	"github.com/frank515/fox-engine/pkg/physics"
-	"github.com/frank515/fox-engine/pkg/physics/box2d"
-	"github.com/frank515/fox-engine/pkg/render"
+	"github.com/frank-515/fox-engine/pkg/camera"
+	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/debugdraw"
+	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/physics"
+	"github.com/frank-515/fox-engine/pkg/physics/box2d"
+	"github.com/frank-515/fox-engine/pkg/render"
 )
 
 const viewW, viewH = 480, 270

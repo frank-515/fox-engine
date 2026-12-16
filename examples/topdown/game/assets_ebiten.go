@@ -7,7 +7,7 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
-	"github.com/frank515/fox-engine/pkg/assets"
+	"github.com/frank-515/fox-engine/pkg/assets"
 )
 
 // ebitenBackend is the game's implementation of the engine's asset backend: it

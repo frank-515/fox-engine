@@ -12,8 +12,8 @@ import (
 	// way, so this test decodes exactly what the game decodes.
 	_ "image/png"
 
-	"github.com/frank515/fox-engine/pkg/assets"
-	"github.com/frank515/fox-engine/pkg/pak"
+	"github.com/frank-515/fox-engine/pkg/assets"
+	"github.com/frank-515/fox-engine/pkg/pak"
 )
 
 // exampleAssets is the demo's asset directory, relative to this package.

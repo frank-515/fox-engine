@@ -10,7 +10,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
-	"github.com/frank515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/engine"
 )
 
 // Priority is high so the overlay draws above every other module.

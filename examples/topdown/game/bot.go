@@ -20,9 +20,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/frank515/fox-engine/pkg/core"
-	"github.com/frank515/fox-engine/pkg/physics"
-	"github.com/frank515/fox-engine/pkg/playtest"
+	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/physics"
+	"github.com/frank-515/fox-engine/pkg/playtest"
 )
 
 // botRoute is the scripted walk: eight directions in turn, each held for a while,

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/frank515/fox-engine/pkg/assets"
+	"github.com/frank-515/fox-engine/pkg/assets"
 )
 
 func sprite(name string, w, h int) Sprite {

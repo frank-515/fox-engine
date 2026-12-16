@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const modulePath = "github.com/frank515/fox-engine"
+const modulePath = "github.com/frank-515/fox-engine"
 
 // importsOf returns package -> imported packages, as reported by the Go
 // toolchain for the whole module.

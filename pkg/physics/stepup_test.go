@@ -9,7 +9,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 // kerbSpace builds flat ground whose top is y=200, plus a ledge of the given

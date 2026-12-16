@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/frank515/fox-engine/pkg/headless"
+	"github.com/frank-515/fox-engine/pkg/headless"
 )
 
 var (

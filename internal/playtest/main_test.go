@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/frank515/fox-engine/pkg/playtest"
+	"github.com/frank-515/fox-engine/pkg/playtest"
 )
 
 // TestReportFromTheDemoFixture checks the exact shape the demo writes, so the tool

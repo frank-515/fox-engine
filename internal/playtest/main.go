@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/frank515/fox-engine/pkg/playtest"
+	"github.com/frank-515/fox-engine/pkg/playtest"
 )
 
 func main() {

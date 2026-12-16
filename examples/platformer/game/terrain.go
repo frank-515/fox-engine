@@ -15,9 +15,9 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 
-	"github.com/frank515/fox-engine/pkg/camera"
-	"github.com/frank515/fox-engine/pkg/core"
-	"github.com/frank515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/camera"
+	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/engine"
 )
 
 // terrainPriority sits after the parallax background (400) and before the sprite

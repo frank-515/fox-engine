@@ -169,7 +169,7 @@ eng.Run(scene.NewTopDown())
 
 ```
 fox-engine/
-├── go.mod                     module github.com/frank515/fox-engine
+├── go.mod                     module github.com/frank-515/fox-engine
 ├── README.md
 ├── PLAN.md                    ← 本文件
 ├── CHANGELOG.md

@@ -10,7 +10,7 @@
 
 | # | 决策 | 结论 |
 | --- | --- | --- |
-| D-01 | 引擎名 / module | Fox Engine / `github.com/frank515/fox-engine` |
+| D-01 | 引擎名 / module | Fox Engine / `github.com/frank-515/fox-engine` |
 | D-02 | 定位 | 可复用引擎库 + 示例 demo（引擎与游戏分离） |
 | D-03 | 目录 | `pkg/` 放引擎，`examples/` 放 demo |
 | D-04 | 迭代 | 分多期；引擎是主线，示例游戏要小 |

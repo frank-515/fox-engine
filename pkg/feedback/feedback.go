@@ -13,7 +13,7 @@ package feedback
 import (
 	"image/color"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 // Hitstop freezes simulated time for a moment on impact.

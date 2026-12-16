@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 func V(x, y float64) core.Vec2 { return core.Vec2{X: x, Y: y} }

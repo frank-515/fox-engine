@@ -24,7 +24,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/frank515/fox-engine/pkg/headless"
+	"github.com/frank-515/fox-engine/pkg/headless"
 )
 
 // headlessBin is where the host is built. dist/ is already the home of the

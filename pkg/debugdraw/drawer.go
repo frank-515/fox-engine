@@ -14,8 +14,8 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 
-	"github.com/frank515/fox-engine/pkg/core"
-	"github.com/frank515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/engine"
 )
 
 // Priority keeps wireframes above sprites (500) and below the overlay (1000).

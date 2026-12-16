@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/frank515/fox-engine/pkg/pak"
+	"github.com/frank-515/fox-engine/pkg/pak"
 )
 
 func main() {

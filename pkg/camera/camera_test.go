@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 func TestGeoMCentresTheCameraPosition(t *testing.T) {

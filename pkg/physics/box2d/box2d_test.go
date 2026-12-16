@@ -5,8 +5,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/frank515/fox-engine/pkg/core"
-	"github.com/frank515/fox-engine/pkg/physics"
+	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/physics"
 )
 
 const dt = 1.0 / 60.0

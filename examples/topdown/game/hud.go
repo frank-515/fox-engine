@@ -9,11 +9,11 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 
-	"github.com/frank515/fox-engine/pkg/assets"
-	"github.com/frank515/fox-engine/pkg/camera"
-	"github.com/frank515/fox-engine/pkg/engine"
-	"github.com/frank515/fox-engine/pkg/render"
-	"github.com/frank515/fox-engine/pkg/text"
+	"github.com/frank-515/fox-engine/pkg/assets"
+	"github.com/frank-515/fox-engine/pkg/camera"
+	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/render"
+	"github.com/frank-515/fox-engine/pkg/text"
 )
 
 const hudPriority = 700

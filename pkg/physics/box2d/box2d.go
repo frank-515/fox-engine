@@ -26,8 +26,8 @@ import (
 
 	b2 "github.com/oliverbestmann/box2d-go"
 
-	"github.com/frank515/fox-engine/pkg/core"
-	"github.com/frank515/fox-engine/pkg/physics"
+	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/physics"
 )
 
 // Interface checks: the adapter is the thing games hold, so it has to satisfy

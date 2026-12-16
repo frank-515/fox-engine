@@ -23,7 +23,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/frank515/fox-engine/examples/platformer/game"
+	"github.com/frank-515/fox-engine/examples/platformer/game"
 )
 
 func main() {

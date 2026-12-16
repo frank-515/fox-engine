@@ -1,4 +1,4 @@
-module github.com/frank515/fox-engine
+module github.com/frank-515/fox-engine
 
 go 1.25.2
 

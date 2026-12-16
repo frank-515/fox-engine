@@ -23,7 +23,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/frank515/fox-engine/pkg/assets"
+	"github.com/frank-515/fox-engine/pkg/assets"
 )
 
 const defaultMaxWidth = 512

@@ -16,16 +16,16 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 
-	"github.com/frank515/fox-engine/pkg/anim"
-	"github.com/frank515/fox-engine/pkg/camera"
-	"github.com/frank515/fox-engine/pkg/core"
-	"github.com/frank515/fox-engine/pkg/engine"
-	"github.com/frank515/fox-engine/pkg/input"
-	"github.com/frank515/fox-engine/pkg/parallax"
-	"github.com/frank515/fox-engine/pkg/physics"
-	"github.com/frank515/fox-engine/pkg/render"
-	"github.com/frank515/fox-engine/pkg/save"
-	"github.com/frank515/fox-engine/pkg/scene"
+	"github.com/frank-515/fox-engine/pkg/anim"
+	"github.com/frank-515/fox-engine/pkg/camera"
+	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/input"
+	"github.com/frank-515/fox-engine/pkg/parallax"
+	"github.com/frank-515/fox-engine/pkg/physics"
+	"github.com/frank-515/fox-engine/pkg/render"
+	"github.com/frank-515/fox-engine/pkg/save"
+	"github.com/frank-515/fox-engine/pkg/scene"
 )
 
 const (

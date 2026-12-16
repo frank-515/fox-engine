@@ -19,7 +19,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/frank515/fox-engine/internal/mcpserver"
+	"github.com/frank-515/fox-engine/internal/mcpserver"
 )
 
 func main() {

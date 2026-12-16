@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 // A discrete overlap test can only see the world at the instants it is asked

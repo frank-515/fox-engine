@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/core"
 )
 
 // rect builds a source rectangle for the tests. Sprites are sized from Src when
