@@ -4,6 +4,50 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.14.0-ui] - 2026-12-16
+
+第十四期：**浮动窗口、控件与包装分离、一套 UI API**。上期留下的三件事（合并两套 API、滚动物理 + 列表、
+主题 token 化）全部做完，并在此基础上做出一个真实的复杂界面：附魔台。验收见 `docs/ACCEPTANCE.md` 第 ⑱ 节。
+
+### Added
+- `pkg/ui` 重写为一套 API：`Scene` + 树形 `Node`。`Node.Rect` 改为**相对父节点**，`Scene.layout()`
+  每帧算绝对矩形；`Children`/`Parent`/`Clip`；新增 `Abs`/`Walk`/`WalkDepth`/`Find`。
+  `ui.UI`/`Config`/`EbitenUI`/`DebugRect` 与 ebitenui 依赖全部删除，`Menu` 重建在 `Node` 上
+  （`NewMenu(scene, title, rows)`）。
+- 新控件：`Window`（可拖标题栏、置顶、关闭盒、体裁剪）、`List`（滚轮 + 拖动 + 惯性 + 滚条）、
+  `Slot`（悬停/点击/拖出/放下/交换）、`Progress`、`Separator`、`Sprite`。
+- 拖放：`Node.Get`/`Node.Drop` 回调，`Scene.Dragging()`，3 像素阈值，拖影由 chrome 画。
+- 控件与包装分离：`pkg/ui/control.go` 是控件，`pkg/ui/chrome.go` 是包装（`Chrome` 接口：`Window`/
+  `Panel`/`Scrim`/`Tooltip`/`Toast`/`Ghost`，默认 `PixelChrome{}`，`Scene.Chrome` 可替换）。
+- 主题 token 化：`Theme{Name, Text, TextDim, Accent, Panel, PanelRaised, PanelHover, PanelBorder, RowAlt,
+  WindowBar, WindowBarIdle, Slot, SlotBorder, SlotHover, Scrim, Shadow, Tooltip, RowHeight, TitleHeight,
+  SlotSize, Pad, Spacing}`；预设 `ThemeDark/ThemeLight/ThemeEmber`、`Themes`、`ThemeByIndex`、`Normalize`、
+  `WithAccent`。`Palette`/`DefaultPalette` 删除，`NewScene(w,h,theme,face,line)`。
+- `Node.Focusable/Summary/Nudge`、`Input` 增 `Wheel`，`Scene.SetModal(*Node)` 改为**子树**语义。
+- 第四个示例 `examples/enchant`：480×270 附魔台。两个输入槽、三行带价格的附魔、等级进度、状态行、
+  「附魔/换一个/清空」；背包窗口 12 行滚动列表 + 描述 + 「放进附魔槽」；设置窗口主题选项 + 开关 + 关闭；
+  底部 5 格快捷栏；槽位之间拖放按**交换**处理；`-bag`/`-set`/`-theme` 让截图落到指定状态。
+- `pkg/headless`：命令 19 → **21**（`drag`/`scroll`），`Request` 增 `x2`/`y2`/`dy`；`UINode` 增
+  `parent`/`depth`/`scroll`；可选接口 `Dragger`/`Scroller`。
+- MCP：`fox_headless_drag`、`fox_headless_scroll`（38 → 40 个工具）；`fox_headless_start` 支持
+  `game=enchant` 与 `bag`/`set`/`theme` 参数。
+- `internal/headlesscheck`：`windows:` 13 条（子树父子、浮动窗口挡住下层、滚轮只动视图不动选择、
+  大滚动不越界、快捷栏拖到槽位、点附魔扣费、拖动窗口体不移动窗口、设置窗口换肤、关窗带走子节点、
+  空格是 miss）+ `parity:enchant`。62 → **75** 条。
+- `make shot-enchant`（四张：table/bag/settings/light）；`make baseline`/`visreg` 增 3 张 enchant 基线。
+
+### Changed
+- 按钮在**抬起**触发，滑块按下即抓；滚轮严格夹在 `[0, maxScroll]`，越界拖动有回弹。
+- 键盘：列表里 ↑↓ 走行（`Nudge` + `scrollTo`），其他控件 ↑↓ 移焦点；←→ 调值。
+- 菜单 / 对话框把整个面板子树设为 modal（不再用"从第几个开始"的下标）。
+
+### Fixed
+- 对话框按钮原本与面板**平级**，不在 modal 子树里，于是键盘焦点丢失、按钮点不动——`examples/uilab`
+  改为 `AddTo(panel, ...)`，验收里那条"弹窗把焦点放在取消上"从此是真的。
+- 附魔台首版排版：背包窗口压住附魔行、`放进附魔槽` 与描述文字重叠、选项文字被裁、快捷栏画在窗口之上。
+  窗口绘制顺序改为 HUD → 窗口，几何全部重排。
+
+
 ## [v0.13.0-ui] - 2026-12-16
 
 第十三期：**UI 控件层**。菜单第一次能被名字列出来、被坐标点到、被脚本驱动——而且窗口版与无头版用的是

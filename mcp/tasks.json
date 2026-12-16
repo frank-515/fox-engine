@@ -2,6 +2,15 @@
   "$comment": "Named commands the MCP server may run on this project. The argv is fixed here, never built by a shell. Allowed binaries: go, gofmt, make, git, golangci-lint, staticcheck. Add a task, then call fox_task with its name.",
   "tasks": [
     {
+      "name": "shot-enchant",
+      "description": "Render the enchant demo four ways (table, bag, settings, light skin) into dist/capture-enchant/.",
+      "command": [
+        "make",
+        "shot-enchant"
+      ],
+      "timeoutSeconds": 240
+    },
+    {
       "name": "shot-ui",
       "description": "Render the UI demo's three pages and its confirm dialog into dist/capture-ui/.",
       "command": [

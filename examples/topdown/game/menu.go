@@ -1,6 +1,7 @@
 package game
 
 import (
+	"image"
 	"log"
 	"os"
 
@@ -19,19 +20,23 @@ const menuPriority = 800
 // menuModule is the F3 pause screen. It exists to prove the UI layer against the
 // engine's own font and audio: three rows, keyboard and mouse both work, and the
 // world behind it actually stops.
+//
+// Since v0.14 the menu is built out of the same Nodes a settings page uses, so
+// the headless protocol can click it by name — the row is not a private widget
+// type any more.
 type menuModule struct {
-	g    *game
-	hud  *hud
-	ui   *ui.UI
-	menu *ui.Menu
+	g     *game
+	hud   *hud
+	scene *ui.Scene
+	menu  *ui.Menu
 
 	// autoOpen is FOX_MENU=1: a capture wants the menu on screen at frame 0,
 	// with nobody there to press F3.
 	autoOpen bool
 }
 
-func newMenuModule(g *game, h *hud, autoOpen bool) *menuModule {
-	return &menuModule{g: g, hud: h, autoOpen: autoOpen}
+func newMenuModule(g *game, hud *hud, autoOpen bool) *menuModule {
+	return &menuModule{g: g, hud: hud, autoOpen: autoOpen}
 }
 
 func (m *menuModule) Name() string  { return "game.menu" }
@@ -41,12 +46,12 @@ func (m *menuModule) Priority() int { return menuPriority }
 // borrows the HUD's face. One font for the readout and the menu: a second face
 // would be a second glyph cache and a second thing to reload.
 func (m *menuModule) Init(_ *engine.Ctx) error {
-	face := m.hud.font.Face()
-	if face == nil {
+	font := m.hud.font
+	if font == nil || font.Face() == nil {
 		return nil // no font, no menu: the HUD already logged why
 	}
-	m.ui = ui.New(ui.Config{Face: face, Width: viewW, Height: viewH})
-	m.menu = m.ui.NewMenu("暂停", []ui.Item{
+	m.scene = ui.NewScene(viewW, viewH, ui.ThemeDark(), font.Face(), font.LineHeight())
+	m.menu = ui.NewMenu(m.scene, "暂停", []ui.MenuRow{
 		{Label: "继续", OnPress: m.close},
 		{Label: "静音", OnPress: m.toggleMute},
 		{Label: "退出", OnPress: m.quit},
@@ -81,10 +86,11 @@ func (m *menuModule) quit() {
 	os.Exit(0)
 }
 
-// Update drives the widgets and the keyboard. Move is called on the press edge,
-// so holding down does not race down the list.
-func (m *menuModule) Update(_ *engine.Ctx) {
-	if m.ui == nil {
+// Update drives the menu. The keyboard highlight is moved on the press edge, so
+// holding down does not race down the list, and the pointer goes through the same
+// ui.Input a headless click would produce.
+func (m *menuModule) Update(c *engine.Ctx) {
+	if m.scene == nil {
 		return
 	}
 	// F3 only: the engine already treats Escape as "quit the program", so binding
@@ -110,19 +116,23 @@ func (m *menuModule) Update(_ *engine.Ctx) {
 	if inpututil.IsKeyJustPressed(ebiten.KeyEnter) || inpututil.IsKeyJustPressed(ebiten.KeySpace) {
 		m.menu.Confirm()
 	}
-	m.ui.Update()
+
+	mx, my := c.Screen.ToLogical(ebiten.CursorPosition())
+	in := ui.ReadInput(image.Pt(mx, my))
+	// The keyboard half is already handled above; feeding the same edges twice
+	// would move the highlight two rows per press.
+	in.KeyUp, in.KeyDown, in.KeyLeft, in.KeyRight, in.Activate = false, false, false, false, false
+	m.scene.Update(in)
+	if !m.menu.Visible() {
+		m.g.paused = false
+	}
 }
 
 func (m *menuModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
-	if m.ui == nil || dst == nil {
+	if m.scene == nil || dst == nil || !m.menu.Visible() {
 		return
 	}
-	if !m.menu.Visible() {
-		// Still call Draw so the tree exists for a later screenshot; hidden
-		// children cost nothing and the scrim is skipped.
-		return
-	}
-	m.ui.DrawPlain(dst)
+	m.scene.Draw(dst)
 }
 
 // menuLine is one line for the capture contract: which menu, if any, is up.

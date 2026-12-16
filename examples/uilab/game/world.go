@@ -67,6 +67,7 @@ type World struct {
 	scene *ui.Scene
 
 	frames int
+	theme  ui.Theme
 
 	// The settings this screen edits. A real game would load them from pkg/save;
 	// the point here is that every control writes somewhere visible.
@@ -132,9 +133,9 @@ func NewWorld(opts Options) (*World, error) {
 		actions:  []string{"nav.up", "nav.down", "nav.left", "nav.right", "ui.confirm", "ui.cancel", "tab.next"},
 	}
 
-	pal := ui.DefaultPalette()
-	pal.Accent = themeAccents[0]
-	w.scene = ui.NewScene(viewW, viewH, pal, face.Face(), face.LineHeight())
+	w.theme = ui.ThemeDark()
+	w.theme.Accent = themeAccents[0]
+	w.scene = ui.NewScene(viewW, viewH, w.theme, face.Face(), face.LineHeight())
 	w.build()
 	// Keyboard focus starts on the active tab, not always on the first one, and
 	// on the safe button when a dialog is already up.
@@ -159,7 +160,7 @@ func NewWorld(opts Options) (*World, error) {
 
 // build (re)lays the scene for the current tab and modal state.
 func (w *World) build() {
-	s := ui.NewScene(viewW, viewH, w.scene.Pal, w.scene.Face, w.scene.Line)
+	s := ui.NewScene(viewW, viewH, w.scene.Theme, w.scene.Face, w.scene.Line)
 	s.Toast = w.scene.Toast
 
 	// Header.
@@ -225,7 +226,7 @@ func (w *World) build() {
 	}
 
 	if w.modal {
-		w.confirm(s)
+		s.SetModal(w.confirm(s))
 	}
 
 	// The scene is rebuilt from scratch on every tab change, theme change and
@@ -236,21 +237,28 @@ func (w *World) build() {
 
 // confirm appends the modal group. The scene's modal marker is set to the index
 // the dialog starts at, which is what makes the panel behind it unclickable.
-func (w *World) confirm(s *ui.Scene) {
-	start := len(s.Nodes())
+func (w *World) confirm(s *ui.Scene) *ui.Node {
 	box := image.Rect(120, 96, viewW-120, 176)
-	s.Add(&ui.Node{Kind: ui.Panel, Name: "confirm.panel", Rect: box, Text: "确认"})
-	s.Add(&ui.Node{Kind: ui.Label, Name: "confirm.text", Text: "重置会丢掉当前所有设置？", Rect: image.Rect(box.Min.X+10, box.Min.Y+26, box.Max.X-10, box.Min.Y+42)})
-	s.Add(&ui.Node{Kind: ui.Button, Name: "confirm.yes", Text: "确认重置", Rect: image.Rect(box.Min.X+12, box.Max.Y-24, box.Min.X+108, box.Max.Y-8), Press: func(*ui.Node) {
-		w.resetSettings()
-		w.closeConfirm()
-		w.last = "已重置为默认值"
-	}})
-	s.Add(&ui.Node{Kind: ui.Button, Name: "confirm.no", Text: "取消", Rect: image.Rect(box.Max.X-72, box.Max.Y-24, box.Max.X-12, box.Max.Y-8), Press: func(*ui.Node) {
-		w.closeConfirm()
-		w.last = "取消重置"
-	}})
-	s.SetModal(start)
+	panel := &ui.Node{Kind: ui.Panel, Name: "confirm.panel", Rect: box, Text: "确认"}
+	s.Add(panel)
+	// The rows are children of the panel, not siblings: the modal marker is a
+	// subtree, so a button added next to the panel would be outside it and dead.
+	s.AddTo(panel,
+		&ui.Node{Kind: ui.Label, Name: "confirm.text", Text: "重置会丢掉当前所有设置？",
+			Rect: image.Rect(10, 26, box.Dx()-10, 42)},
+		&ui.Node{Kind: ui.Button, Name: "confirm.yes", Text: "确认重置",
+			Rect: image.Rect(12, box.Dy()-24, 108, box.Dy()-8), Press: func(*ui.Node) {
+				w.resetSettings()
+				w.closeConfirm()
+				w.last = "已重置为默认值"
+			}},
+		&ui.Node{Kind: ui.Button, Name: "confirm.no", Text: "取消",
+			Rect: image.Rect(box.Dx()-72, box.Dy()-24, box.Dx()-12, box.Dy()-8), Press: func(*ui.Node) {
+				w.closeConfirm()
+				w.last = "取消重置"
+			}},
+	)
+	return panel
 }
 
 func (w *World) pageAudio(s *ui.Scene, body image.Rectangle) {
@@ -296,7 +304,8 @@ func (w *World) pageVideo(s *ui.Scene, body image.Rectangle) {
 		Rect: image.Rect(body.Min.X+10, body.Min.Y+62, body.Min.X+230, body.Min.Y+78),
 		Changed: func(n *ui.Node) {
 			w.themeIdx = n.Index
-			w.scene.Pal.Accent = themeAccents[n.Index]
+			w.theme.Accent = themeAccents[n.Index]
+			w.scene.Theme.Accent = themeAccents[n.Index]
 			w.last = "主题色 → " + themeNames[n.Index]
 			w.rebuild()
 		}})
@@ -368,7 +377,8 @@ func (w *World) resetSettings() {
 	w.master, w.music, w.sfx = 0.8, 0.6, 0.9
 	w.shake, w.pixel, w.vsync = true, true, false
 	w.resIdx, w.langIdx, w.themeIdx = 1, 0, 0
-	w.scene.Pal.Accent = themeAccents[0]
+	w.theme.Accent = themeAccents[0]
+	w.scene.Theme.Accent = themeAccents[0]
 	w.rebuild()
 }
 
@@ -510,26 +520,34 @@ func (w *World) Close() error { return w.eng.Close() }
 
 // UINodes lists the widgets in draw order.
 func (w *World) UINodes() []headless.UINode {
-	nodes := w.scene.Nodes()
-	out := make([]headless.UINode, 0, len(nodes))
 	focused := w.focusedName()
-	for i, n := range nodes {
-		if n.Hidden {
-			continue
+	hovered := w.scene.Hovered()
+	out := make([]headless.UINode, 0, 32)
+	order := 0
+	parent := ""
+	w.scene.WalkDepth(func(n *ui.Node, abs image.Rectangle, depth int) {
+		if n.Parent != nil {
+			parent = n.Parent.Name
+		} else {
+			parent = ""
 		}
 		out = append(out, headless.UINode{
-			Order:     i,
+			Order:     order,
 			Name:      n.Name,
 			Kind:      string(n.Kind),
-			Rect:      [4]float64{float64(n.Rect.Min.X), float64(n.Rect.Min.Y), float64(n.Rect.Dx()), float64(n.Rect.Dy())},
+			Parent:    parent,
+			Depth:     depth,
+			Rect:      [4]float64{float64(abs.Min.X), float64(abs.Min.Y), float64(abs.Dx()), float64(abs.Dy())},
 			Text:      n.Text,
 			Value:     n.Summary(),
+			Scroll:    int(n.Scroll),
 			Focused:   n.Name == focused && focused != "",
-			Hovered:   n == w.scene.Hovered(),
+			Hovered:   n == hovered,
 			Enabled:   !n.Disabled,
 			Focusable: n.Focusable(),
 		})
-	}
+		order++
+	})
 	return out
 }
 
@@ -608,7 +626,7 @@ func (m *screenModule) Draw(c *engine.Ctx, dst *ebiten.Image) {
 	// A flat two-tone backdrop, so the panels have something to sit on and the
 	// frame is not mostly transparent.
 	dst.Fill(color.RGBA{R: 22, G: 21, B: 26, A: 255})
-	vector.DrawFilledRect(dst, 0, 0, viewW, 4, m.w.scene.Pal.Accent, false)
+	vector.DrawFilledRect(dst, 0, 0, viewW, 4, m.w.scene.Theme.Accent, false)
 	m.w.scene.Draw(dst)
 	_ = c
 }

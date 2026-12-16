@@ -51,12 +51,15 @@ func (p *headlessProvider) Tools() []*Tool {
 				"The game runs with a hidden window: no frame is ever presented, but the picture is real, so frame works. " +
 				"Call fox_headless_stop when done; only one game runs at a time.",
 			Schema: objSchema(map[string]any{
-				"game":    strProp("which demo to host: platformer (default), topdown, or uilab (the UI demo)"),
+				"game":    strProp("which demo to host: platformer (default), topdown, uilab (the UI demo) or enchant (floating windows)"),
 				"auto":    boolProp("let the demo play itself (topdown: walk and shoot)", false),
 				"hud":     boolProp("draw the shooter's readout panel (topdown only)", true),
 				"assets":  strProp("asset directory for topdown; default examples/topdown/assets"),
 				"rebuild": boolProp("force a rebuild of dist/fox-headless", false),
 				"tps":     intProp("Ebiten updates per second; commands are batched, so this barely matters", 60),
+				"bag":     boolProp("enchant only: open the bag window at frame 0", false),
+				"set":     boolProp("enchant only: open the settings window at frame 0", false),
+				"theme":   strProp("enchant only: opening skin, dark | light | ember"),
 			}),
 			Handler: s.toolHeadlessStart,
 		},
@@ -198,6 +201,33 @@ func (p *headlessProvider) Tools() []*Tool {
 			Handler: s.toolHeadlessHover,
 		},
 		{
+			Name:  "fox_headless_drag",
+			Title: "Drag between two points",
+			Description: "Press at (x,y), move to (x2,y2) over a few frames and release — the gesture drag and " +
+				"drop needs. It reports what was picked up and what took the drop. Use it to move an item from a " +
+				"hotbar slot into a window slot, or to drag a window by its title bar.",
+			Schema: objSchema(map[string]any{
+				"x":  numProp("canvas x to press at, 0..479"),
+				"y":  numProp("canvas y to press at, 0..269"),
+				"x2": numProp("canvas x to release at"),
+				"y2": numProp("canvas y to release at"),
+			}),
+			Handler: s.toolHeadlessDrag,
+		},
+		{
+			Name:  "fox_headless_scroll",
+			Title: "Scroll a list",
+			Description: "Turn the wheel at a canvas point, then step one frame so the scrolled rows are in the " +
+				"picture. dy is in wheel notches and positive scrolls down, the way a mouse reports a wheel-down. " +
+				"Reports the list under the point and its position after the scroll.",
+			Schema: objSchema(map[string]any{
+				"x":  numProp("canvas x, 0..479"),
+				"y":  numProp("canvas y, 0..269"),
+				"dy": numProp("wheel delta in notches; positive scrolls down"),
+			}),
+			Handler: s.toolHeadlessScroll,
+		},
+		{
 			Name:  "fox_headless_shot",
 			Title: "Act, then look",
 			Description: "Run a script of step/press/hold/input, then capture the frame — one call, one timing rule. " +
@@ -323,8 +353,8 @@ func (s *Server) setHeadless(sess *session) *session {
 
 func (s *Server) toolHeadlessStart(ctx context.Context, args map[string]any) (*callResult, error) {
 	game := argString(args, "game", "platformer")
-	if game != "platformer" && game != "topdown" && game != "uilab" {
-		return errorResult("unknown game %q: pick platformer, topdown or uilab", game), nil
+	if game != "platformer" && game != "topdown" && game != "uilab" && game != "enchant" {
+		return errorResult("unknown game %q: pick platformer, topdown, uilab or enchant", game), nil
 	}
 
 	// One game at a time, and the old one is stopped even if the new one fails to
@@ -352,6 +382,15 @@ func (s *Server) toolHeadlessStart(ctx context.Context, args map[string]any) (*c
 	}
 	if !argBool(args, "hud", true) {
 		flags = append(flags, "-hud=false")
+	}
+	if argBool(args, "bag", false) {
+		flags = append(flags, "-bag")
+	}
+	if argBool(args, "set", false) {
+		flags = append(flags, "-set")
+	}
+	if v := argString(args, "theme", ""); v != "" {
+		flags = append(flags, "-theme", v)
 	}
 	if tps := argInt(args, "tps", 60); tps >= 0 {
 		flags = append(flags, "-tps", fmt.Sprint(tps))
@@ -946,6 +985,61 @@ func (s *Server) toolHeadlessClick(_ context.Context, args map[string]any) (*cal
 		return textResult("click (%.0f, %.0f): %s, now %s (focus %s)", x, y, rep.Hit, rep.HitValue, orNone(rep.Focused)), nil
 	}
 	return textResult("click (%.0f, %.0f): %s (focus %s)", x, y, rep.Hit, orNone(rep.Focused)), nil
+}
+
+func (s *Server) toolHeadlessDrag(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	x, y := argFloat(args, "x", -1), argFloat(args, "y", -1)
+	x2, y2 := argFloat(args, "x2", -1), argFloat(args, "y2", -1)
+	for _, v := range []float64{x, y, x2, y2} {
+		if v < 0 {
+			return errorResult("drag needs x, y (press) and x2, y2 (release) in canvas pixels"), nil
+		}
+	}
+	rep, err := callWithTimeout(sess, headless.Request{Cmd: "drag", X: x, Y: y, X2: x2, Y2: y2})
+	if err != nil {
+		return s.headlessFailure(sess, "drag", err), nil
+	}
+	if !rep.OK {
+		return errorResult("drag refused: %s", rep.Error), nil
+	}
+	if rep.Hit == "" {
+		return textResult("drag (%.0f, %.0f) -> (%.0f, %.0f): released over nothing", x, y, x2, y2), nil
+	}
+	if rep.HitValue != "" {
+		return textResult("drag (%.0f, %.0f) -> (%.0f, %.0f): dropped on %s, now %s",
+			x, y, x2, y2, rep.Hit, rep.HitValue), nil
+	}
+	return textResult("drag (%.0f, %.0f) -> (%.0f, %.0f): dropped on %s", x, y, x2, y2, rep.Hit), nil
+}
+
+func (s *Server) toolHeadlessScroll(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	x, y := argFloat(args, "x", -1), argFloat(args, "y", -1)
+	dy := argFloat(args, "dy", 0)
+	if x < 0 || y < 0 || dy == 0 {
+		return errorResult("scroll needs x, y and a non-zero dy"), nil
+	}
+	rep, err := callWithTimeout(sess, headless.Request{Cmd: "scroll", X: x, Y: y, DY: dy})
+	if err != nil {
+		return s.headlessFailure(sess, "scroll", err), nil
+	}
+	if !rep.OK {
+		return errorResult("scroll refused: %s", rep.Error), nil
+	}
+	if rep.Hit == "" {
+		return textResult("scroll %+.0f at (%.0f, %.0f): nothing under the pointer scrolled", dy, x, y), nil
+	}
+	if rep.HitValue != "" {
+		return textResult("scroll %+.0f at (%.0f, %.0f): %s now %s", dy, x, y, rep.Hit, rep.HitValue), nil
+	}
+	return textResult("scroll %+.0f at (%.0f, %.0f): %s moved", dy, x, y, rep.Hit), nil
 }
 
 func (s *Server) toolHeadlessHover(_ context.Context, args map[string]any) (*callResult, error) {

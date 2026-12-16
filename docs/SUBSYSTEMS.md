@@ -238,22 +238,20 @@ fmt.Println(f)                        // wav / ogg / mp3 / unknown
 - `.pak` 源不可监听：`Watch()` 返回 `ErrNoWatch`，示例自动退回轮询并在 HUD 上写明 `watch` / `poll`。
 - `ReloadAll()`（F5）不依赖任何监听：强制重读 manifest 与每个已加载资源。
 
-### `pkg/ui`：一层薄包装
+### `pkg/ui`：一套控件层（详见第九节）
 
 ```go
-u := ui.New(ui.Config{Face: font.Face(), Width: 480, Height: 270})
-m := u.NewMenu("暂停", []ui.Item{
-    {Label: "继续", OnPress: resume},
-    {Label: "静音", OnPress: toggleMute},
-})
-m.Show(); m.Move(1); m.Confirm()
-u.Update(); u.DrawPlain(dst)
+sc := ui.NewScene(480, 270, ui.ThemeDark(), font.Face(), font.LineHeight())
+sc.Add(ui.NewButton("apply", "应用", image.Rect(288, 230, 344, 246), press))
+sc.Add(ui.NewSlider("vol", "主音量", image.Rect(18, 74, 238, 90), 0.8, 0.05, changed))
+
+hit := sc.Update(in) // in 由调用方交进来：鼠标、测试、无头协议
+sc.Draw(dst)
 ```
 
-- **是**：一个根容器 + 一个从游戏字体长出来的主题 + 一个菜单（标题 + 若干行，键盘/鼠标共享高亮）。
-- **不是**：不是状态机、不暂停世界、不做窗口/滚动/输入框的封装（需要时用 `EbitenUI()` 逃生口）。
-- 布局坐标系 = 逻辑分辨率（480×270），不是窗口像素：ebitenui 按传入图像的坐标布局，而引擎传的就是逻辑画布。
-- 主题只换"字体槽"（`DefaultFace`、按钮、标签、文本、输入框、多行文本），九宫格与状态色沿用 basic-dark。
+- **是**：一棵节点树 + 11 种控件 + 浮动窗口/槽位/列表 + 可替换的包装（`Chrome`）+ 令牌化皮肤。
+- **不是**：不是状态机、不暂停世界、不管输入从哪来——`ui.Input` 是唯一入口。
+- 坐标系：`Node.Rect` 相对父节点，`Scene.layout()` 每帧算绝对矩形；顶层相对逻辑画布（480×270）。
 
 ### `pkg/tilemap`：Tiled 地图
 
@@ -410,37 +408,48 @@ cmd/fox-headless（隐形窗口进程）      internal/mcpserver（12 个 fox_he
 
 ---
 
-## 九、UI 控件层（`v0.13.0-ui`）
+## 九、UI 控件层（`v0.14.0-ui`）
 
-`pkg/ui` 里现在**两套**东西，职责不同，都保留：
+一期一层地长出来的东西，现在收敛成**一套 API**：`ui.Scene` 持有 `ui.Node` 树，没有第二个入口可选。
 
-| | `ui.New` / `Menu`（ebitenui 包装） | `ui.NewScene` / `Node`（自持输入） |
-| --- | --- | --- |
-| 输入从哪来 | ebitenui 自己从 Ebiten 读鼠标键盘 | 调用方每个 `Update` 交一个 `ui.Input` |
-| 能谁驱动 | 只有真实设备 | 鼠标、测试代码、无头协议、录像 |
-| 控件 | 主题化按钮/标签/输入框/多行文本（富控件） | 面板/文字/按钮/开关/滑块/选项行（够做设置页、暂停菜单、商店） |
-| 拾取 | ebitenui 内部 | `Scene.Pick(x, y)` → 节点，可被外部查询 |
+| 文件 | 管什么 |
+| --- | --- |
+| `node.go` | `Kind` 常量、`Node` 字段（`Children`/`Parent`/`Clip`/`Scroll`/`Get`/`Drop`）、`Input`、`Focusable`/`Summary`/`Nudge` |
+| `scene.go` | 拾取、输入分发、拖放、滚动物理、焦点、modal、toast、`Walk`/`WalkDepth`/`Find`/`Abs` |
+| `control.go` | **控件**：`NewButton/NewToggle/NewSlider/NewOptions/NewList/NewSlot/NewProgress/NewSeparator/NewSprite` 与它们的激活/几何/滚动计算 |
+| `chrome.go` | **包装**：`Chrome` 接口（`Window`/`Panel`/`Scrim`/`Tooltip`/`Toast`/`Ghost`）+ `PixelChrome`；换皮的边界在这里，不在控件里 |
+| `draw.go` | `Scene.Draw`、各控件的画法、`Clip` 的 `SubImage` 裁剪 |
+| `theme.go` | `Theme` 令牌（16 色 + 6 度量）、`ThemeDark/Light/Ember`、`Normalize`、`WithAccent` |
+| `menu.go` | 建立在 `Node` 上的暂停菜单（`NewMenu(scene, title, rows)`） |
+| `input.go` | `ReadInput(mouse)`：**唯一**读设备的地方 |
 
 ```go
-s := ui.NewScene(480, 270, ui.DefaultPalette(), face.Face(), line)
-s.Add(&ui.Node{Kind: ui.Button, Name: "apply", Text: "应用",
-    Rect: image.Rect(288, 230, 344, 246), Press: apply})
-s.Add(&ui.Node{Kind: ui.Slider, Name: "vol", Text: "主音量", Value: 0.8,
-    Rect: image.Rect(18, 74, 238, 90), Changed: func(n *ui.Node) { mixer.Set(n.Value) }})
+sc := ui.NewScene(480, 270, ui.ThemeByIndex(0), face.Face(), line)
+win := &ui.Node{Kind: ui.Window, Name: "table", Rect: image.Rect(16, 30, 376, 216), Clip: true}
+sc.Add(win)
+win.Add(ui.NewSlot("table.slot.item", image.Rect(12, 26, 32, 46), getItem, dropItem))
+win.Add(ui.NewButton("table.go", "附魔", image.Rect(12, 154, 72, 172), enchant))
 
-hit := s.Update(ui.Input{Mouse: pt, Pressed: true, Released: true}) // 谁吃了这一帧
-s.Draw(dst)
+hit := sc.Update(ui.Input{Mouse: pt, Pressed: true, Released: true})
+sc.Draw(dst)
 ```
 
-四条语义（每条都有测试钉住）：
+七条语义（每条都有测试钉住）：
 
-- **可拾取的是四种控件**，面板和文字不参与拾取——它们够大，会盖住真正要点的东西（D-182）。
-- **按钮在抬起触发，滑块在按下抓住**。这样按钮能"按错了拖走再松手"，滑块能"点哪去哪"（D-186）。
-- **模态组是一个下标**：`SetModal(len(nodes))` 之后只有该下标往上的节点能被拾取、能进键盘导航（D-183），
-  并且弹窗背后画一层 scrim，视觉上也真的挡住了（D-184）。
-- **不读设备**：`node.go` 里没有任何 `ebiten/inpututil` 引用。窗口适配层把真实鼠标键盘翻译成 `ui.Input`，
-  无头宿主把协议里的 `x`/`y` 翻译成同一个结构——**一份点选逻辑，三个宿主**。
+- **可拾取的是控件**：面板/文字/分隔线不参与拾取——它们够大，会盖住真正要点的东西（D-182）。
+- **按钮在抬起触发，滑块在按下抓住**。按钮能"按错了拖走再松手"，滑块能"点哪去哪"（D-186）。
+- **模态是一棵子树**：`SetModal(node)` 之后只有该子树能被拾取、能进键盘导航（D-183），背后画 scrim（D-184）。
+  对话框的按钮必须 `AddTo(panel, ...)`；写成 `Add(...)` 就是兄弟节点，会掉出子树——`uilab` 踩过。
+- **窗口是容器**：`.Rect` 是标题栏 + 身体，`Clip` 只裁身体；拖标题栏只改窗口自己的 `.Rect`，子节点靠树自动跟随；
+  按下窗口任意处即置顶（`raise`）；关闭盒是 chrome 画的，命中判定也在 chrome（`closeAt`）。
+- **拖放**用 `Get`/`Drop` 两个回调：`Get` 返回当前物件，松手时 `Scene` 把它交给指针下的 `Drop`；
+  超过 3 像素才算拖（`dragThreshold`），否则仍是一次点击。附魔台的槽位之间是**交换**（`*a, *b = *b, *a`）。
+- **滚轮单位是行**：`Scroll` 是"翻过几行"，`clamp` 到 `[0, len-visibleRows]`，绝不越界；拖动有惯性
+  （每帧 `vel *= 0.90`），越界 25% 回弹。滚轮只动视图，不动选中行。
+- **输入从外面来**：`pkg/ui` 不引用 `ebiten/inpututil`。窗口把设备翻译成 `ui.Input`（`ReadInput`），
+  测试直接构造，无头宿主把协议的 `x`/`y`/`dy` 翻译成同一个结构——**一份点选逻辑，三个宿主**。
 
-无头侧对应 `headless.Interactive`（`UINodes` / `UIClick` / `UIHover`）与三个命令 `ui` / `click` / `hover`；
-验收脚本 `internal/headlesscheck` 里有 13 条 UI 断言，其中一条是"任意两个可聚焦控件不重叠"——
-那条曾经抓出 footer 三个按钮叠在同一行的布局 bug。
+无头侧对应 `headless.Interactive`（`UINodes` / `UIClick` / `UIHover`）、`Dragger`（`UIDrag`）、
+`Scroller`（`UIScroll`）与五条命令 `ui` / `click` / `hover` / `drag` / `scroll`；`ui` 的回复是**先序树**
+（`parent` + `depth` + `scroll`）。验收脚本 `internal/headlesscheck` 里有 13 条 UI 断言 + 13 条窗口断言，
+其中"任意两个可聚焦控件不重叠"曾抓出 footer 三个按钮叠在同一行的布局 bug。

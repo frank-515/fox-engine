@@ -2,16 +2,16 @@
 
 A small, modular 2D game engine for Go, built on [Ebitengine](https://ebitengine.org).
 
-> Status: **phase 13 — a usable UI layer** (`v0.13.0-ui`). On top of the general
-> systems (sprite animation, one-way platforms and slopes, level transitions,
-> saves, parallax, Box2D rigid bodies, isometric and free cameras, visual
-> regression, automated playtests, a working `-race` target) the engine now has
-> its own widget layer: panels, labels, buttons, toggles, sliders and option rows
-> that can be listed by name, clicked by coordinate and driven by a script — from
-> a window, from a test, or from an AI agent. Three demos prove "general": a
-> top-down shooter, a side-view platformer and a UI lab, built on the same
-> packages with no shared gameplay code. Per-item evidence:
-> [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
+> Status: **phase 14 — floating windows and one UI API** (`v0.14.0-ui`). The
+> widget layer is now a tree with one entry point: `ui.Scene` + `ui.Node`, no
+> second wrapper to choose between. On top of that sit the things a real game
+> screen needs — draggable windows, item slots with drag and drop, scrolled lists
+> with inertia, tooltips, toasts, a theme-token skin system with three presets,
+> and a control layer kept separate from the chrome that draws around it. Four
+> demos prove "general": a top-down shooter, a side-view platformer, a settings
+> lab and an enchantment table, built on the same packages with no shared
+> gameplay code. Every one of them is also drivable headlessly, by name and by
+> coordinate, too. Per-item evidence: [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
 
 ![The platformer demo: a fox on a sloped ramp with grass caps, parallax hills behind](docs/img/baselines/platformer.png)
 
@@ -44,6 +44,8 @@ make run-platformer # launches examples/platformer (the side-view demo)
 make run-crates     # launches the Box2D sandbox (solver wireframe on F2)
 make run-uilab      # launches the UI demo (tabs, sliders, toggles, dialog)
 make shot-ui        # renders the UI demo's three pages and its dialog
+make run-enchant    # launches the enchantment-table demo (floating windows, slots, drag)
+make shot-enchant   # renders it four ways: table, bag, settings, light skin
 make test    # unit tests + the layering architecture test
 make race    # same, with the race detector (needs a working cgo link; see Makefile)
 make shot    # renders one frame to dist/capture/ and exits
@@ -54,9 +56,9 @@ make shot-fx  # renders the first frame with a live hitstop, sparks and a number
 make run-prod # runs the demo straight out of dist/game.pak
 make mcp     # serves the MCP bridge on stdio, for an AI assistant
 make headless      # drives the demos with no window: JSON commands on stdin
-make headless-check # 62 acceptance checks: determinism, input, widgets, byte-identical frames
+make headless-check # 75 acceptance checks: determinism, input, widgets, byte-identical frames
 make check   # format, vet, test
-make visreg  # compare fresh captures against the four committed baselines
+make visreg  # compare fresh captures against the seven committed baselines
 make baseline # refresh those baselines
 make playtest # let the demo play itself, then judge the report
 make bench   # rigid body benchmarks at the engine's performance target
@@ -84,8 +86,8 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | Camera: zoom, level bounds, smooth follow, screen shake, pick/unproject | done |
 | Chinese/Japanese/Korean text with cached glyphs (Fusion Pixel 12px) | done |
 | Debug wireframe layer (boxes, lines, crosses) | done, `F2` |
-| AI development bridge: MCP server, 38 tools in 9 providers | done, [docs/MCP.md](docs/MCP.md) |
-| Headless mode: invisible window, 19 commands, 15 MCP tools, frames byte-identical to the window | done, [docs/HEADLESS.md](docs/HEADLESS.md) |
+| AI development bridge: MCP server, 40 tools in 9 providers | done, [docs/MCP.md](docs/MCP.md) |
+| Headless mode: invisible window, 21 commands, 17 MCP tools, frames byte-identical to the window | done, [docs/HEADLESS.md](docs/HEADLESS.md) |
 | Frame capture and inspection: PNG, zoom, colour sampling, scene dump | done, `fox_frame` / `fox_zoom` / `fox_pixels` / `fox_scene` |
 | Extending the bridge: `Provider` in Go, `mcp/tasks.json` for commands | done |
 | ECS over donburi: deferred destroy, `Position`/`Velocity`/`Name`, `Flush` at frame end | done, [docs/SUBSYSTEMS.md](docs/SUBSYSTEMS.md) |
@@ -98,10 +100,15 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | Particles: deterministic pool, framerate-independent drag, drops oldest when full | done |
 | Impact: hitstop, white flash, camera shake, floating damage numbers | done ([ADR-0005](docs/adr/0005-gameplay-feedback.md)) |
 | Audio: WAV/OGG/MP3 decoded by content sniffing, named clips, BGM cross-fade, mute, `nil` backend for headless runs | done |
-| UI: ebitenui wrapper, theme from the game's own font, centred menus with keyboard + mouse | done ([ADR-0006](docs/adr/0006-ecosystem.md)) |
-| UI widgets: panels, labels, buttons, toggles, sliders, option rows, modal dialogs, toasts, keyboard navigation — with input owned by the caller, so a click can come from a mouse, a test or an agent | done, `pkg/ui` (D-181…D-191) |
-| Widgets over the protocol: `ui` / `click` / `hover`, listed by name and hit by coordinate | done, `fox_headless_ui` / `_click` / `_hover` |
+| UI: one API — `ui.Scene` holds a tree of `ui.Node`, children carry parent-relative rects, layout runs per frame | done, `pkg/ui` (D-192) |
+| UI controls: panel, label, button, toggle, slider, option row, list, slot, progress bar, separator, sprite — plus modal subtrees, drag-and-drop, inertia scrolling, tooltips, toasts, keyboard navigation | done |
+| UI chrome kept apart from controls: window bars, close boxes, scrim, tooltip and drag ghost live behind one `Chrome` interface a game can replace | done, `pkg/ui/chrome.go` |
+| UI skins as tokens: one `Theme` struct (16 colours + 6 metrics), three presets (dark, light, ember), swap at runtime | done, `ui.Themes()` |
+| Floating windows: draggable by the title bar, raised on press, clipped bodies, close boxes, children follow | done |
+| Item slots: hover, click, drag out, drop in, exchanged on drop — the Minecraft shape | done |
 | Third demo (`examples/uilab`): a settings screen with three pages, a confirmation dialog and live readouts | done, `make run-uilab` |
+| Fourth demo (`examples/enchant`): an enchantment table — two slots, three priced options, a scrolled bag, a settings window with live skin swap | done, `make run-enchant` |
+| Widgets over the protocol: `ui` / `click` / `hover` / `drag` / `scroll`, listed by name and tree depth, hit by coordinate | done, `fox_headless_ui` / `_click` / `_hover` / `_drag` / `_scroll` |
 | Tilemaps: Tiled `.tmx` → plain data, culled renderer, flip flags, object layers | done, package + tests (first game use lands with the platformer) |
 | Dependency audit with a written ledger of what is in and what is out | done, [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) |
 | Sprite animation: clip table + player (idempotent `Play`, speed, non-looping end) | done, `pkg/anim` |
@@ -112,7 +119,7 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | Box2D rigid bodies: stacks, ramps, joints, hit events, solver wireframe | done, `pkg/physics/box2d` (pure Go, no cgo) |
 | Cameras: orthographic **and** isometric (2:1) with free rotation and zoom | done, `pkg/camera` |
 | Pixel snapping so a smoothly following camera cannot make the art shimmer | done, `render.Snap` |
-| Visual regression: three baselines compared pixel by pixel | done, `make visreg` |
+| Visual regression: seven baselines compared pixel by pixel, three of them the enchant demo in two skins | done, `make visreg` |
 | Automated playtest: a bot plays 300 frames, thresholds judge the report | done, `make playtest` |
 | `-race` on the whole tree (Xcode SDK + a checkptr exception for the Box2D port) | done, `make race` |
 | Font subsetting: 7.3 MB → 741 KB, `game.pak` 324 KB | done, `make font` |
@@ -152,7 +159,7 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | [docs/GAMEPLAY.md](docs/GAMEPLAY.md) | Prefabs, attributes, particles, feedback, audio: APIs and measured numbers |
 | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) | Every direct dependency, where it is used, and the eight candidates that were rejected |
 | [docs/MCP.md](docs/MCP.md) | The MCP bridge: tools, security model, capture contract |
-| [docs/HEADLESS.md](docs/HEADLESS.md) | The headless mode: why an invisible window, the 19 commands, the 62 checks, the traps |
+| [docs/HEADLESS.md](docs/HEADLESS.md) | The headless mode: why an invisible window, the 21 commands, the 75 checks, the traps |
 
 ## Requirements
 

@@ -1,6 +1,6 @@
 # Fox Engine 现状与下一步
 
-- 版本：`v0.13.0-ui`
+- 版本：`v0.14.0-ui`
 - 日期：2026-12-16
 - 用途：一页看懂"现在有什么、缺什么、下一步做什么"。细节在 `docs/SUBSYSTEMS.md`（API）、
   `docs/ACCEPTANCE.md`（12 项验收，逐项证据+命令）、`docs/DEPENDENCIES.md`（依赖）、
@@ -35,9 +35,10 @@
 | 工程 | 视觉回归（3 张基线逐像素比对）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟 |
 | 玩法零件 | `prefab`（代码构造 + JSON 覆盖）、`attr`（属性 + 变化事件）、`particles`（确定性池）、`feedback`（顿帧/闪白/飘字） |
 | 音频 | WAV/OGG/MP3 按魔数嗅探解码、按名播放、BGM 交叉淡变、静音、`nil` 后端可无头跑 |
-| UI | 自持输入的控件层（面板/文字/按钮/开关/滑块/选项，模态、toast、悬停提示、键盘导航），同一份点选逻辑服务窗口、测试与无头宿主；ebitenui 包装仍保留给富控件界面 |
+| UI | **一套 API**：`ui.Scene` + 树形 `ui.Node`（相对父节点坐标、每帧布局）。控件 11 种：面板/文字/按钮/开关/滑块/选项/列表/槽位/进度条/分隔线/精灵；浮动窗口可拖可叠可关，槽位可拖放交换，列表滚轮+拖动+惯性，提示与 toast 齐备；控件（`control.go`）与包装（`chrome.go`，`Chrome` 接口可替换）分离 |
+| UI 皮肤 | `Theme` token（16 色 + 6 度量）、三套预设（dark/light/ember）、运行时换肤 |
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
-| AI 开发桥 | MCP over stdio，38 个工具 / 9 个 provider，10 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** |
+| AI 开发桥 | MCP over stdio，40 个工具 / 9 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** |
 
 做不到（有意为之，不是漏做）：
 
@@ -49,8 +50,8 @@
 
 ## 二、代码地图
 
-**42 个包**（26 个 `pkg` + 7 个 `internal` + 2 个可运行程序 + 7 个示例包），约 26k 行 Go（含测试），
-**386 个测试函数 + 3 个基准**，`make check` 全绿。
+**44 个包**（26 个 `pkg` + 7 个 `internal` + 2 个可运行程序 + 9 个示例包），约 32k 行 Go（含测试），
+**396 个测试函数 + 3 个基准**，`make check` 全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -72,13 +73,13 @@
 | `prefab` / `attr` | 实体模板、属性与变化订阅 | 无（纯逻辑） |
 | `particles` / `feedback` | 粒子池、顿帧/闪白/飘字 | 无（纯逻辑） |
 | `audio` | 解码 + 混音器，后端由使用方实现 | go-mp3 / oggvorbis |
-| `ui` | 自持输入控件层（`node.go`）+ ebitenui 包装 + 菜单 + 主题 | ebitenui（仅包装层） |
-| `headless` | 无头协议（19 命令）、会话、客户端、控件拾取；**只依赖 ebiten + 标准库** | ebiten |
+| `ui` | 单 API 控件层：`node.go`（树/控件语义）、`scene.go`（拾取/输入/拖放/物理/焦点）、`control.go`（控件）、`chrome.go`（包装）、`draw.go`（绘制）、`menu.go`、`theme.go`、`input.go` | ebiten text/v2 |
+| `headless` | 无头协议（21 命令）、会话、客户端、控件拾取/拖放/滚动；**只依赖 ebiten + 标准库** | ebiten |
 | `tilemap` | Tiled 加载 + 剔除渲染 | go-tiled / core |
 | `internal/atlasgen` `pakgen` | 图集打包、`.pak` 生成 | 标准库 |
-| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、38 个工具（9 个 provider） | 标准库 |
+| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、40 个工具（9 个 provider） | 标准库 |
 | `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空 | `pkg/headless`、两个 demo |
-| `internal/headlesscheck` | 无头验收（62 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、与窗口逐字节对比） | 标准库 + `pkg/headless` |
+| `internal/headlesscheck` | 无头验收（75 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、与窗口逐字节对比） | 标准库 + `pkg/headless` |
 | `internal/archtest` | 分层规则（`go list` 真实 import 图） | 标准库 |
 | `internal/visreg` / `playtest` | 逐像素回归比对、机器人报告判定 | 标准库 |
 
@@ -87,6 +88,9 @@
 `examples/crates`：Box2D 验证台（不是第三个示例游戏），20 箱 + 2 球 + 求解器线框。
 `examples/uilab`：UI 试验台（480×270 设置页）：三页签、三滑块、三开关、三选项行、确认弹窗、toast、提示行，
 全部按名字可列、按坐标可点；`-tab`/`-modal` 让截图直接落到指定页面。
+`examples/enchant`：附魔台（480×270）：可拖动的附魔窗口（两个输入槽 + 三行价格 + 等级进度 + 状态行）、
+12 行可滚动背包窗口（含描述与「放进附魔槽」）、可换肤的设置窗口、5 格快捷栏；槽位之间拖放是**交换**；
+`-bag`/`-set`/`-theme` 让截图落到指定窗口与皮肤。
 
 ## 三、实测数字（不是估算）
 
@@ -99,21 +103,22 @@
 | 热重载 | 写入 → 重载 **61 ms** | `pkg/assets` 单测实测（去抖 60ms） |
 | 字体 | 7 316 996 B → **741 120 B / 3 919 字** | `make font` |
 | 素材目录 / `.pak` | 7.8 MB → **840 KB**；`game.pak` **324 KB**（源的 35%） | `make pak` |
-| 视觉回归 | 4 张基线（含 `uilab`）**129600 px 完全一致** | `make visreg` |
+| 视觉回归 | 7 张基线（`topdown`/`platformer`/`crates`/`uilab`/`enchant` 的 bag、table、light 三态）**129600 px 完全一致** | `make visreg` |
 | playtest | 300 帧 = 535 单位 / 34 发 / 6 破坏 / 13 伤害 / 209 实体 / 49.5 fps | `make playtest` |
-| 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧、UI 页第 20 帧同样相同 | `make headless-check`（62 条全过） |
+| 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧、UI 页第 20 帧、附魔台第 20 帧（背包开着）同样相同 | `make headless-check`（75 条全过） |
 | 无头吞吐 | `step 600` ≈ 数十毫秒（命令排空，不等 60 次 tick） | `fox_headless_step` 实测 180 帧 6.1 ms |
-| 测试 | 386 个函数 + 3 基准，`make check` ≈ 8s（缓存热），42 包全绿 | `go test ./...` |
+| 测试 | 396 个函数 + 3 基准，`make check` ≈ 8s（缓存热），44 包全绿 | `go test ./...` |
 | 数据竞争 | `make race` 31 包全 ok（无 DATA RACE） | `make race` |
 
 ## 四、AI 原生开发桥
 
 - `fox_frame` / `fox_zoom` / `fox_pixels` / `fox_scene`：抓一帧、放大、取像素颜色、读结构化场景快照。
 - 13 个仓库类工具：读文件、搜代码、改文件、构建、测试、git、文档检索。
-- **15 个无头工具**：`fox_headless_start/step/input/press/hold/state/sprites/frame/actions/reset/status/stop`
-  + `ui`/`click`/`hover` —— AI 现在能"起一个世界、快进到第 180 帧、点一下跳、读玩家的 y、抓帧看像素"，
-  也能"列出界面控件、按坐标点一下、看它变成什么值"，全程不用窗口。见 `docs/HEADLESS.md`。
-- 10 个任务：`shot` `shot-pak` `shot-fx` `shot-menu` `shot-ui` `check` `atlas` `pak` `bench-render` `lint`。
+- **17 个无头工具**：`fox_headless_start/step/input/press/hold/state/sprites/frame/actions/reset/status/stop`
+  + `ui`/`click`/`hover`/`drag`/`scroll` —— AI 现在能"起一个世界、快进到第 180 帧、点一下跳、读玩家的 y、
+  抓帧看像素"，也能"列出界面控件的树（含父子与深度）、按坐标点一下、把快捷栏的剑拖进附魔槽、滚一下背包、
+  看它变成什么值"，全程不用窗口。见 `docs/HEADLESS.md`。
+- 11 个任务：`shot` `shot-pak` `shot-fx` `shot-menu` `shot-ui` `shot-enchant` `check` `atlas` `pak` `bench-render` `lint`。
 - 抓帧契约：`scene.json` 字段**只增不改名**；`FOX_CAPTURE_ON=impact` 抓"顿帧 + 火花 + 飘字"同帧；
   `FOX_MENU=1` 开着菜单启动；`FOX_HUD=0` 关面板。
 

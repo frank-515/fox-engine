@@ -8,22 +8,36 @@ import "fmt"
 // exists to be clicked. So it gets its own node type and its own commands rather
 // than being squeezed into the sprite hierarchy — an agent that wants to press
 // "Apply" needs the rectangle and the state, not a layer sort.
+//
+// v0.14 made the UI a tree, because windows and lists need one. The dump followed:
+// Parent and Depth say where a node sits, and Rect stays absolute, so a click can
+// still go straight back in without walking anything.
 
 // UINode is one widget as the scene last laid it out. Rect is canvas pixels, the
-// same space as pick and clip, so a click can go straight back in.
+// same space as pick and click.
 type UINode struct {
-	// Order is the draw index inside the UI scene; the last one is on top.
+	// Order is the draw index inside the UI tree; the last one is on top.
 	Order int `json:"order"`
 	// Name is the stable identifier a test or an agent uses.
 	Name string `json:"name"`
-	// Kind is panel, label, button, toggle, slider or options.
+	// Kind is panel, label, button, toggle, slider, options, window, list, slot,
+	// progress, separator or sprite.
 	Kind string `json:"kind"`
-	// Rect is x, y, width, height in canvas pixels.
+	// Parent is the name of the container this node sits in; empty at the top.
+	Parent string `json:"parent,omitempty"`
+	// Depth is the nesting level: 0 for a top-level node.
+	Depth int `json:"depth"`
+	// Rect is x, y, width, height in canvas pixels, absolute.
 	Rect [4]float64 `json:"rect"`
 	// Text is the visible label.
 	Text string `json:"text,omitempty"`
-	// Value is the widget's state: "on"/"off", "80%", the chosen option.
+	// Value is the widget's state: "on"/"off", "80%", the chosen option, "3/12"
+	// for a list, the item name for a slot.
 	Value string `json:"value,omitempty"`
+	// Scroll is how many rows a scrolling list has been turned past, 0 for the
+	// top. It is separate from Value because a wheel moves the view without
+	// moving the selection, and a check wants to tell those two apart.
+	Scroll int `json:"scroll,omitempty"`
 	// Focused is where the keyboard is, Hovered is where the pointer is.
 	Focused bool `json:"focused,omitempty"`
 	Hovered bool `json:"hovered,omitempty"`
@@ -43,7 +57,7 @@ func (n UINode) Point(x, y float64) bool {
 //
 // It is separate from World for the same reason Hierarchical is: a world with no
 // widgets should not have to answer questions about them. A world that does
-// implement it gets pick/click/hover for free.
+// implement it gets ui/click/hover for free.
 type Interactive interface {
 	// UINodes lists the widgets in draw order, bottom first.
 	UINodes() []UINode
@@ -54,8 +68,20 @@ type Interactive interface {
 	UIHover(x, y float64) error
 }
 
-// interactive returns the world's UI hook, or an error naming the reason there
-// is none. The error is what an agent reads when it asks a sprite world to click.
+// Dragger is the optional half that carries an item from one point to another.
+// A drag is three frames at least — press, move past the threshold, release — so
+// it cannot be faked with two clicks.
+type Dragger interface {
+	UIDrag(x1, y1, x2, y2 float64) (string, error)
+}
+
+// Scroller is the optional half that turns a wheel.
+type Scroller interface {
+	UIScroll(x, y, dy float64) error
+}
+
+// interactive returns the world's UI hook, or an error naming the reason there is
+// none. The error is what an agent reads when it asks a sprite world to click.
 func (s *Session) interactive() (Interactive, error) {
 	ui, ok := s.World.(Interactive)
 	if !ok {
@@ -64,8 +90,8 @@ func (s *Session) interactive() (Interactive, error) {
 	return ui, nil
 }
 
-// uiNodes is the list the protocol answers with. It is sorted by draw order, so
-// "the last one is on top" holds for widgets exactly as it does for sprites.
+// uiNodes is the list the protocol answers with, sorted by draw order so "the
+// last one is on top" holds for widgets exactly as it does for sprites.
 func (s *Session) uiNodes() ([]UINode, error) {
 	ui, err := s.interactive()
 	if err != nil {
@@ -75,13 +101,12 @@ func (s *Session) uiNodes() ([]UINode, error) {
 }
 
 // DefaultUILimit caps how many widgets one reply carries: a settings screen is
-// twenty, a debug panel can be a hundred, and nobody reads a thousand.
+// twenty, an inventory window a hundred, and nobody reads a thousand.
 const DefaultUILimit = 64
 
 // uiClick presses at a canvas point, then steps one frame. The step is on
 // purpose: a button that opens a panel has to be able to change the frame a
-// screenshot then captures, and "click, then step" is the smallest sequence that
-// makes that true without the caller knowing the game's update order.
+// screenshot then captures.
 func (s *Session) uiClick(x, y float64) (string, error) {
 	ui, err := s.interactive()
 	if err != nil {
@@ -95,6 +120,37 @@ func (s *Session) uiClick(x, y float64) (string, error) {
 		return "", err
 	}
 	return name, nil
+}
+
+// uiDrag runs a press-move-release gesture and returns the node that took the
+// release. The world owns the frames because only it knows how to feed its own
+// scene; this end just checks that it can.
+func (s *Session) uiDrag(x1, y1, x2, y2 float64) (string, error) {
+	d, ok := s.World.(Dragger)
+	if !ok {
+		return "", fmt.Errorf("this world has no drag support (it does not implement headless.Dragger)")
+	}
+	name, err := d.UIDrag(x1, y1, x2, y2)
+	if err != nil {
+		return "", err
+	}
+	if _, err := s.World.Step(1); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// uiScroll turns the wheel at a canvas point.
+func (s *Session) uiScroll(x, y, dy float64) error {
+	sc, ok := s.World.(Scroller)
+	if !ok {
+		return fmt.Errorf("this world has no scroll support (it does not implement headless.Scroller)")
+	}
+	if err := sc.UIScroll(x, y, dy); err != nil {
+		return err
+	}
+	_, err := s.World.Step(1)
+	return err
 }
 
 // widgetValue reads a widget's state by name, for the reply that follows a click.

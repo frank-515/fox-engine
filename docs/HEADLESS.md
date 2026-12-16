@@ -119,9 +119,11 @@ type World interface {
 | `sprites` | `limit`、`all` | 上一帧的绘制列表：名字、层、排序键、位置、`world` 与 `screen` 两套包围盒、是否被剔除 |
 | `hierarchy` | — | 相机 + 分层统计 + 按**绘制顺序**的节点：`order`、`layer`、`world`、`screen`、`culled` |
 | `pick` | `x`、`y`、`limit`（默认 8） | 画布点 → 名下的节点，**最上面先**；`count` 是全部命中数，`hits` 被 `limit` 截断 |
-| `ui` | `limit`（默认 64） | 控件列表（按绘制顺序）：`name`、`kind`、`rect`、`text`、`value`、`focused`、`hovered`、`enabled`、`focusable` |
+| `ui` | `limit`（默认 64） | 控件列表（按绘制顺序）：`name`、`kind`、`parent`、`depth`、`rect`、`text`、`value`、`scroll`、`focused`、`hovered`、`enabled`、`focusable` |
 | `click` | `x`、`y` | 在画布点上按一下 → `hit`（吃下这一点的控件名，空 = 点空）、`hitValue`（点完的新值）、`focused`；**自动步进一帧** |
 | `hover` | `x`、`y` | 只移指针不按下 → `hit`（指针下是谁）；也步进一帧，让高亮进画面 |
+| `drag` | `x`、`y`、`x2`、`y2` | 按住 → 移几帧 → 松开；`hit` 是**接住落下**的控件，`hitValue` 是它落下后的值 |
+| `scroll` | `x`、`y`、`dy` | 在该点滚滚轮（`dy` 为正值 = 向下，跟鼠标一致）；`hit` 是滚动后指针下的控件，`hitValue` 是它的新状态 |
 | `shot` | `script`、`clip`、`path` | 先跑一段脚本，再抓那一帧；`clip` 裁剪放大，`ran` 报告跑了几步 |
 | `diff` | `path`、`out` | 和磁盘上的 PNG 比：`changed/total/ratio/maxDelta/box`，`out` 写出把差异标红的图 |
 | `frame` | `path` | 写 PNG；路径语义见下 |
@@ -133,8 +135,20 @@ type World interface {
 
 控件不是精灵：它没有世界坐标、没有排序键，它存在的意义是**被点**。把它塞进 `hierarchy` 只会让"这个矩形是
 墙还是按钮"变成猜谜。所以控件有自己的命令和字段（`pkg/headless/ui.go`），世界只要实现可选接口
-`Interactive`（`UINodes` / `UIClick` / `UIHover`）就自动获得这三条命令；没实现的世界**明确报错**
+`Interactive`（`UINodes` / `UIClick` / `UIHover`）就自动获得这三条命令，实现 `Dragger`（`UIDrag`）与
+`Scroller`（`UIScroll`）再各得一条；没实现的世界**明确报错**
 （"this world has no UI layer"），而不是回一个空列表——空列表会被误读成"这个界面没有控件"。
+
+`drag` 和 `scroll` 各自也算一帧，理由同上：它们都是为了"做完这个手势，看一眼画面"。
+
+### 树形 dump：`parent` 与 `depth`
+
+`ui` 回复是**先序遍历**（父在子前，同级按绘制顺序），所以 `parent`/`depth` 足以还原整棵树：一个浮动窗口
+是 `depth 0` 的 `window`，它的槽位是 `depth 1`、`parent` 指回窗口名。这样 AI 读到的不是"一屏矩形"，而是
+"哪个控件属于哪个窗口"，拖窗口会带着子节点一起动，这件事在数据里就是 `rect` 全变。
+
+`scroll` 是列表被滚过多少行，与 `value`（选中第几行）**分开**：滚轮只动视图不动选择，二者混在一个字段里，
+"滚了一下"和"换了一个"就分不清了。
 
 `click` 自己步进一帧，是因为最常见的序列是"点一下开面板 → 截图"。让调用方自己补 `step 1` 也行，但那样
 每换一个 demo 就要重新猜"点完要不要等一帧"，而这正是 `shot` 已经解决过的时序问题。
@@ -234,7 +248,7 @@ fox_headless_stop
 ## 五、验收
 
 ```bash
-make headless-check        # 62 条，需要能开窗口（最后三条要和窗口版比像素）
+make headless-check        # 75 条，需要能开窗口（最后三条要和窗口版比像素）
 make headless-check-fast   # 59 条，跳过窗口对比
 ```
 

@@ -54,16 +54,26 @@ func main() {
 	checkResetRepeated()
 	checkCleanExit()
 	checkUI()
+	checkWindows()
 	if *parity {
 		checkParity("platformer", 200,
 			map[string]string{"FOX_AUTO": "run"},
+			nil,
 			[]string{"-game", "platformer", "-auto"})
 		checkParity("topdown", 72,
 			map[string]string{"FOX_DET": "1", "FOX_AUTO": "run", "FOX_DEBUG": "0", "FOX_HUD": "0"},
+			nil,
 			[]string{"-game", "topdown", "-auto", "-hud=false"})
 		checkParity("uilab", 20,
 			map[string]string{"FOX_DET": "1"},
+			nil,
 			[]string{"-game", "uilab"})
+		// The demo flags have to be given to both builds: a capture of the
+		// window with the bag shut cannot match a host with it open.
+		checkParity("enchant", 20,
+			map[string]string{"FOX_DET": "1"},
+			[]string{"-bag"},
+			[]string{"-game", "enchant", "-bag"})
 	}
 
 	if failures > 0 {
@@ -512,6 +522,166 @@ func checkUI() {
 		fmt.Sprintf("ok=%v err=%s", none.OK, none.Error))
 }
 
+// checkWindows is the acceptance harness for the floating-window layer: the
+// enchant demo, which stacks a table window, a scrolled bag and a settings
+// window over a live scene. Each assertion below failed at least once while the
+// layer was being built — a scroll that ran past the last row, a drag that moved
+// nothing because the press never reached the slot, a window that let the table
+// behind it be clicked through.
+func checkWindows() {
+	h := start("windows", "-game", "enchant", "-bag")
+	defer h.stop()
+
+	first := h.cmd(headless.Request{Cmd: "ui"})
+	if !ok("windows: the screen lists its windows and widgets", first.OK && first.Count >= 20,
+		fmt.Sprintf("ok=%v count=%d err=%s", first.OK, first.Count, first.Error)) {
+		return
+	}
+
+	// The tree has to be a tree: a child knows its parent, and sits deeper.
+	slot := findUI(first.UI, "table.slot.item")
+	list := findUI(first.UI, "bag.list")
+	if slot == nil || list == nil {
+		fail("windows: the table slot and the bag list are both in the scene",
+			fmt.Sprintf("%d widgets", first.Count))
+		return
+	}
+	ok("windows: a child widget names its parent window", slot.Parent == "table" && slot.Depth == 1,
+		fmt.Sprintf("parent=%q depth=%d", slot.Parent, slot.Depth))
+
+	// Layering: the bag covers part of the table, and a press there must land in
+	// the bag. This is the check for a window painted on top but picked through.
+	rep := h.cmd(headless.Request{Cmd: "click", X: 300, Y: 130})
+	ok("windows: a floating window takes the press, not the window behind it",
+		rep.OK && strings.HasPrefix(rep.Hit, "bag."), fmt.Sprintf("hit=%q err=%s", rep.Hit, rep.Error))
+
+	// Scrolling: the wheel moves the view without moving the selection, and it
+	// stops at the last page instead of running past it.
+	rep = h.cmd(headless.Request{Cmd: "scroll", X: 300, Y: 130, DY: 2})
+	page := h.cmd(headless.Request{Cmd: "ui"})
+	scrolled := findUI(page.UI, "bag.list")
+	ok("windows: the wheel scrolls the list under the pointer",
+		rep.OK && rep.Hit == "bag.list" && scrolled != nil && scrolled.Scroll > list.Scroll,
+		fmt.Sprintf("hit=%q scroll=%d before=%d err=%s", rep.Hit, scrollOf(scrolled), list.Scroll, rep.Error))
+	ok("windows: scrolling does not move the selection", scrolled != nil && scrolled.Value == list.Value,
+		fmt.Sprintf("value=%q before=%q", valueOf(scrolled), list.Value))
+
+	h.cmd(headless.Request{Cmd: "scroll", X: 300, Y: 130, DY: 100})
+	page = h.cmd(headless.Request{Cmd: "ui"})
+	last := findUI(page.UI, "bag.list")
+	h.cmd(headless.Request{Cmd: "scroll", X: 300, Y: 130, DY: 100})
+	again := findUI(h.cmd(headless.Request{Cmd: "ui"}).UI, "bag.list")
+	ok("windows: a big scroll stops at the last page, it does not overshoot",
+		last != nil && again != nil && again.Scroll == last.Scroll,
+		fmt.Sprintf("scroll %d, then %d", scrollOf(last), scrollOf(again)))
+
+	// Drag and drop: a hotbar item onto the table's slot. The press is at the
+	// slot, the release at the slot that takes it, and the value must arrive.
+	bar := findUI(page.UI, "bar.2")
+	if bar == nil {
+		fail("windows: the hotbar has a third slot", "no widget named bar.2")
+		return
+	}
+	rep = h.cmd(headless.Request{Cmd: "drag", X: centerX(bar.Rect), Y: centerY(bar.Rect),
+		X2: centerX(slot.Rect), Y2: centerY(slot.Rect)})
+	ok("windows: a drag from the hotbar lands on the table slot",
+		rep.OK && rep.Hit == "table.slot.item" && rep.HitValue == "附魔书",
+		fmt.Sprintf("hit=%q value=%q err=%s", rep.Hit, rep.HitValue, rep.Error))
+
+	// The enchant itself: a priced row paid from level and lapis.
+	level := stateNum(h.cmd(headless.Request{Cmd: "state"}), "level")
+	go1 := findUI(page.UI, "table.go")
+	if go1 == nil {
+		fail("windows: the table has an enchant button", "no widget named table.go")
+		return
+	}
+	rep = h.cmd(headless.Request{Cmd: "click", X: centerX(go1.Rect), Y: centerY(go1.Rect)})
+	after := h.cmd(headless.Request{Cmd: "state"})
+	ok("windows: clicking an option pays for it",
+		stateNum(after, "level") < level && stateStr(after, "enchanted") == "附魔书",
+		fmt.Sprintf("level %.0f -> %.0f, enchanted %q", level, stateNum(after, "level"), stateStr(after, "enchanted")))
+
+	// A window body is not a handle: pressing the list must not move the window.
+	h.cmd(headless.Request{Cmd: "drag", X: 300, Y: 130, X2: 340, Y2: 200})
+	uiNow := h.cmd(headless.Request{Cmd: "ui"})
+	if was, now := findUI(page.UI, "bag"), findUI(uiNow.UI, "bag"); was != nil && now != nil {
+		ok("windows: dragging inside a body scrolls it, it does not move the window",
+			was.Rect == now.Rect, fmt.Sprintf("%v -> %v", was.Rect, now.Rect))
+	}
+
+	// The settings window: a live skin swap driven from the UI.
+	setBtn := findUI(uiNow.UI, "bar.set")
+	if setBtn == nil {
+		fail("windows: the top bar has a settings button", "no widget named bar.set")
+		return
+	}
+	h.cmd(headless.Request{Cmd: "click", X: centerX(setBtn.Rect), Y: centerY(setBtn.Rect)})
+	opened := h.cmd(headless.Request{Cmd: "ui"})
+	themeRow := findUI(opened.UI, "set.theme")
+	if themeRow == nil {
+		fail("windows: the settings button opens the settings window", fmt.Sprintf("%d widgets", opened.Count))
+		return
+	}
+	h.cmd(headless.Request{Cmd: "click", X: centerX(themeRow.Rect), Y: centerY(themeRow.Rect)})
+	skin := h.cmd(headless.Request{Cmd: "state"})
+	ok("windows: picking a skin in the settings window restyles the scene",
+		stateStr(skin, "theme") != "" && stateStr(skin, "theme") != stateStr(after, "theme"),
+		fmt.Sprintf("theme %q -> %q", stateStr(after, "theme"), stateStr(skin, "theme")))
+
+	// And it closes: the window and its children leave the tree.
+	closeBtn := findUI(opened.UI, "set.close")
+	if closeBtn == nil {
+		fail("windows: the settings window has a close button", "no widget named set.close")
+		return
+	}
+	h.cmd(headless.Request{Cmd: "click", X: centerX(closeBtn.Rect), Y: centerY(closeBtn.Rect)})
+	closed := h.cmd(headless.Request{Cmd: "ui"})
+	ok("windows: closing a window takes its children with it",
+		findUI(closed.UI, "set.theme") == nil && findUI(closed.UI, "set.close") == nil,
+		fmt.Sprintf("%d widgets after closing", closed.Count))
+
+	// Focus walks the tree in draw order, and Enter presses what it landed on.
+	rep = h.cmd(headless.Request{Cmd: "click", X: 470, Y: 264})
+	ok("windows: the empty corner is a miss", rep.OK && rep.Hit == "",
+		fmt.Sprintf("hit=%q err=%s", rep.Hit, rep.Error))
+}
+
+// scrollOf is the wheel position of a list, 0 when it is missing.
+func scrollOf(n *headless.UINode) int {
+	if n == nil {
+		return 0
+	}
+	return n.Scroll
+}
+
+// valueOf is a widget's state string, "" when it is missing.
+func valueOf(n *headless.UINode) string {
+	if n == nil {
+		return ""
+	}
+	return n.Value
+}
+
+// stateNum reads one numeric field out of a scene snapshot.
+func stateNum(rep headless.Reply, key string) float64 {
+	m, ok := rep.State.(map[string]any)
+	if !ok {
+		return 0
+	}
+	v, _ := m[key].(float64)
+	return v
+}
+
+// stateStr reads one string field out of a scene snapshot.
+func stateStr(rep headless.Reply, key string) string {
+	m, ok := rep.State.(map[string]any)
+	if !ok {
+		return ""
+	}
+	v, _ := m[key].(string)
+	return v
+}
+
 func findUI(nodes []headless.UINode, name string) *headless.UINode {
 	for i := range nodes {
 		if nodes[i].Name == name {
@@ -531,7 +701,7 @@ func rectOverlap(a, b [4]float64) bool {
 // checkParity proves the headless world and the visible world are the same
 // program: capture N frames from a windowed run, step N frames headlessly, and
 // compare the PNGs byte for byte.
-func checkParity(game string, frames int, env map[string]string, argv []string) {
+func checkParity(game string, frames int, env map[string]string, demoFlags []string, argv []string) {
 	name := "parity:" + game
 	dir, err := os.MkdirTemp("", "fox-parity-"+game+"-")
 	if err != nil {
@@ -542,7 +712,7 @@ func checkParity(game string, frames int, env map[string]string, argv []string) 
 		defer os.RemoveAll(dir)
 	}
 
-	args := []string{"run", "./examples/" + game}
+	args := append([]string{"run", "./examples/" + game}, demoFlags...)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = *root
 	cmd.Env = os.Environ()

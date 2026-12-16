@@ -97,7 +97,7 @@ an agent can rediscover it at runtime instead of trusting a stale list.
 | demo | `fox_zoom` | Crop a rectangle of the canvas and magnify it by an integer factor | `x`, `y`, `w`, `h`, `scale` (1–8) |
 | demo | `fox_pixels` | Dominant colours with their share, plus exact colours at sample points | `points` (`[[x,y],…]`), `top` |
 | demo | `fox_scene` | The same frame as text: camera, counters, timings, draw order, raw JSON | `frames`, `limit` |
-| headless | `fox_headless_start` | Launch `cmd/fox-headless` (one session at a time; rebuilds when the tree is newer than the binary) | `game` (`platformer`/`topdown`/`uilab`), `auto`, `hud`, `assets`, `rebuild`, `tps` |
+| headless | `fox_headless_start` | Launch `cmd/fox-headless` (one session at a time; rebuilds when the tree is newer than the binary) | `game` (`platformer`/`topdown`/`uilab`/`enchant`), `auto`, `hud`, `assets`, `rebuild`, `tps`, `bag`, `set`, `theme` |
 | headless | `fox_headless_step` | Advance n frames as fast as the machine allows | `n` |
 | headless | `fox_headless_input` | Hold or release an action | `action`, `down` |
 | headless | `fox_headless_press` | Queue a tap: held for the next step's first frame only | `action` |
@@ -106,9 +106,11 @@ an agent can rediscover it at runtime instead of trusting a stale list.
 | headless | `fox_headless_sprites` | The last frame's draw list: name, layer, position, culled | `limit`, `all` |
 | headless | `fox_headless_hierarchy` | Camera, layer roll-up and the nodes in draw order (world + screen rects) | — |
 | headless | `fox_headless_pick` | Canvas point → names, topmost first; culled nodes are not pickable | `x`, `y`, `limit` |
-| headless | `fox_headless_ui` | The widget layer: name, kind, canvas rect, state, focus and hover | `limit`, `json` |
+| headless | `fox_headless_ui` | The widget layer as a tree: name, kind, parent, depth, canvas rect, state, scroll, focus and hover | `limit`, `json` |
 | headless | `fox_headless_click` | Click a canvas point, report the widget that took it and its new value, step one frame | `x`, `y` |
 | headless | `fox_headless_hover` | Move the pointer without pressing (highlight lands in the frame) | `x`, `y` |
+| headless | `fox_headless_drag` | Press at one point, move, release at another; report what took the drop | `x`, `y`, `x2`, `y2` |
+| headless | `fox_headless_scroll` | Turn the wheel at a point (positive scrolls down), report the list and its new offset | `x`, `y`, `dy` |
 | headless | `fox_headless_shot` | Run a tape (`step`/`press`/`hold`/`input`), then grab that frame; optional nearest-neighbour clip | `script`, `clip`, `path`, `inline` |
 | headless | `fox_headless_diff` | Compare the current frame against a PNG on disk; optionally write a red-marked diff | `path`, `out` |
 | headless | `fox_headless_frame` | Grab a frame, default inline as a PNG image block | `path`, `inline` |

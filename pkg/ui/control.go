@@ -1,0 +1,209 @@
+package ui
+
+import (
+	"image"
+
+	"github.com/hajimehoshi/ebiten/v2"
+)
+
+// The controls: the parts of the UI that hold state and take input.
+//
+// This file is separate from chrome.go on purpose. A control answers "what am I
+// worth" and "what happens when I am clicked"; the chrome answers "what does a
+// window look like". A game that reskins its frames does not touch a control, and
+// a game that adds a widget does not touch the frame drawing. Both talk through
+// the same Node record, so the split costs no indirection at runtime.
+
+// Button is a labelled rectangle that runs Press when clicked or confirmed.
+func NewButton(name, text string, r image.Rectangle, press func(*Node)) *Node {
+	return &Node{Kind: Button, Name: name, Text: text, Rect: r, Press: press}
+}
+
+// Toggle is a checkbox with a label; Changed runs after it flips.
+func NewToggle(name, text string, r image.Rectangle, on bool, changed func(*Node)) *Node {
+	return &Node{Kind: Toggle, Name: name, Text: text, Rect: r, On: on, Changed: changed}
+}
+
+// Slider is a 0..1 bar; the label sits on the left, the readout on the right.
+func NewSlider(name, text string, r image.Rectangle, value float64, changed func(*Node)) *Node {
+	return &Node{Kind: Slider, Name: name, Text: text, Rect: r, Value: clamp01(value), Changed: changed}
+}
+
+// Options is a row that cycles through strings with the arrows or a click.
+func NewOptions(name, text string, r image.Rectangle, items []string, index int, changed func(*Node)) *Node {
+	if index < 0 || index >= len(items) {
+		index = 0
+	}
+	return &Node{Kind: Options, Name: name, Text: text, Rect: r, Items: items, Index: index, Changed: changed}
+}
+
+// List is a clipped, scrolled column of rows. Rows are virtual: a thousand
+// entries cost one node and one draw loop.
+func NewList(name string, r image.Rectangle, items []string, index int) *Node {
+	return &Node{Kind: List, Name: name, Rect: r, Items: items, Index: index, Clip: true}
+}
+
+// Slot is an inventory cell. get reports what it holds, drop accepts an item
+// from another slot; either may be nil, which makes the slot a plain display.
+func NewSlot(name string, r image.Rectangle, get func(*Node) *Item, drop func(dst *Node, it *Item, src *Node) bool) *Node {
+	return &Node{Kind: Slot, Name: name, Rect: r, Get: get, Drop: drop}
+}
+
+// Progress is a read-only bar, 0..1, for cast times, loading and health.
+func NewProgress(name string, r image.Rectangle, value float64) *Node {
+	return &Node{Kind: Progress, Name: name, Rect: r, Value: clamp01(value)}
+}
+
+// Separator is a one-pixel line across its rectangle.
+func NewSeparator(name string, r image.Rectangle) *Node {
+	return &Node{Kind: Separator, Name: name, Rect: r}
+}
+
+// Sprite is an image placed in the UI, for icons and portraits. It is decoration:
+// it draws, it does not take input.
+func NewSprite(name string, r image.Rectangle, src *ebiten.Image) *Node {
+	return &Node{Kind: Sprite, Name: name, Rect: r, Src: src}
+}
+
+// WithHint sets the tooltip line and returns the node, so a constructor chain
+// reads as one sentence. The field itself is Hint; a method cannot share the name.
+func (n *Node) WithHint(text string) *Node { n.Hint = text; return n }
+
+// Disable greys a control out and removes it from navigation.
+func (n *Node) Disable(v bool) *Node { n.Disabled = v; return n }
+
+// SetItems replaces a list's or an options row's contents, keeping the index in
+// range and the scroll inside the new length.
+func (n *Node) SetItems(items []string) {
+	n.Items = items
+	if n.Index >= len(items) {
+		n.Index = len(items) - 1
+	}
+	if n.Index < 0 {
+		n.Index = 0
+	}
+	if n.Scroll < 0 {
+		n.Scroll = 0
+	}
+}
+
+// Selected is a list's selected row index.
+func (n *Node) Selected() int { return n.Index }
+
+// Select moves the highlight without firing callbacks, the way restoring a save
+// does. It reports whether the row changed.
+func (n *Node) Select(i int) bool {
+	was := n.Index
+	if i < 0 {
+		i = 0
+	}
+	if i >= len(n.Items) && len(n.Items) > 0 {
+		i = len(n.Items) - 1
+	}
+	n.Index = i
+	return was != i
+}
+
+// ---------------------------------------------------------------------------
+// behaviour shared by the click path and the frame path
+
+// activateAt is the click body for a control. It is a method on Scene because a
+// slider needs theme-independent geometry and a list needs its layout.
+func (s *Scene) activateAt(n *Node, pt image.Point) {
+	switch n.Kind {
+	case Button:
+		if n.Press != nil {
+			n.Press(n)
+		}
+	case Toggle:
+		n.On = !n.On
+		if n.Changed != nil {
+			n.Changed(n)
+		}
+	case Slider:
+		if lo, hi := s.sliderTrack(n); hi > lo {
+			was := n.Value
+			n.Value = clamp01((float64(pt.X) - float64(lo)) / float64(hi-lo))
+			// Only a real change is a change: a press that lands where the knob
+			// already is must not spam the game with audio-setting writes.
+			if n.Value != was && n.Changed != nil {
+				n.Changed(n)
+			}
+		}
+	case Options:
+		n.Nudge(1)
+	case Slot:
+		if n.Press != nil {
+			n.Press(n)
+		}
+	}
+}
+
+// selectRow maps a point to a list row and selects it, firing Press for the row
+// and Changed when the selection moved.
+func (s *Scene) selectRow(n *Node, pt image.Point) {
+	row := s.rowAt(n, pt)
+	if row < 0 || row >= len(n.Items) {
+		return
+	}
+	changed := row != n.Index
+	n.Index = row
+	if n.Press != nil {
+		n.Press(n)
+	}
+	if changed && n.Changed != nil {
+		n.Changed(n)
+	}
+}
+
+func (s *Scene) rowAt(n *Node, pt image.Point) int {
+	if pt.Y < n.abs.Min.Y {
+		return -1
+	}
+	return int(n.Scroll) + (pt.Y-n.abs.Min.Y)/s.Theme.RowHeight
+}
+
+// visibleRows is how many rows of a list fit inside it, at least one.
+func (s *Scene) visibleRows(n *Node) int {
+	rows := n.abs.Dy() / s.Theme.RowHeight
+	if rows < 1 {
+		rows = 1
+	}
+	return rows
+}
+
+// maxScroll is the last scroll position that still fills the list.
+func (s *Scene) maxScroll(n *Node) float64 {
+	over := len(n.Items) - s.visibleRows(n)
+	if over < 0 {
+		return 0
+	}
+	return float64(over)
+}
+
+// scrollTo keeps a row inside the window, the way the keyboard should.
+func (s *Scene) scrollTo(n *Node, row int) {
+	rows := s.visibleRows(n)
+	if row < int(n.Scroll) {
+		n.Scroll = float64(row)
+	}
+	if row >= int(n.Scroll)+rows {
+		n.Scroll = float64(row - rows + 1)
+	}
+	n.Scroll = clampF(n.Scroll, 0, s.maxScroll(n))
+}
+
+// sliderTrack is the pixel span the value maps onto: everything but the name on
+// the left and the value readout on the right. Draw and click both use it, so
+// the knob lands where the pointer is.
+func (s *Scene) sliderTrack(n *Node) (lo, hi float32) {
+	lo = float32(n.abs.Min.X)
+	if n.Text != "" {
+		lo += sliderNameWidth
+	}
+	hi = float32(n.abs.Max.X) - sliderValueWidth
+	if hi <= lo {
+		hi = float32(n.abs.Max.X)
+	}
+	return lo, hi
+}

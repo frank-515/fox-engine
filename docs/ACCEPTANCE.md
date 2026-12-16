@@ -351,7 +351,7 @@ MCP 侧（`/tmp/drive.py`，`initialize` → 4 个新工具 → `stop`）：`fox
 **怎么复跑**
 
 ```bash
-make headless-check        # 62 条（最后三条要能开窗口）
+make headless-check        # 75 条（最后三条要能开窗口）
 make headless-check-fast   # 59 条，无显示环境
 make headless              # 手工敲：hierarchy / pick x=24 y=230 / shot / diff
 ```
@@ -386,7 +386,7 @@ CGO_ENABLED=0 go test ./pkg/engine/ -run 'Close|Panic|Late|InitError' -v
 CGO_ENABLED=0 go test ./pkg/audio/ -run 'Close|Prune|Finished|Voice' -v
 CGO_ENABLED=0 go test ./examples/topdown/game/ -run 'Reset|Close' -v
 CGO_ENABLED=0 go test ./pkg/pak/ -run 'Oversized' -v
-make headless-check        # 62 条
+make headless-check        # 75 条
 ```
 
 ---
@@ -407,7 +407,7 @@ make headless-check        # 62 条
 | 7 | `Changed` 只在值真的变化时回调（同一点连点两次不重复触发） | `TestSliderValueClampsAndFiresChanged` / `TestNudgeStepsAndClamps` |
 | 8 | 开关的方向键是定向的（右=开、左=关） | `TestNudgeStepsAndClamps` |
 | 9 | 键盘焦点循环，`FocusOn` 按名字定位；失败不移动焦点 | `TestKeyboardFocusWraps` / `TestFocusOnByName` |
-| 10 | 模态组拦住下层：点击与键盘都进不去；清掉后恢复 | `TestModalBlocksWhatIsBehindIt` |
+| 10 | 模态组拦住下层：点击与键盘都进不去；清掉后恢复 | `TestModalBlocksEverythingOutsideIt` |
 | 11 | toast 到帧数自动消失；空场景一切操作安全 | `TestToastExpires` / `TestEmptySceneIsSafe` |
 | 12 | 无控件世界对 `ui` **报错**而不是回空列表 | `pkg/headless` · `TestUIWithoutSupportIsAnError`；`headlesscheck` · `ui: a sprite-only world refuses to list widgets` |
 | 13 | `ui` 按绘制顺序列出，`limit` 截断但 `count` 是全量 | `TestUIReportsWidgetsInDrawOrder` / `TestUILimitTruncatesButCountStaysWhole` |
@@ -419,14 +419,14 @@ make headless-check        # 62 条
 | 19 | 弹窗：打开后焦点落在"取消"，下层点不穿，取消后原页仍在 | `headlesscheck` · `ui: reset opens…` / `ui: the page behind a dialog cannot be clicked` / `ui: cancelling leaves the page as it was` |
 | 20 | **任意两个可聚焦控件不重叠**（footer 三按钮曾经叠在一起） | `headlesscheck` · `ui: no two controls overlap` |
 | 21 | UI 页第 20 帧：窗口版与无头版**逐字节相同** | `headlesscheck` · `parity:uilab: frame 20 is byte-identical to the window` |
-| 22 | 视觉基线：`docs/img/baselines/uilab.png` 逐像素一致 | `make visreg`（4 张基线全部 129600 px 一致） |
+| 22 | 视觉基线：`docs/img/baselines/uilab.png` 逐像素一致 | `make visreg`（7 张基线全部 129600 px 一致） |
 
 **怎么复跑**
 
 ```bash
-CGO_ENABLED=0 go test ./pkg/ui/ -v              # 21 个测试（含旧的 4 个菜单状态测试）
+CGO_ENABLED=0 go test ./pkg/ui/ -v              # 30 个测试（树/窗口/列表/槽位/拖放/主题/菜单）
 CGO_ENABLED=0 go test ./pkg/headless/ -run 'UI|Click|Hover|Script' -v
-make headless-check                              # 62 条，其中 ui: 13 条
+make headless-check                              # 75 条，其中 ui: 13 条
 make shot-ui                                     # 四张证据图（三页 + 弹窗）
 make visreg                                      # 含 uilab 基线
 ```
@@ -435,13 +435,66 @@ make visreg                                      # 含 uilab 基线
 
 ---
 
+## ⑱ 浮动窗口与一套 UI API（`v0.14.0-ui`）
+
+要求原文：「把 pkg/ui 两套合成一套 API……滚动物理 + 列表控件……UI 主题 token 化。这三个都做。以及：
+提供更多基础控件，并分离控件和外头的包装。让这套东西能够支持浮动窗口等常见游戏 UI 类型，
+列举并实现在一个复杂 demo 中，类似我的世界附魔台 UI。」
+
+| # | 断言 | 证据 |
+| --- | --- | --- |
+| 1 | 只有**一套**入口：`Scene` + `Node`；`ui.New`/`EbitenUI`/`Palette` 已不存在，ebitenui 依赖被移除 | `go doc ./pkg/ui`；`go list -deps ./pkg/ui` 里没有 `ebitenui` |
+| 2 | 子节点矩形**相对父节点**；`Scene.Abs`/`Walk`/`WalkDepth` 给出绝对矩形与深度 | `TestWindowDragMovesItsChildren` / `TestWalkSkipsHiddenSubtrees` / `TestFindReachesIntoWindows` |
+| 3 | 拖窗口只改窗口自己的矩形，子节点跟着动；按下窗口任意处置顶 | `TestWindowDragMovesItsChildren` / `TestWindowRaisesToTheFront` |
+| 4 | 窗口体**裁剪**子节点：超出身体的控件不画、也不可拾取 | `TestClipKeepsChildrenInside` |
+| 5 | 关闭盒：点在盒内关窗（连同子节点），点在别处不关 | `TestWindowCloseBoxHidesIt` |
+| 6 | 列表：滚轮只动视图不动选中；`Scroll` 严格夹在 `[0, len-visible]` | `TestListWheelScrollsAndClamps` / `TestListNudgeStopsAtTheEnds` |
+| 7 | 列表拖动有惯性、越界回弹，最终停在合法区间 | `TestListDragAndInertia` |
+| 8 | 槽位拖放：`Get` 取件、`Drop` 收件，落下就换件 | `TestSlotDragDropsOnTheOtherSlot` |
+| 9 | 对话框/菜单把**子树**设为 modal：子树外点不进、键盘进不去；按钮挂错父节点会掉出子树 | `TestModalBlocksEverythingOutsideIt` / `TestWidgetsOnlyPickableWhenLive`（`uilab` 的弹窗按钮已改为 `AddTo`） |
+| 10 | 皮肤是令牌：三套预设经 `Normalize()` 后每个字段都非零，零值主题被填满 | `TestThemeNormalizeFillsMeasurements` |
+| 11 | 无头 `ui` 回复是**先序树**：`parent` 指回容器、`depth` 递增、`scroll` 与 `value` 分开 | `headlesscheck` · `windows: a child widget names its parent window` / `windows: scrolling does not move the selection` |
+| 12 | 浮动窗口**挡住**下层：被背包盖住的附魔行点不到 | `headlesscheck` · `windows: a floating window takes the press, not the window behind it` |
+| 13 | 手势端到端：快捷栏拖到槽位、点附魔扣费、拖动窗口体不移动窗口、设置窗口换肤、关窗带走子节点、空格是 miss、大滚动不越界 | `headlesscheck` · `windows:` 后 9 条 |
+| 14 | 附魔台第 20 帧（背包开着）窗口版与无头版**逐字节相同** | `headlesscheck` · `parity:enchant: frame 20 is byte-identical to the window` |
+| 15 | 视觉基线：`enchant.png`（背包）、`enchant-table.png`（只有附魔台）、`enchant-light.png`（浅色皮）逐像素一致 | `make visreg`（7 张基线全部 129600 px 一致） |
+
+**怎么复跑**
+
+```bash
+CGO_ENABLED=0 go test ./pkg/ui/ -v                 # 控件 + 树 + 窗口 + 拖放 + 滚动 + 主题
+CGO_ENABLED=0 go test ./pkg/headless/ -v
+make headless-check                                # 75 条，其中 windows: 13 条
+make shot-enchant                                  # 四张证据图：table / bag / settings / light
+make visreg                                        # 含 enchant 的三张基线
+```
+
+手工驱动附魔台（不经过 MCP）：
+
+```bash
+CGO_ENABLED=0 go build -o /tmp/foxh ./cmd/fox-headless
+printf '%s\n' \
+  '{"id":1,"cmd":"step","n":5}' \
+  '{"id":2,"cmd":"scroll","x":300,"y":130,"dy":2}' \
+  '{"id":3,"cmd":"drag","x":234,"y":240,"x2":38,"y2":66}' \
+  '{"id":4,"cmd":"click","x":58,"y":193}' \
+  '{"id":5,"cmd":"state"}' | /tmp/foxh -game enchant -quiet -bag
+# 期望：scroll 命中 bag.list；drag 落进 table.slot.item；click 扣 3 级 + 1 颗青金石，
+#      state 里 enchanted 变成附魔书、level 12 → 9、lapis 8 → 7
+```
+
+截图证据：`docs/img/baselines/enchant-table.png`、`enchant.png`、`enchant-light.png`
+（`make shot-enchant` 另外还会写 `dist/capture-enchant/{table,bag,settings,light}/frame.png`）。
+
+---
+
 ## 复跑全部验收
 
 ```bash
 export CGO_ENABLED=0
-make check        # 42 个包，386 个测试函数
-make headless-check  # 无头 62 条：确定性 + 输入 + 帧文件 + 层级/拾取/回放/差分 + 控件点选/模态 + 与窗口逐字节对比
-make visreg       # 四条基线逐像素一致（含 uilab）
+make check        # 44 个包，396 个测试函数
+make headless-check  # 无头 75 条：确定性 + 输入 + 帧文件 + 层级/拾取/回放/差分 + 控件点选/模态 + 浮动窗口/拖放/滚动 + 与窗口逐字节对比
+make visreg       # 七条基线逐像素一致（含 uilab 与 enchant 三态）
 make playtest     # 机器人跑 300 帧，阈值判定 ok
 make bench        # 渲染 18.9 µs/帧；box2d 300 箱 0.574 ms/步、+1000 子弹 2.714 ms/步
 make race         # 数据竞争检测，35 个包全 ok

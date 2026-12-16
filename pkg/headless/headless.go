@@ -110,6 +110,11 @@ type Request struct {
 	// "X, Y float64 `json:"x"`" would give both fields the same JSON name and
 	// encoding/json would silently drop the pair.
 	Y float64 `json:"y,omitempty"`
+	// X2 and Y2 are the release point for drag, the end of the gesture.
+	X2 float64 `json:"x2,omitempty"`
+	Y2 float64 `json:"y2,omitempty"`
+	// DY is the wheel delta for scroll, in rows: positive scrolls down.
+	DY float64 `json:"dy,omitempty"`
 	// Clip crops and magnifies the written frame (frame, shot). Optional.
 	Clip *Clip `json:"clip,omitempty"`
 	// Script is a tape of step/press/hold/input operations run by shot, in order,
@@ -174,7 +179,7 @@ type Reply struct {
 var Commands = []string{
 	"hello", "ping", "step", "input", "press", "hold", "state", "sprites",
 	"hierarchy", "pick", "shot", "diff", "frame", "actions", "reset", "quit",
-	"ui", "click", "hover",
+	"ui", "click", "hover", "drag", "scroll",
 }
 
 // Session owns a world and serves commands against it. It is not safe for
@@ -418,6 +423,23 @@ func (s *Session) handle(req Request) (rep Reply, quit bool) {
 		}
 		rep.OK = true
 		rep.Hit = s.hoveredWidget()
+
+	case "drag":
+		hit, err := s.uiDrag(req.X, req.Y, req.X2, req.Y2)
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.Hit = hit
+		rep.HitValue = s.widgetValue(hit)
+
+	case "scroll":
+		if err := s.uiScroll(req.X, req.Y, req.DY); err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.Hit = s.hoveredWidget()
+		rep.HitValue = s.widgetValue(rep.Hit)
 
 	case "pick":
 		hits, total, err := s.pick(req.X, req.Y, req.Limit)
@@ -729,8 +751,19 @@ func (s *Session) runScript(script []Request) (int, error) {
 				return total, fmt.Errorf("script[%d]: %w", i, err)
 			}
 
+		case "drag":
+			if _, err := s.uiDrag(op.X, op.Y, op.X2, op.Y2); err != nil {
+				return total, fmt.Errorf("script[%d]: %w", i, err)
+			}
+			total++
+
+		case "scroll":
+			if err := s.uiScroll(op.X, op.Y, op.DY); err != nil {
+				return total, fmt.Errorf("script[%d]: %w", i, err)
+			}
+
 		default:
-			return total, fmt.Errorf("script[%d]: %q is not allowed (step, press, hold, input, click, hover only)", i, op.Cmd)
+			return total, fmt.Errorf("script[%d]: %q is not allowed (step, press, hold, input, click, hover, drag, scroll only)", i, op.Cmd)
 		}
 	}
 	return total, nil

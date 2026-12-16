@@ -106,6 +106,7 @@ font: ## Re-cut the CJK font down to the characters the demo can draw (needs fon
 PLATFORMER ?= ./examples/platformer
 CRATES ?= ./examples/crates
 UILAB ?= ./examples/uilab
+ENCHANT ?= ./examples/enchant
 
 # Deterministic capture: the engine feeds the clock a constant delta, so frame N
 # is always the same picture. The overlay and the HUD are off because they print
@@ -129,6 +130,10 @@ run-crates: ## Run the Box2D sandbox (F2 toggles the wireframe, R resets)
 run-uilab: ## Run the UI demo (tabs, sliders, toggles, confirmation dialog)
 	$(GO) run $(UILAB)
 
+.PHONY: run-enchant
+run-enchant: ## Run the enchant-table demo (floating windows, slots, drag and drop)
+	$(GO) run $(ENCHANT)
+
 .PHONY: shot-crates
 shot-crates: ## Capture the sandbox with the solver wireframe on
 	rm -rf dist/capture-crates
@@ -151,12 +156,18 @@ baseline: ## Refresh the visual regression baselines from fresh captures
 	FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/platformer FOX_CAPTURE_FRAME=200 $(GO) run $(PLATFORMER)
 	FOX_WIRE=1 FOX_CAPTURE=dist/capture-visreg/crates FOX_CAPTURE_FRAME=240 $(GO) run $(CRATES)
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/uilab FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB)
+	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag
+	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-table FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT)
+	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-light FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag -theme light
 	mkdir -p docs/img/baselines
 	cp dist/capture-visreg/topdown/frame.png docs/img/baselines/topdown.png
 	cp dist/capture-visreg/platformer/frame.png docs/img/baselines/platformer.png
 	cp dist/capture-visreg/crates/frame.png docs/img/baselines/crates.png
 	cp dist/capture-visreg/uilab/frame.png docs/img/baselines/uilab.png
-	@echo "baselines: docs/img/baselines/{topdown,platformer,crates,uilab}.png"
+	cp dist/capture-visreg/enchant/frame.png docs/img/baselines/enchant.png
+	cp dist/capture-visreg/enchant-table/frame.png docs/img/baselines/enchant-table.png
+	cp dist/capture-visreg/enchant-light/frame.png docs/img/baselines/enchant-light.png
+	@echo "baselines: docs/img/baselines/{topdown,platformer,crates,uilab,enchant,enchant-table,enchant-light}.png"
 
 .PHONY: visreg
 visreg: ## Compare fresh captures against the committed baselines
@@ -165,6 +176,9 @@ visreg: ## Compare fresh captures against the committed baselines
 	FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/platformer FOX_CAPTURE_FRAME=200 $(GO) run $(PLATFORMER)
 	FOX_WIRE=1 FOX_CAPTURE=dist/capture-visreg/crates FOX_CAPTURE_FRAME=240 $(GO) run $(CRATES)
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/uilab FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB)
+	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag
+	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-table FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT)
+	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-light FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag -theme light
 	$(GO) run ./internal/visreg -want docs/img/baselines/topdown.png \
 		-got dist/capture-visreg/topdown/frame.png \
 		-out dist/capture-visreg/topdown.diff.png
@@ -177,6 +191,15 @@ visreg: ## Compare fresh captures against the committed baselines
 	$(GO) run ./internal/visreg -want docs/img/baselines/uilab.png \
 		-got dist/capture-visreg/uilab/frame.png \
 		-out dist/capture-visreg/uilab.diff.png
+	$(GO) run ./internal/visreg -want docs/img/baselines/enchant.png \
+		-got dist/capture-visreg/enchant/frame.png \
+		-out dist/capture-visreg/enchant.diff.png
+	$(GO) run ./internal/visreg -want docs/img/baselines/enchant-table.png \
+		-got dist/capture-visreg/enchant-table/frame.png \
+		-out dist/capture-visreg/enchant-table.diff.png
+	$(GO) run ./internal/visreg -want docs/img/baselines/enchant-light.png \
+		-got dist/capture-visreg/enchant-light/frame.png \
+		-out dist/capture-visreg/enchant-light.diff.png
 
 .PHONY: shot-menu
 shot-menu: ## Render a frame with the pause menu open (UI layer evidence)
@@ -191,6 +214,15 @@ shot-ui: ## Render the UI demo's three pages and its dialog (UI layer evidence)
 	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/keys FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 2
 	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/dialog FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 1 -modal
 	@echo "shots: dist/capture-ui/{audio,video,keys,dialog}/frame.png"
+
+.PHONY: shot-enchant
+shot-enchant: ## Render the enchant-table demo: table, bag, settings, light skin
+	rm -rf dist/capture-enchant
+	FOX_DET=1 FOX_CAPTURE=dist/capture-enchant/table FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT)
+	FOX_DET=1 FOX_CAPTURE=dist/capture-enchant/bag FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag
+	FOX_DET=1 FOX_CAPTURE=dist/capture-enchant/settings FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -set
+	FOX_DET=1 FOX_CAPTURE=dist/capture-enchant/light FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag -theme light
+	@echo "shots: dist/capture-enchant/{table,bag,settings,light}/frame.png"
 
 .PHONY: shot-wall
 shot-wall: ## Render a frame where the fox is stopped by a crate (walk only)
