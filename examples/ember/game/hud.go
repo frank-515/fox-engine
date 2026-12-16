@@ -58,7 +58,7 @@ func drawGem(dst *ebiten.Image, cx, cy, r float64, rim, fill, spark color.RGBA) 
 
 func (w *World) drawHUD(dst *ebiten.Image) {
 	// Hearts: a lit gem for what is left, a dead socket for what is gone.
-	for i := 0; i < playerHP; i++ {
+	for i := 0; i < w.tu.hp; i++ {
 		x := 11 + float64(i)*12
 		if i < w.p.hp {
 			drawGem(dst, x, 12, 4.4,
@@ -77,7 +77,7 @@ func (w *World) drawHUD(dst *ebiten.Image) {
 	// The halo is drawn first and wide, so a full rack glows and an empty one is
 	// just grey — "how much light do I have left" is answerable from the corner
 	// of the eye.
-	for i := 0; i < fireCount; i++ {
+	for i := 0; i < w.tu.charges; i++ {
 		x := 11 + float64(i)*12
 		y := 27.0
 		if i < w.p.charges {
@@ -110,8 +110,15 @@ func (w *World) drawHUD(dst *ebiten.Image) {
 	switch w.state {
 	case stateDead:
 		overlay(dst, 120)
-		w.face.DrawCentered(dst, i18n.T("ember.dead.title"), viewW/2, 116, color.RGBA{255, 150, 110, 255})
-		w.face.DrawCentered(dst, i18n.T("ember.dead.line"), viewW/2, 134, color.RGBA{220, 210, 198, 220})
+		w.face.DrawCentered(dst, i18n.T("ember.dead.title"), viewW/2, 112, color.RGBA{255, 150, 110, 255})
+		w.face.DrawCentered(dst, i18n.T("ember.dead.line"), viewW/2, 130, color.RGBA{220, 210, 198, 220})
+		if l := modLine(w.mods); l != "" {
+			w.face.DrawCentered(dst, l, viewW/2, 146, color.RGBA{150, 140, 128, 210})
+		}
+		if w.lastReplay != "" {
+			w.face.DrawCentered(dst, i18n.T("ember.replay.saved"), viewW/2, 162,
+				color.RGBA{255, 200, 140, 200})
+		}
 	case stateWon:
 		overlay(dst, 150)
 		w.face.DrawCentered(dst, i18n.T("ember.won.title"), viewW/2, 112, color.RGBA{255, 226, 186, 255})
@@ -124,11 +131,18 @@ func (w *World) drawHUD(dst *ebiten.Image) {
 func (w *World) drawTitle(dst *ebiten.Image) {
 	overlay(dst, 190)
 	w.face.DrawCentered(dst, i18n.T("ember.title"), viewW/2, 78, color.RGBA{255, 214, 150, 255})
-	w.face.DrawCentered(dst, i18n.T("ember.tagline"), viewW/2, 100, color.RGBA{214, 200, 184, 235})
-	w.face.DrawCentered(dst, i18n.T("ember.controls"), viewW/2, 144, color.RGBA{168, 158, 148, 235})
+	w.face.DrawCentered(dst, i18n.T("ember.tagline"), viewW/2, 98, color.RGBA{214, 200, 184, 235})
+	if l := modLine(w.mods); l != "" {
+		w.face.DrawCentered(dst, l, viewW/2, 118, color.RGBA{255, 196, 132, 230})
+	}
+	if w.opts.Daily != "" {
+		w.face.DrawCentered(dst, i18n.T("ember.daily", w.opts.Daily), viewW/2, 132,
+			color.RGBA{150, 140, 128, 210})
+	}
+	w.face.DrawCentered(dst, i18n.T("ember.controls"), viewW/2, 152, color.RGBA{168, 158, 148, 235})
 	a := 0.45 + 0.55*float64(int(w.titleT*2)%2)
-	w.face.DrawCentered(dst, i18n.T("ember.start"), viewW/2, 176, color.RGBA{255, 236, 200, uint8(255 * a)})
-	w.face.DrawCentered(dst, i18n.T("ember.esc"), viewW/2, 196, color.RGBA{130, 124, 118, 220})
+	w.face.DrawCentered(dst, i18n.T("ember.start"), viewW/2, 180, color.RGBA{255, 236, 200, uint8(255 * a)})
+	w.face.DrawCentered(dst, i18n.T("ember.esc"), viewW/2, 198, color.RGBA{130, 124, 118, 220})
 }
 
 func overlay(dst *ebiten.Image, a uint8) {

@@ -60,6 +60,7 @@
 | `pkg/buildinfo` | Stable | 版本/提交/日期（ldflags 注入） | 三个变量名被 Makefile 引用 |
 | `pkg/appdir` | Stable | `~/Library` 落点、`Resources()`、日志轮转 | 路径是用户的机器 |
 | `pkg/meminfo` | Stable | 内存读数与增长斜率 | F3 与 `make soak` 都读它 |
+| `pkg/replay` | Beta | 种子 + 每帧按键掩码 + 定期校验和的回放文件（`FOXREP1`，zlib+RLE） | 格式一写进磁盘就不能改（命令位顺序 = 文件格式）；"什么算状态"由游戏自己的 `Checksum()` 决定，包不管 |
 
 ## 怎么维持这张表
 

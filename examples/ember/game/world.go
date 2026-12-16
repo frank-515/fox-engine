@@ -27,6 +27,7 @@ import (
 	"github.com/frank-515/fox-engine/pkg/input"
 	"github.com/frank-515/fox-engine/pkg/light"
 	"github.com/frank-515/fox-engine/pkg/render"
+	"github.com/frank-515/fox-engine/pkg/replay"
 )
 
 const (
@@ -46,6 +47,15 @@ type Options struct {
 	Seed          uint64
 	// Auto lets the demo play itself, for captures and soak runs.
 	Auto bool
+	// Bot plays the run with the rule-based player instead of the keyboard.
+	Bot bool
+	// Replay, when set, drives the run from a recorded input log instead of any
+	// live input. It also dictates the seed and the modifiers.
+	Replay *replay.Replay
+	// Record writes this run to the replay directory when it ends.
+	Record bool
+	// Daily marks the run as today's seed, so the file says so.
+	Daily string
 }
 
 // World is one running arena.
@@ -118,6 +128,23 @@ type World struct {
 	pending map[string]bool
 
 	actions []string
+
+	// Who is playing this frame, and what comes out of it.
+	drv        driver
+	seed       uint64
+	mods       []mod
+	tu         tune
+	frame      int // ticks simulated this run, the replay's clock
+	rec        *replay.Recorder
+	recSaved   bool
+	lastReplay string
+	rp         *replay.Player
+	rpDone     bool
+	rpSaid     bool
+	desyncs    int
+	lastDesync string
+	skipLights bool // batch/duel: no light map, nothing is looking
+	deaths     int  // how many times this run has died and retried
 }
 
 // NewWorld builds the arena and its engine.
@@ -164,6 +191,32 @@ func NewWorld(opts Options) (*World, error) {
 	}
 	w.slashImg = ebiten.NewImageFromImage(imageOf(w.texSlash))
 
+	w.seed = opts.Seed
+	if w.seed == 0 {
+		w.seed = 1
+	}
+	if opts.Replay != nil {
+		// A replay brings its own world: the seed and the modifiers are part of
+		// the file, not of the command line.
+		w.seed = opts.Replay.Seed
+		if ids, ok := opts.Replay.Meta["mods"]; ok {
+			w.mods, _ = modsByID(ids)
+		}
+		w.rp = replay.NewPlayer(opts.Replay)
+	} else {
+		w.mods = pickMods(w.seed, 3)
+	}
+	switch {
+	case w.rp != nil:
+		w.drv = &replayDriver{p: w.rp}
+	case opts.Bot:
+		w.drv = &botDriver{}
+	case opts.Auto:
+		w.drv = autoDriver{}
+	default:
+		w.drv = deviceDriver{}
+	}
+
 	w.bindInput()
 	w.buildRoom()
 
@@ -177,15 +230,19 @@ func NewWorld(opts Options) (*World, error) {
 
 	w.resetRun()
 
+	// A recording and a playback both need a fixed step, or frame N is a
+	// different amount of time on a 144 Hz monitor than in the file. Captures
+	// asked for the same thing for the same reason.
+	det := opts.Deterministic || opts.Record || opts.Replay != nil
 	eng := engine.New(engine.Config{
 		Title:         "Fox Engine - Ember Ring",
 		Width:         viewW,
 		Height:        viewH,
-		Deterministic: opts.Deterministic,
+		Deterministic: det,
 		NoQuitKey:     true,
 	})
 	eng.Add(&screenModule{w: w})
-	if !opts.Deterministic {
+	if !opts.Deterministic && opts.Replay == nil && !opts.Bot {
 		// The pause screen every demo shares: Escape, settings, controls, exit.
 		// A capture run does not get one, because it must not read the keyboard.
 		w.pause = demohost.NewPauseFor(eng, viewW, viewH, nil, nil, w.applyBindings)
@@ -330,8 +387,33 @@ func (w *World) update(dt float64) {
 	if w.pause != nil && w.pause.Paused() {
 		return
 	}
-	if w.opts.Auto {
-		w.autoPlay(dt)
+	if w.drv != nil {
+		w.drv.Pump(w, dt)
+	}
+	if w.rpDone {
+		// The recording ended: hold the last frame instead of running on with no
+		// input, which would look like the player gave up. If the checksums did not
+		// all agree, say so once: a replay that diverged is a game that is not
+		// deterministic, and the player should hear it from the screen, not the log.
+		if !w.rpSaid {
+			w.rpSaid = true
+			if w.desyncs > 0 {
+				w.say(i18n.T("ember.replay.bad"), 4)
+			}
+		}
+		w.lightFrame()
+		return
+	}
+	w.frame++
+	w.RecordTick(heldMask(w))
+	if w.rp != nil {
+		if err := w.rp.Verify(w.frame, w.Checksum()); err != nil {
+			w.desyncs++
+			if w.lastDesync == "" {
+				w.lastDesync = err.Error()
+				log.Printf("ember: %v", err)
+			}
+		}
 	}
 
 	// Hitstop: the simulation slows to a crawl for a few frames, the effects keep
@@ -363,7 +445,12 @@ func (w *World) update(dt float64) {
 	for k, v := range w.held {
 		w.prev[k] = v
 	}
-	w.lightFrame()
+	if w.wantsReplay() {
+		w.playLast()
+	}
+	if !w.skipLights {
+		w.lightFrame()
+	}
 }
 
 // emberTable is this game's bindings. It starts from the shared table so the
@@ -389,6 +476,33 @@ func (w *World) applyBindings(m map[string][]string) { w.in.ApplyTable(emberTabl
 // pressed reports a key that went down this frame; down reports a held key.
 func (w *World) pressed(a string) bool { return w.held[a] && !w.prev[a] }
 func (w *World) down(a string) bool    { return w.held[a] }
+
+// wantsReplay is the V key on the death screen: watch the run that just ended.
+// It reads the keyboard directly instead of going through the action table,
+// because it must not be rebindable into a replay — a key that changes what the
+// file means is not a key, it is a second save format.
+func (w *World) wantsReplay() bool {
+	if w.opts.Replay != nil || w.opts.Bot || !w.opts.Devices {
+		return false
+	}
+	if w.state != stateDead && w.state != stateWon {
+		return false
+	}
+	return w.lastReplay != "" && inpututil.IsKeyJustPressed(ebiten.KeyV)
+}
+
+// playLast swaps the live run for its own recording.
+func (w *World) playLast() {
+	r, _, err := LoadReplay(w.lastReplay)
+	if err != nil {
+		log.Printf("ember: replay %s: %v", w.lastReplay, err)
+		return
+	}
+	w.opts.Record = false
+	w.opts.Daily = ""
+	w.StartPlayback(r)
+	w.say(i18n.T("ember.replay.playing"), 3)
+}
 
 // autoPlay is the capture/soak driver: it walks to the nearest mob, throws fire
 // when it is dark and swings when it is close. Not an AI worth shipping — just a
@@ -675,6 +789,45 @@ func (w *World) Close() error { return w.eng.Close() }
 // Freeze stops the world for a capture.
 func (w *World) Freeze() { w.eng.Freeze() }
 
+// Mods is this run's modifiers, for a host that wants to print them.
+func (w *World) Mods() []mod { return w.mods }
+
+// LastReplay is the file this run wrote when it ended, or "".
+func (w *World) LastReplay() string { return w.lastReplay }
+
+// StartMatch begins a fresh run at a seed, with that seed's modifiers.
+func (w *World) StartMatch(seed uint64) {
+	w.seed = seed
+	w.mods = pickMods(seed, 3)
+	w.deaths = 0
+	if d, ok := w.drv.(*botDriver); ok {
+		// A fresh mind per match: the duel must not inherit a bad mood from the
+		// run before it.
+		d.b = botBrain{}
+	}
+	w.resetRun()
+	w.frames = 0
+}
+
+// StartPlayback drives the world from a recording. The seed, the modifiers and
+// the input all come from the file: a replay is not "my run", it is "the run".
+func (w *World) StartPlayback(r *replay.Replay) {
+	w.rec = nil // playback never records; a live recorder would append under the player
+	w.recSaved = true
+	w.rpSaid = false
+	w.rp = replay.NewPlayer(r)
+	w.drv = &replayDriver{p: w.rp}
+	w.seed = r.Seed
+	if ids, ok := r.Meta["mods"]; ok {
+		w.mods, _ = modsByID(ids)
+	} else {
+		w.mods = nil
+	}
+	w.deaths = 0
+	w.resetRun()
+	w.frames = 0
+}
+
 // Reset puts the run back to the first frame.
 func (w *World) Reset() error {
 	w.resetRun()
@@ -795,9 +948,6 @@ func (m *screenModule) Update(c *engine.Ctx) {
 	dt := c.Clock.DeltaTime
 	if dt <= 0 {
 		dt = c.Clock.FixedStep
-	}
-	if w.opts.Devices {
-		w.readDevices()
 	}
 	w.update(dt)
 }

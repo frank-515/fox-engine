@@ -195,6 +195,13 @@ func SetLang(code string) { std.SetLang(code) }
 // T translates one line.
 func T(key string, args ...any) string { return std.T(key, args...) }
 
+// Key marks a key that is translated later rather than here: a table row whose
+// line is chosen at runtime ("this modifier's name", "this action's label"). It
+// returns its argument unchanged, because it is not a lookup — it exists so
+// i18ncheck can see the literal. Without it, every word that reaches the screen
+// through a variable reads as an orphan and the table gets trimmed by hand.
+func Key(key string) string { return key }
+
 // N formats a number in the current locale.
 func N(v any) string { return std.N(v) }
 

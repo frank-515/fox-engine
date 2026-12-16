@@ -249,11 +249,14 @@ func (r *lcg) intn(n int) int {
 
 // resetRun puts the run back to frame zero: used by Reset and by "retry".
 func (w *World) resetRun() {
+	// The run's numbers come from the seed's modifiers. Every reader in this file
+	// goes through w.tu, so a modifier is one assignment instead of a branch.
+	w.tu = tuneFor(w.mods)
 	w.p = player{
 		pos:     core.Vec2{},
 		face:    core.Vec2{X: 0, Y: 1},
-		hp:      playerHP,
-		charges: fireCount,
+		hp:      w.tu.hp,
+		charges: w.tu.charges,
 	}
 	w.fires = w.fires[:0]
 	w.shots = w.shots[:0]
@@ -261,13 +264,21 @@ func (w *World) resetRun() {
 	w.sparks = w.sparks[:0]
 	w.braziers = w.braziers[:0]
 	for _, p := range brazierSpots {
-		w.braziers = append(w.braziers, brazier{pos: p, lit: true})
+		w.braziers = append(w.braziers, brazier{pos: p, lit: !w.tu.noLights})
 	}
 	w.wave = -1
 	w.clock = 0
-	// Auto and capture runs skip the title: a harness should photograph the fight,
-	// not a menu.
-	if w.opts.Auto || w.opts.Deterministic {
+	w.frame = 0
+	w.rpDone = false
+	w.desyncs = 0
+	w.lastDesync = ""
+	if w.opts.Record {
+		w.startRecording()
+	}
+	// Auto, capture and bot runs skip the title: a harness should photograph the
+	// fight, not a menu. A replay does not skip it — it plays whatever was
+	// recorded, and that recording started wherever its player did.
+	if w.opts.Auto || w.opts.Deterministic || w.opts.Bot {
 		w.state = statePlay
 	} else {
 		w.state = stateTitle
@@ -279,7 +290,18 @@ func (w *World) resetRun() {
 	w.shake = 0
 	w.banner = ""
 	w.bannerT = 0
-	w.rng = newLCG(w.opts.Seed)
+	// Residue from the last run is the classic desync: emberT decides when the
+	// next cosmetic spark draws from the generator, so leaving it alone makes two
+	// runs of the same seed differ by one random number and everything downstream
+	// of it (this bit the duel report for an hour).
+	w.emberT = 0
+	w.rings = w.rings[:0]
+	w.dark = false
+	for k := range w.held {
+		w.held[k] = false
+	}
+	w.prev = map[string]bool{}
+	w.rng = newLCG(w.seed)
 	if w.state == statePlay {
 		w.say(i18n.T("ember.controls"), 4.0)
 	}
@@ -348,9 +370,9 @@ func (w *World) stepPlayer(dt float64) {
 
 	// Recharge: one charge at a time, so a player who throws everything is out of
 	// light for a while. That is the cost of the double resource.
-	if p.charges < fireCount {
+	if p.charges < w.tu.charges {
 		p.chargeT += dt
-		if p.chargeT >= fireRecharge {
+		if p.chargeT >= w.tu.recharge {
 			p.chargeT = 0
 			p.charges++
 		}
@@ -377,18 +399,18 @@ func (w *World) stepPlayer(dt float64) {
 	if p.dashT > 0 {
 		p.pos = clampArena(add(p.pos, mul(p.face, dashSpeed*dt)))
 	} else if move.X != 0 || move.Y != 0 {
-		p.pos = clampArena(add(p.pos, mul(move, playerSpeed*dt)))
+		p.pos = clampArena(add(p.pos, mul(move, w.tu.speed*dt)))
 	}
 
 	if w.pressed(actDash) && p.dashCD <= 0 {
 		p.dashT = dashTime
-		p.dashCD = dashCool
+		p.dashCD = w.tu.dashCool
 		p.invuln = dashInvuln
 	}
 
 	if w.pressed(actAttack) && p.atkT <= 0 && p.atkWind <= 0 {
-		p.atkWind = atkWindup
-		p.atkT = atkWindup + atkActive
+		p.atkWind = w.tu.windup
+		p.atkT = w.tu.windup + atkActive
 		p.atkHit = false
 		w.slashAt(p.atkT - atkActive)
 	}
@@ -430,7 +452,7 @@ func (w *World) resolveSlash() {
 		if dd > 0.001 && math.Acos(math.Max(-1, math.Min(1, dot))) > atkArc {
 			continue
 		}
-		w.damageMob(m, atkDamage, dir, atkKnock)
+		w.damageMob(m, w.tu.atkDmg, dir, atkKnock)
 		hit = true
 	}
 	if hit {
@@ -451,6 +473,7 @@ func (w *World) damageMob(m *mob, n int, dir core.Vec2, knock float64) {
 			w.state = stateWon
 			w.stateT = 0
 			w.say("灯灭了，你还站着。", 6)
+			w.finishRun("won")
 		}
 		for i := 0; i < 14; i++ {
 			a := w.rng.rangeF(0, math.Pi*2)
@@ -496,7 +519,7 @@ func (w *World) stepFires(dt float64) {
 		}
 		if w.lightAt(m.pos) > 0.35 {
 			m.stun = math.Max(m.stun, 0.10)
-			m.hp -= int(fireBurn * dt * 10)
+			m.hp -= int(w.tu.fireBurn * dt * 10)
 			if m.hp <= 0 && !m.dead {
 				m.dead = true
 				w.kills++
@@ -717,9 +740,11 @@ func (w *World) hurtPlayer(n int, dir core.Vec2) {
 	w.flash = 1
 	if w.p.hp <= 0 {
 		w.p.hp = 0
+		w.deaths++
 		w.state = stateDead
 		w.stateT = 0
 		w.say(i18n.T("ember.dead"), 3)
+		w.finishRun("dead")
 	}
 }
 
@@ -797,10 +822,10 @@ func (w *World) stepWaves() {
 		w.wave = next
 		def := waves[next]
 		w.say(waveTitle(next), 2.6)
-		for i := 0; i < def.bugs; i++ {
+		for i := 0; i < def.bugs+w.tu.extra; i++ {
 			w.spawn(kindBug)
 		}
-		for i := 0; i < def.hounds; i++ {
+		for i := 0; i < def.hounds+w.tu.extra; i++ {
 			w.spawn(kindHound)
 		}
 		for i := 0; i < def.guards; i++ {
@@ -836,11 +861,11 @@ func (w *World) spawn(kind int) {
 	m := &mob{kind: kind, pos: pos}
 	switch kind {
 	case kindBug:
-		m.hp, m.maxHP = 4, 4
+		m.hp, m.maxHP = 4+w.tu.mobHP, 4+w.tu.mobHP
 	case kindHound:
-		m.hp, m.maxHP = 6, 6
+		m.hp, m.maxHP = 6+w.tu.mobHP, 6+w.tu.mobHP
 	case kindGuard:
-		m.hp, m.maxHP = 11, 11
+		m.hp, m.maxHP = 11+w.tu.mobHP, 11+w.tu.mobHP
 	}
 	m.side = 1
 	if len(w.mobs)%2 == 1 {
@@ -897,8 +922,8 @@ func (w *World) spawnBoss() {
 func (w *World) retryWave() {
 	w.state = statePlay
 	w.stateT = 0
-	w.p.hp = playerHP
-	w.p.charges = fireCount
+	w.p.hp = w.tu.hp
+	w.p.charges = w.tu.charges
 	w.p.invuln = 0.8
 	w.fires = w.fires[:0]
 	w.shots = w.shots[:0]
@@ -912,10 +937,10 @@ func (w *World) retryWave() {
 	w.mobs = w.mobs[:0]
 	if w.wave >= 0 && w.wave < len(waves) {
 		def := waves[w.wave]
-		for i := 0; i < def.bugs; i++ {
+		for i := 0; i < def.bugs+w.tu.extra; i++ {
 			w.spawn(kindBug)
 		}
-		for i := 0; i < def.hounds; i++ {
+		for i := 0; i < def.hounds+w.tu.extra; i++ {
 			w.spawn(kindHound)
 		}
 		for i := 0; i < def.guards; i++ {

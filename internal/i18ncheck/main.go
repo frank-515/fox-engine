@@ -148,13 +148,14 @@ func scan(root string) (map[string]bool, error) {
 	return used, err
 }
 
-// isTrans reports whether an expression is T or <something>.T.
+// isTrans reports whether an expression is T, Key, or <something>.T/.Key. Key is
+// the marker for a literal that is translated later, from a table.
 func isTrans(e ast.Expr) bool {
 	switch f := e.(type) {
 	case *ast.Ident:
-		return f.Name == "T"
+		return f.Name == "T" || f.Name == "Key"
 	case *ast.SelectorExpr:
-		return f.Sel.Name == "T"
+		return f.Sel.Name == "T" || f.Sel.Name == "Key"
 	}
 	return false
 }
