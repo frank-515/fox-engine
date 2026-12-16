@@ -84,6 +84,13 @@ type World struct {
 	last   string
 	clicks int
 
+	// chat is the fourth page: a wrapped log, an input field, a long contact list
+	// and a bag grid. The first two are what a dialog needs, the last two are what
+	// a 200-row inventory needs.
+	chat    []chatMsg
+	input   string
+	contact int
+	bagSel  int
 	// pending input edges for the next frame, filled by SetAction.
 	pend ui.Input
 	// pointer is where the host last put the mouse, in logical pixels.
@@ -92,7 +99,7 @@ type World struct {
 	actions []string
 }
 
-var tabNames = []string{"音频", "图像", "按键"}
+var tabNames = []string{"音频", "图像", "按键", "聊天"}
 var resNames = []string{"480x270", "960x540", "1440x810"}
 var langNames = []string{"简体中文", "English", "日本語"}
 
@@ -130,7 +137,9 @@ func NewWorld(opts Options) (*World, error) {
 		themeIdx: 0,
 		tab:      opts.StartTab,
 		modal:    opts.StartModal,
-		actions:  []string{"nav.up", "nav.down", "nav.left", "nav.right", "ui.confirm", "ui.cancel", "tab.next"},
+		actions:  []string{"nav.up", "nav.down", "nav.left", "nav.right", "ui.confirm", "ui.cancel", "tab.next", "chat.send"},
+		chat:     seedChat(),
+		input:    "今晚八点，老地方？",
 	}
 
 	w.theme = ui.ThemeDark()
@@ -161,6 +170,7 @@ func NewWorld(opts Options) (*World, error) {
 // build (re)lays the scene for the current tab and modal state.
 func (w *World) build() {
 	s := ui.NewScene(viewW, viewH, w.scene.Theme, w.scene.Face, w.scene.Line)
+	s.SetFont(w.face)
 	s.Toast = w.scene.Toast
 
 	// Header.
@@ -195,6 +205,8 @@ func (w *World) build() {
 		w.pageVideo(s, body)
 	case 2:
 		w.pageKeys(s, body)
+	case 3:
+		w.pageChat(s, body)
 	}
 
 	// Footer: status + actions.
@@ -404,6 +416,13 @@ func (w *World) rebuild() {
 // headless commands both end up here.
 func (w *World) Apply(in ui.Input) *ui.Node {
 	w.pointer = in.Mouse
+	// Enter in the chat page sends: the field owns typing, the page owns sending,
+	// and the two meet here rather than inside pkg/ui, which knows nothing about
+	// chat.
+	if in.Activate && w.tab == 3 && w.focusedName() == "chat.input" {
+		w.sendChat()
+		in.Activate = false
+	}
 	hit := w.scene.Update(in)
 	if hit != nil {
 		w.clicks++
@@ -437,9 +456,22 @@ func (w *World) SetAction(name string, down bool) error {
 	case "tab.next":
 		w.tab = (w.tab + 1) % len(tabNames)
 		w.rebuild()
+	case "chat.send":
+		if w.tab != 3 {
+			return fmt.Errorf("uilab: chat.send only works on the 聊天 page")
+		}
+		w.sendChat()
 	default:
 		return fmt.Errorf("uilab: unknown action %q", name)
 	}
+	return nil
+}
+
+// UIType feeds text into the focused field on the next step. The window adapter
+// gets the same characters from ebiten.AppendInputChars; a test or an agent gets
+// them from here, and both end up in ui.Input.Typed.
+func (w *World) UIType(s string) error {
+	w.pend.Typed = append(w.pend.Typed, []rune(s)...)
 	return nil
 }
 
@@ -499,6 +531,10 @@ func (w *World) Snapshot() (any, error) {
 		"clicks":  w.clicks,
 		"frame":   w.frames,
 		"focused": w.focusedName(),
+		"msgs":    len(w.chat),
+		"input":   w.input,
+		"contact": w.contact,
+		"bag":     w.bagSel,
 	}, nil
 }
 
@@ -506,6 +542,7 @@ func (w *World) Snapshot() (any, error) {
 func (w *World) Reset() error {
 	w.tab, w.modal = 0, false
 	w.last, w.clicks = "", 0
+	w.chat, w.input, w.contact, w.bagSel = seedChat(), "今晚八点，老地方？", 0, 0
 	w.pend = ui.Input{}
 	w.pointer = image.Point{}
 	w.resetSettings()
@@ -568,6 +605,33 @@ func (w *World) UIClick(x, y float64) (string, error) {
 func (w *World) UIHover(x, y float64) error {
 	w.pointer = image.Pt(int(x), int(y))
 	w.scene.Hover(x, y)
+	return nil
+}
+
+// UIDrag presses, moves through three frames and releases, so the gesture crosses
+// the drag threshold. Two points and no motion frames would read as a click.
+func (w *World) UIDrag(x1, y1, x2, y2 float64) (string, error) {
+	from := image.Pt(int(x1), int(y1))
+	to := image.Pt(int(x2), int(y2))
+	w.Apply(ui.Input{Mouse: from, Pressed: true, Down: true})
+	for i := 1; i <= 3; i++ {
+		w.Apply(ui.Input{Mouse: image.Pt(
+			from.X+(to.X-from.X)*i/4,
+			from.Y+(to.Y-from.Y)*i/4), Down: true})
+	}
+	w.pointer = to
+	hit := w.Apply(ui.Input{Mouse: to, Released: true})
+	if hit == nil {
+		return "", nil
+	}
+	return hit.Name, nil
+}
+
+// UIScroll turns the wheel at a canvas point, one frame. Positive dy scrolls a
+// list down, which is the direction a mouse reports for wheel-away.
+func (w *World) UIScroll(x, y, dy float64) error {
+	w.pointer = image.Pt(int(x), int(y))
+	w.Apply(ui.Input{Mouse: w.pointer, Wheel: dy})
 	return nil
 }
 
@@ -642,4 +706,146 @@ func (w *World) snapshotMap() map[string]any {
 	s, _ := w.Snapshot()
 	m, _ := s.(map[string]any)
 	return m
+}
+
+// ---------------------------------------------------------------------------
+// the fourth page: a chat window
+
+// chatMsg is one line of the log. Sender is drawn in the accent colour, Body in
+// the normal one, and the two wrap as a single paragraph.
+type chatMsg struct {
+	Sender string
+	Body   string
+	Mine   bool
+}
+
+// seedChat is the log the page opens with: short lines, a long one that has to
+// wrap three times, and one with a missing glyph so the tofu path is visible on
+// purpose. A demo that only shows the happy path is a demo that hides the bug.
+func seedChat() []chatMsg {
+	return []chatMsg{
+		{"系统", "欢迎回到狐狸邮箱。这里是一条会自动换行的系统消息。", false},
+		{"臭包", "今晚八点，老地方？我把引擎的 UI 层又改了一版，窗口、列表、槽位都能点了。", false},
+		{"小狐狸", "行。不过先说好，别再动我的 MacBook。", true},
+		{"臭包", "……我只是在 Mac mini 上跑构建。真的。", false},
+		{"系统", "这条消息故意很长，用来验证换行：狐狸在雪地里走了很久，脚下的雪发出细碎的声响，远处的灯一盏一盏亮起来，像是有人在数着什么。", false},
+		{"小狐狸", "这句里有字库缺的字：龘靐齉。它们会画成空心方块，而不是悄悄消失。", true},
+	}
+}
+
+// pageChat lays out the chat page. Every rectangle comes from the layout helpers,
+// not from a hand-written constant: the log takes the space the header and the
+// input row leave, and the two side panels are anchored to the body's right edge.
+func (w *World) pageChat(s *ui.Scene, body image.Rectangle) {
+	pane := body.Inset(6)
+	// The log window is two thirds wide, the side column the rest.
+	split := pane.Min.X + (pane.Dx()*2)/3 - 4
+
+	logBox := image.Rect(pane.Min.X, pane.Min.Y, split, pane.Max.Y)
+	sideBox := image.Rect(split+8, pane.Min.Y, pane.Max.X, pane.Max.Y)
+
+	// Window frames.
+	s.Add(&ui.Node{Kind: ui.Window, Name: "chat.win", Rect: logBox, Text: "狐狸邮箱"})
+	inner := ui.ThemeDark().Inset(logBox).Sub(logBox.Min)
+	// Inside the window: title bar, log, input row. VBox hands out the bands so a
+	// taller input row moves the log's bottom edge instead of overlapping it.
+	flow := ui.VBox(inner.Inset(2), 3)
+	flow.Next(12) // the title bar the chrome draws
+	logArea := flow.Rest()
+	// Reserve the input row at the bottom of what is left.
+	inputH := 18
+	logArea.Max.Y -= inputH + 4
+	row := image.Rect(logArea.Min.X, logArea.Max.Y+4, logArea.Max.X, logArea.Max.Y+4+inputH)
+
+	// The log: one List of wrapped rows, each with a coloured sender.
+	items := make([]string, len(w.chat))
+	spans := make([][]text.Span, len(w.chat))
+	for i, m := range w.chat {
+		items[i] = m.Sender + "：" + m.Body
+		name := w.theme.Accent
+		if m.Mine {
+			name = w.theme.TextDim
+		}
+		spans[i] = []text.Span{
+			text.Styled(m.Sender+"：", name),
+			text.Styled(m.Body, w.theme.Text),
+		}
+	}
+	log := ui.NewList("chat.log", logArea, items, len(items)-1)
+	// Row height is the font's line box plus a gap: the glyphs fill the line box,
+	// so using it raw makes two rows' descenders touch.
+	lineH := w.face.LineHeight() + 4
+	log.Rows = ui.NewRows(items, w.face, float64(logArea.Dx()-16), lineH)
+	log.ItemSpans = spans
+	// Start at the newest message: total height minus the viewport, clamped, is
+	// what "scrolled to the bottom" means for a pixel-scrolled list.
+	if over := log.Rows.Total() - float64(logArea.Dy()); over > 0 {
+		log.Scroll = over
+	}
+	s.AddTo(s.Find("chat.win"), log)
+
+	// Input row: a field that grows to fill the row minus the send button.
+	sendW := 44
+	field := &ui.Node{Kind: ui.Field, Name: "chat.input", Rect: image.Rect(row.Min.X, row.Min.Y, row.Max.X-sendW-4, row.Max.Y),
+		Text: w.input, MaxLen: 60, Hint: "说点什么…",
+		Changed: func(n *ui.Node) { w.input = n.Text }}
+	s.AddTo(s.Find("chat.win"), field)
+	s.AddTo(s.Find("chat.win"), &ui.Node{
+		Kind: ui.Button, Name: "chat.send", Text: "发送",
+		Rect: image.Rect(row.Max.X-sendW, row.Min.Y, row.Max.X, row.Max.Y),
+		Hint: "Enter 也能发送", Press: func(*ui.Node) { w.sendChat() },
+	})
+
+	// Side column: contacts on top (three fifths), bag below. The split is one
+	// number; the two windows and everything inside them follow.
+	splitY := sideBox.Min.Y + sideBox.Dy()*3/5
+	contacts := image.Rect(sideBox.Min.X, sideBox.Min.Y, sideBox.Max.X, splitY-4)
+	bag := image.Rect(sideBox.Min.X, splitY, sideBox.Max.X, sideBox.Max.Y)
+
+	s.Add(&ui.Node{Kind: ui.Window, Name: "chat.contacts", Rect: contacts, Text: "联系人 200"})
+	cw := ui.ThemeDark().Inset(contacts).Sub(contacts.Min)
+	cw.Min.Y += 12
+	cItems := make([]string, 200)
+	for i := range cItems {
+		cItems[i] = fmt.Sprintf("狐狸的朋友 %03d", i+1)
+	}
+	cl := ui.NewList("chat.contacts.list", cw.Inset(2), cItems, w.contact)
+	cl.Changed = func(n *ui.Node) { w.contact = n.Index }
+	s.AddTo(s.Find("chat.contacts"), cl)
+
+	s.Add(&ui.Node{Kind: ui.Window, Name: "chat.bag", Rect: bag, Text: "背包 24×9"})
+	bw := ui.ThemeDark().Inset(bag).Sub(bag.Min)
+	bw.Min.Y += 12
+	grid := &ui.Node{Kind: ui.Grid, Name: "chat.bag.grid", Rect: bw.Inset(2),
+		Cols: 9, CellW: 14, CellH: 14, Count: 24 * 9,
+		Index: w.bagSel,
+		DrawCell: func(dst *ebiten.Image, r image.Rectangle, idx int) {
+			fill := w.theme.PanelRaised
+			if idx == w.bagSel {
+				fill = w.theme.Accent
+			}
+			vector.DrawFilledRect(dst, float32(r.Min.X)+1, float32(r.Min.Y)+1, float32(r.Dx())-2, float32(r.Dy())-2, fill, false)
+			vector.StrokeRect(dst, float32(r.Min.X)+0.5, float32(r.Min.Y)+0.5, float32(r.Dx())-1, float32(r.Dy())-1, 1, w.theme.PanelBorder, false)
+		},
+		PressCell: func(idx int) { w.bagSel = idx; w.last = fmt.Sprintf("背包格 %d", idx+1) },
+	}
+	s.AddTo(s.Find("chat.bag"), grid)
+
+}
+
+// sendChat appends what is in the field (or the seeded text when it is empty) to
+// the log, then rebuilds so the new row is measured and the view jumps to it.
+func (w *World) sendChat() {
+	body := w.input
+	if body == "" {
+		body = "（空消息）"
+	}
+	w.chat = append(w.chat, chatMsg{Sender: "小狐狸", Body: body, Mine: true})
+	if len(w.chat) > 60 {
+		w.chat = w.chat[len(w.chat)-60:]
+	}
+	w.input = ""
+	w.last = "已发送：" + body
+	w.rebuild()
+	w.scene.FocusOn("chat.input")
 }

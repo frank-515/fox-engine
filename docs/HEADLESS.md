@@ -126,6 +126,7 @@ type World interface {
 | `hover` | `x`、`y` | 只移指针不按下 → `hit`（指针下是谁）；也步进一帧，让高亮进画面 |
 | `drag` | `x`、`y`、`x2`、`y2` | 按住 → 移几帧 → 松开；`hit` 是**接住落下**的控件，`hitValue` 是它落下后的值 |
 | `scroll` | `x`、`y`、`dy` | 在该点滚滚轮（`dy` 为正值 = 向下，跟鼠标一致）；`hit` 是滚动后指针下的控件，`hitValue` 是它的新状态 |
+| `type` | `text` | 把**字符本身**送进当前有焦点的输入框（不是键名：中文、emoji 直接打字）；`hit` 是指针下的控件（打字前刚点过那个字段，所以通常是它） |
 | `shot` | `script`、`clip`、`path` | 先跑一段脚本，再抓那一帧；`clip` 裁剪放大，`ran` 报告跑了几步 |
 | `diff` | `path`、`out` | 和磁盘上的 PNG 比：`changed/total/ratio/maxDelta/box`，`out` 写出把差异标红的图 |
 | `frame` | `path` | 写 PNG；路径语义见下 |
@@ -137,11 +138,16 @@ type World interface {
 
 控件不是精灵：它没有世界坐标、没有排序键，它存在的意义是**被点**。把它塞进 `hierarchy` 只会让"这个矩形是
 墙还是按钮"变成猜谜。所以控件有自己的命令和字段（`pkg/headless/ui.go`），世界只要实现可选接口
-`Interactive`（`UINodes` / `UIClick` / `UIHover`）就自动获得这三条命令，实现 `Dragger`（`UIDrag`）与
-`Scroller`（`UIScroll`）再各得一条；没实现的世界**明确报错**
+`Interactive`（`UINodes` / `UIClick` / `UIHover`）就自动获得这三条命令，实现 `Dragger`（`UIDrag`）、
+`Scroller`（`UIScroll`）、`Typer`（`UIType`）再各得一条；没实现的世界**明确报错**
 （"this world has no UI layer"），而不是回一个空列表——空列表会被误读成"这个界面没有控件"。
 
-`drag` 和 `scroll` 各自也算一帧，理由同上：它们都是为了"做完这个手势，看一眼画面"。
+`drag` 和 `scroll` 各自也算一帧，理由同上：它们都是为了"做完这个手势，看一眼画面"。`type` 也是：一帧的
+字符输入才等于用户真的敲了一下。
+
+`type` 送的是**字符串**而不是键名，因为它走的是 `ebiten.AppendInputChars` 那条路——键盘布局、IME、死键、
+Shift 组合都在宿主那一侧解好了，无头侧只负责"这些字符出现了"。要测"按住了某个物理键"属于 `input` 动作层，
+不在这条命令里（见 D-221）。世界实现可选接口 `Typer`（`UIType(s string) error`）就获得这条命令。
 
 ### 树形 dump：`parent` 与 `depth`
 

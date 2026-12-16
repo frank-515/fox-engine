@@ -7,6 +7,8 @@ import (
 	"image/color"
 
 	"github.com/hajimehoshi/ebiten/v2"
+
+	foxtext "github.com/frank-515/fox-engine/pkg/text"
 )
 
 // This file is the engine's own UI layer: plain data, no device access.
@@ -62,6 +64,12 @@ const (
 	Separator Kind = "separator"
 	// Sprite is an image drawn in the UI, for icons and portraits.
 	Sprite Kind = "sprite"
+	// Field is a one-line text input. It edits at the end — append, delete the last
+	// rune — which is what a chat box or a rename dialog needs; moving a caret
+	// inside the text is a later feature, not a silent half of this one.
+	Field Kind = "field"
+	// Grid is a virtual lattice of cells with its own pixel scroll. See Cols.
+	Grid Kind = "grid"
 	// Custom draws itself through OnDraw: a 3D icon, a chart, a minimap, an
 	// animated portrait. It is the escape hatch that keeps every future widget
 	// from needing a new Kind — and the reason the widget layer never has to know
@@ -133,6 +141,26 @@ type Node struct {
 	// Items and Index are an options row, and the rows of a list.
 	Items []string
 	Index int
+	// Wrap makes a label or a list's rows wrap their text to the node's width
+	// instead of running off the edge. With MaxLines = 0 the block takes as many
+	// lines as it needs; a list sizes each row from the measured height (see Rows).
+	Wrap bool
+	// MaxLines caps a wrapped label: 0 means no cap, otherwise the last line ends
+	// with an ellipsis. A list row is never capped by this — its height depends on
+	// it, and a capped row would hide text the scroll bar promised.
+	MaxLines int
+	// Spans is a label's rich text: several runs in one paragraph, each with its own
+	// colour, wrapped as a single block. When set it wins over Text.
+	Spans []foxtext.Span
+	// ItemSpans, when set, gives each list row its own colours: ItemSpans[i] must
+	// spell the same text as Items[i] (it only adds colour, never length), which is
+	// what lets a chat log colour the sender inside a wrapped message.
+	ItemSpans [][]foxtext.Span
+	// Rows, when set on a List, replaces the uniform row height with measured rows:
+	// every item is wrapped to the list's width and each row is as tall as its text.
+	// Such a list scrolls in pixels; leave it nil and the list keeps RowHeight and
+	// scrolls in rows. Built with NewRows.
+	Rows *Rows
 	// Scroll is a list's scroll position in rows. It is state, not layout: the
 	// physics writes it, drawing and picking read it.
 	Scroll float64
@@ -148,6 +176,24 @@ type Node struct {
 	Get  func(*Node) *Item
 	Drop func(dst *Node, it *Item, src *Node) bool
 
+	// Grid fields. A Grid is a virtual grid of cells drawn by a callback: it asks
+	// for the cells that are on screen and nothing else, so a 200-slot bag costs
+	// what a 20-slot one costs. Cells are not nodes: a bag of a thousand items
+	// would otherwise be a thousand nodes to lay out, hit-test and dump.
+	//
+	//	Cols, CellW, CellH describe the lattice, Count how many cells exist.
+	//	Scroll is the pixel offset of the first visible row of cells.
+	Cols  int
+	CellW int
+	CellH int
+	Count int
+	// DrawCell paints cell idx into abs, which is already clipped to the grid.
+	DrawCell func(dst *ebiten.Image, abs image.Rectangle, idx int)
+	// PressCell runs when a cell is clicked or confirmed.
+	PressCell func(idx int)
+
+	// MaxLen caps what a Field accepts, in runes. 0 means no cap.
+	MaxLen int
 	// Src is the image a Sprite draws.
 	Src *ebiten.Image
 	// OnDraw paints a Custom node. The rectangle is absolute, in canvas pixels,
@@ -190,7 +236,7 @@ func (n *Node) Focusable() bool {
 		return false
 	}
 	switch n.Kind {
-	case Button, Toggle, Slider, Options, List:
+	case Button, Toggle, Slider, Options, List, Field:
 		return true
 	case Slot:
 		return n.Get != nil || n.Drop != nil
@@ -226,6 +272,8 @@ func (n *Node) Summary() string {
 		return ""
 	case List:
 		return fmt.Sprintf("%d/%d", n.Index+1, len(n.Items))
+	case Grid:
+		return fmt.Sprintf("%d/%d", n.Index+1, n.Count)
 	case Slot:
 		if it := n.item(); it != nil {
 			if it.Count > 1 {
@@ -338,4 +386,10 @@ type Input struct {
 	// Keyboard edges, one frame each. Named KeyDown and friends because Down above
 	// is the mouse button; Go has one namespace per struct.
 	KeyUp, KeyDown, KeyLeft, KeyRight, Activate bool
+
+	// Typed is the text entered this frame, as runes: IME composition, dead keys and
+	// the keyboard layout are already resolved by the host. Backspace deletes one
+	// rune from the focused field. Both are ignored unless a Field has the focus.
+	Typed     []rune
+	Backspace bool
 }

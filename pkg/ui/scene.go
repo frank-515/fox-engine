@@ -4,6 +4,8 @@ import (
 	"image"
 
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
+
+	foxtext "github.com/frank-515/fox-engine/pkg/text"
 )
 
 // Scene is a tree of nodes plus the input state that gives them life.
@@ -24,6 +26,12 @@ type Scene struct {
 	// Face draws every string, Line is its line height.
 	Face text.Face
 	Line float64
+	// Text, when set, is the same face with the engine's own text layer on top, and
+	// it is what makes wrapping possible: text/v2 shapes a string but does not break
+	// lines. A scene without it still draws — labels just clip at the node edge
+	// instead of wrapping, and a wrapped list falls back to one line per row. Set it
+	// with SetFont.
+	Text *foxtext.Font
 	// Chrome draws the frames around the controls. Nil means DefaultChrome, the
 	// flat pixel skin; a game with its own art passes its own.
 	Chrome Chrome
@@ -73,6 +81,18 @@ func NewScene(width, height int, th Theme, face text.Face, line float64) *Scene 
 		line = 12
 	}
 	return &Scene{Theme: th.Normalize(), Face: face, Line: line, w: width, h: height}
+}
+
+// SetFont gives the scene the wrapping text layer and returns it, so a caller can
+// chain it onto NewScene. The face and the line height follow the font, which
+// keeps the two from drifting apart.
+func (s *Scene) SetFont(f *foxtext.Font) *Scene {
+	s.Text = f
+	if f != nil {
+		s.Face = f.Face()
+		s.Line = f.LineHeight()
+	}
+	return s
 }
 
 // Add appends top-level nodes; later nodes are on top.
@@ -204,12 +224,47 @@ func (s *Scene) live(n *Node) bool {
 	return false
 }
 
+// editFocused applies this frame's typing to the focused field. It is the only
+// place text is inserted, so the rule "typing goes where the focus is" holds for
+// the window, the headless host and a test alike.
+func (s *Scene) editFocused(in Input) {
+	if len(in.Typed) == 0 && !in.Backspace {
+		return
+	}
+	n := s.Focused()
+	if n == nil || n.Kind != Field || n.Disabled {
+		return
+	}
+	before := n.Text
+	if in.Backspace {
+		if r := []rune(n.Text); len(r) > 0 {
+			n.Text = string(r[:len(r)-1])
+		}
+	}
+	if len(in.Typed) > 0 {
+		text := []rune(n.Text)
+		for _, r := range in.Typed {
+			if r < ' ' {
+				continue // control keys are not text
+			}
+			if n.MaxLen > 0 && len(text) >= n.MaxLen {
+				break
+			}
+			text = append(text, r)
+		}
+		n.Text = string(text)
+	}
+	if n.Text != before && n.Changed != nil {
+		n.Changed(n)
+	}
+}
+
 // pickable is the set of kinds a click can land on. Panels and labels are
 // containers and decoration: both are big enough to cover the controls a caller
 // actually means.
 func pickable(n *Node) bool {
 	switch n.Kind {
-	case Button, Toggle, Slider, Options, List, Slot, Window:
+	case Button, Toggle, Slider, Options, List, Grid, Slot, Window, Field:
 		return true
 	case Custom:
 		// Drawing alone is decoration; a Press makes it a control.
@@ -309,6 +364,7 @@ func (s *Scene) Update(in Input) *Node {
 	s.mouse = in.Mouse
 	s.tickToast()
 	s.physics()
+	s.editFocused(in)
 
 	hover := s.Pick(float64(in.Mouse.X), float64(in.Mouse.Y))
 	s.hover = hover
@@ -335,6 +391,11 @@ func (s *Scene) Update(in Input) *Node {
 			case List:
 				hover.pressPt, hover.pressSet = in.Mouse, true
 				hover.pressRow, hover.moved, hover.vel = hover.Scroll, 0, 0
+			case Grid:
+				// A grid is picked by arithmetic on release; pressing only takes
+				// the focus, so a click that turns into a wheel scroll still lands
+				// on the same cell.
+				hover.pressPt, hover.pressSet = in.Mouse, true
 			case Button, Toggle, Options, Slot:
 				s.armed = hover
 			}
@@ -373,7 +434,7 @@ func (s *Scene) Update(in Input) *Node {
 			if dy > dragThreshold || hover.moved > 0 {
 				hover.moved = float64(dy)
 				hover.vel = hover.Scroll
-				hover.Scroll = hover.pressRow + float64(hover.pressPt.Y-in.Mouse.Y)/float64(s.Theme.RowHeight)
+				hover.Scroll = hover.pressRow + float64(hover.pressPt.Y-in.Mouse.Y)*s.dragStep(hover)
 			}
 		}
 	}
@@ -403,6 +464,19 @@ func (s *Scene) Update(in Input) *Node {
 				s.selectRow(hit, in.Mouse)
 				return hit
 			}
+		case hit != nil && hit.Kind == Grid:
+			hit.pressSet = false
+			if idx := s.cellAt(hit, in.Mouse); idx >= 0 {
+				changed := idx != hit.Index
+				hit.Index = idx
+				if hit.PressCell != nil {
+					hit.PressCell(idx)
+				}
+				if changed && hit.Changed != nil {
+					hit.Changed(hit)
+				}
+				return hit
+			}
 		case hit != nil && s.armed == hit:
 			s.activateAt(hit, in.Mouse)
 			s.armed = nil
@@ -419,7 +493,7 @@ func (s *Scene) Update(in Input) *Node {
 		if n := s.listUnder(s.hover); n != nil {
 			// The wheel is exact: it never overscrolls, because a wheel tick is
 			// not a gesture and there is nothing to spring back from.
-			n.Scroll = clampF(n.Scroll+in.Wheel, 0, s.maxScroll(n))
+			n.Scroll = clampF(n.Scroll+in.Wheel*s.wheelStep(n), 0, s.maxScroll(n))
 		}
 	}
 
@@ -473,7 +547,7 @@ func (s *Scene) drop(target *Node) bool {
 // listUnder finds the list a node sits in, or the node itself.
 func (s *Scene) listUnder(n *Node) *Node {
 	for p := n; p != nil; p = p.Parent {
-		if p.Kind == List {
+		if p.Kind == List || p.Kind == Grid {
 			return p
 		}
 	}
@@ -574,7 +648,7 @@ func (s *Scene) tickToast() {
 // the pointer is elsewhere.
 func (s *Scene) physics() {
 	s.Walk(func(n *Node, _ image.Rectangle) {
-		if n.Kind != List {
+		if n.Kind != List && n.Kind != Grid {
 			return
 		}
 		if n.pressSet {

@@ -113,6 +113,10 @@ type Request struct {
 	// X2 and Y2 are the release point for drag, the end of the gesture.
 	X2 float64 `json:"x2,omitempty"`
 	Y2 float64 `json:"y2,omitempty"`
+	// Text is what to type for the type command: a string, not a key name, so
+	// Chinese and emoji arrive as themselves instead of after five round trips
+	// through a key table.
+	Text string `json:"text,omitempty"`
 	// DY is the wheel delta for scroll, in rows: positive scrolls down.
 	DY float64 `json:"dy,omitempty"`
 	// Clip crops and magnifies the written frame (frame, shot). Optional.
@@ -179,7 +183,7 @@ type Reply struct {
 var Commands = []string{
 	"hello", "ping", "step", "input", "press", "hold", "state", "sprites",
 	"hierarchy", "pick", "shot", "diff", "frame", "actions", "reset", "quit",
-	"ui", "click", "hover", "drag", "scroll",
+	"ui", "click", "hover", "drag", "scroll", "type",
 }
 
 // Session owns a world and serves commands against it. It is not safe for
@@ -435,6 +439,14 @@ func (s *Session) handle(req Request) (rep Reply, quit bool) {
 
 	case "scroll":
 		if err := s.uiScroll(req.X, req.Y, req.DY); err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.Hit = s.hoveredWidget()
+		rep.HitValue = s.widgetValue(rep.Hit)
+
+	case "type":
+		if err := s.uiType(req.Text); err != nil {
 			return s.fail(req, err), false
 		}
 		rep.OK = true
@@ -759,6 +771,11 @@ func (s *Session) runScript(script []Request) (int, error) {
 
 		case "scroll":
 			if err := s.uiScroll(op.X, op.Y, op.DY); err != nil {
+				return total, fmt.Errorf("script[%d]: %w", i, err)
+			}
+
+		case "type":
+			if err := s.uiType(op.Text); err != nil {
 				return total, fmt.Errorf("script[%d]: %w", i, err)
 			}
 

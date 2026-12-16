@@ -57,6 +57,10 @@ type startWindows struct {
 	// exhibit, so a parity run can pin down which picture it means.
 	menu    bool
 	exhibit string
+	// tab and modal open the UI demo on the 聊天 page or with a dialog up, so a
+	// screenshot of a page that needs two clicks does not need a scripted run.
+	tab   int
+	modal bool
 }
 
 func main() {
@@ -70,6 +74,8 @@ func main() {
 		theme    = flag.String("theme", "", "enchant demo's opening skin: dark | light | ember")
 		menu     = flag.Bool("menu", false, "open the diorama on its title screen")
 		exhibit  = flag.String("exhibit", "", "diorama: select an exhibit at frame 0 (fox | crate | ember)")
+		uTab     = flag.Int("tab", 0, "uilab: which page to open at frame 0 (0 音频, 1 图像, 2 按键, 3 聊天)")
+		uModal   = flag.Bool("modal", false, "uilab: open the confirm dialog at frame 0")
 		tps      = flag.Int("tps", 60, "Ebiten updates per second; 0 = uncapped (commands are batched either way)")
 		visible  = flag.Bool("visible", false, "show the window, for debugging a headless-only failure")
 		quiet    = flag.Bool("quiet", false, "no per-command log lines on stderr")
@@ -78,6 +84,7 @@ func main() {
 
 	world, err := newWorld(*gameName, *auto, *assetsD, *hud, startWindows{
 		bag: *bag, set: *set, theme: *theme, menu: *menu, exhibit: *exhibit,
+		tab: *uTab, modal: *uModal,
 	})
 	if err != nil {
 		log.Fatalf("headless: %v", err)
@@ -165,6 +172,8 @@ func newWorld(name string, auto bool, assetsDir string, hud bool, start startWin
 		return uilab.NewWorld(uilab.Options{
 			FontPath:      uilabFont,
 			Deterministic: true,
+			StartTab:      start.tab,
+			StartModal:    start.modal,
 		})
 
 	default:

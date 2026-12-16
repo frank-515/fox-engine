@@ -15,7 +15,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"sync/atomic"
 
+	gtfont "github.com/go-text/typesetting/font"
 	"github.com/hajimehoshi/ebiten/v2"
 	etext "github.com/hajimehoshi/ebiten/v2/text/v2"
 )
@@ -41,8 +43,19 @@ type Font struct {
 	Size        float64
 	LineSpacing float64
 
-	face *etext.GoTextFace
+	// id keys the per-font caches (rune advances, wrapped layouts). Two fonts cut
+	// from the same source at the same size are separate entries; that only
+	// wastes a few kilobytes and never returns a wrong width.
+	id int
+
+	face etext.Face
+	// sources are the parsed faces behind face, in priority order. They answer
+	// "does this font have that glyph", which the drawing API cannot.
+	sources []*gtfont.Face
 }
+
+// nextFontID hands out cache keys.
+var nextFontID atomic.Int64
 
 // Face returns the underlying text/v2 face. Widget toolkits (ebitenui) and any
 // code that draws with Ebiten's own text package need this; it keeps the two
@@ -92,8 +105,12 @@ func LoadBytes(data []byte, size float64) (*Font, error) {
 		return nil, fmt.Errorf("text: parse font: %w", err)
 	}
 	face := &etext.GoTextFace{Source: src, Size: size}
+	parsed, perr := gtfont.ParseTTF(bytes.NewReader(data))
 
-	f := &Font{Size: size, face: face}
+	f := &Font{Size: size, id: int(nextFontID.Add(1)), face: face}
+	if perr == nil {
+		f.sources = []*gtfont.Face{parsed}
+	}
 	if m := face.Metrics(); m.HAscent+m.HDescent > 0 {
 		f.LineSpacing = m.HAscent + m.HDescent + m.HLineGap
 	} else {
@@ -149,4 +166,27 @@ func (f *Font) DrawAlign(dst *ebiten.Image, s string, x, y float64, align Align,
 // DrawCentered renders s horizontally centred on cx.
 func (f *Font) DrawCentered(dst *ebiten.Image, s string, cx, y float64, clr color.Color) {
 	f.DrawAlign(dst, s, cx, y, Center, clr)
+}
+
+// DrawBlock draws s wrapped at width with its top-left corner at (x, y) and
+// returns the height it used.
+//
+// Align moves each line inside the block, not the block itself: Center centres
+// every line in [x, x+width], Right puts its right edge at x+width.
+func (f *Font) DrawBlock(dst *ebiten.Image, s string, x, y, width float64, align Align, clr color.Color) float64 {
+	if f == nil || dst == nil || s == "" {
+		return 0
+	}
+	for i, ln := range f.Wrap(s, width) {
+		ly := y + float64(i)*f.LineSpacing
+		switch align {
+		case Center:
+			f.DrawCentered(dst, ln, x+width/2, ly, clr)
+		case Right:
+			f.DrawAlign(dst, ln, x+width, ly, Right, clr)
+		default:
+			f.Draw(dst, ln, x, ly, clr)
+		}
+	}
+	return f.BlockHeight(s, width)
 }

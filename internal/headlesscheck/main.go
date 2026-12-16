@@ -54,6 +54,7 @@ func main() {
 	checkResetRepeated()
 	checkCleanExit()
 	checkUI()
+	checkChat()
 	checkWindows()
 	checkDiorama()
 	if *parity {
@@ -535,6 +536,87 @@ func checkUI() {
 // layer was being built — a scroll that ran past the last row, a drag that moved
 // nothing because the press never reached the slot, a window that let the table
 // behind it be clicked through.
+// checkChat drives the fourth page: it exists because the text layer, the
+// variable-height list, the grid and the text field had no end-to-end proof —
+// unit tests can pass while a click never reaches the field or a wrapped row
+// never measures.
+func checkChat() {
+	h := start("chat", "-game", "uilab", "-tab", "3")
+	defer h.stop()
+
+	st := h.fresh()
+	if !ok("chat: the 聊天 page opens with its history", stateStr(st, "tab") == "聊天" && stateNum(st, "msgs") >= 6,
+		fmt.Sprintf("tab=%q msgs=%v", stateStr(st, "tab"), stateNum(st, "msgs"))) {
+		return
+	}
+
+	ui := h.cmd(headless.Request{Cmd: "ui"})
+	field := findUI(ui.UI, "chat.input")
+	send := findUI(ui.UI, "chat.send")
+	grid := findUI(ui.UI, "chat.bag.grid")
+	log := findUI(ui.UI, "chat.log")
+	if !ok("chat: the log, the field, the send button and the bag grid exist",
+		field != nil && send != nil && grid != nil && log != nil,
+		fmt.Sprintf("field=%v send=%v grid=%v log=%v", field != nil, send != nil, grid != nil, log != nil)) {
+		return
+	}
+
+	// Typing only lands in a focused field, so the click is part of the test.
+	h.cmd(headless.Request{Cmd: "click", X: centerX(field.Rect), Y: centerY(field.Rect)})
+	if st := h.fresh(); !ok("chat: clicking the input focuses it", stateStr(st, "focused") == "chat.input",
+		fmt.Sprintf("focused=%q", stateStr(st, "focused"))) {
+		return
+	}
+	h.cmd(headless.Request{Cmd: "type", Text: "测试"})
+	st = h.fresh()
+	ok("chat: typed characters reach the field", strings.HasSuffix(stateStr(st, "input"), "测试"),
+		fmt.Sprintf("input=%q", stateStr(st, "input")))
+
+	before := stateNum(st, "msgs")
+	h.cmd(headless.Request{Cmd: "click", X: centerX(send.Rect), Y: centerY(send.Rect)})
+	st = h.fresh()
+	ok("chat: sending appends exactly one message", stateNum(st, "msgs") == before+1,
+		fmt.Sprintf("msgs %v -> %v", before, stateNum(st, "msgs")))
+	ok("chat: sending clears the field", stateStr(st, "input") == "",
+		fmt.Sprintf("input=%q", stateStr(st, "input")))
+
+	// The bag is 24x9 of cells in a window that shows far fewer: a click near the
+	// bottom of the visible box must select a cell the cell maths, not a widget
+	// per cell, can find.
+	h.cmd(headless.Request{Cmd: "click", X: centerX(grid.Rect), Y: centerY(grid.Rect)})
+	st = h.fresh()
+	ok("chat: clicking the bag grid selects a cell", stateNum(st, "bag") > 0,
+		fmt.Sprintf("bag index=%v", stateNum(st, "bag")))
+
+	// A 200-row contact list is the case where "draw every row" would show up as
+	// dropped frames. Pixels are the evidence: the visible band must change, and
+	// a click after the scroll must land on a row the scroll moved to.
+	cl := findUI(ui.UI, "chat.contacts.list")
+	if cl == nil {
+		fail("chat: the contact list is missing", "no widget named chat.contacts.list")
+		return
+	}
+	beforeBand := h.band(cl.Rect, 2)
+	h.cmd(headless.Request{Cmd: "scroll", X: centerX(cl.Rect), Y: centerY(cl.Rect), DY: 6})
+	h.cmd(headless.Request{Cmd: "step", N: 24})
+	ok("chat: the 200-row contact list scrolls", h.band(cl.Rect, 2) != beforeBand,
+		"the visible band did not change after six wheel notches")
+	h.cmd(headless.Request{Cmd: "click", X: centerX(cl.Rect), Y: centerY(cl.Rect)})
+	ok("chat: a click after scrolling selects a later contact", stateNum(h.fresh(), "contact") > 1,
+		fmt.Sprintf("contact=%v", stateNum(h.fresh(), "contact")))
+
+	// The log's rows are variable height, so its scroll is in pixels: a notch up
+	// must move the picture by a few pixels, not by a whole row.
+	beforeLog := h.band(log.Rect, 2)
+	h.cmd(headless.Request{Cmd: "scroll", X: centerX(log.Rect), Y: centerY(log.Rect), DY: -2})
+	h.cmd(headless.Request{Cmd: "step", N: 24})
+	ok("chat: the wrapped log scrolls", h.band(log.Rect, 2) != beforeLog,
+		"the log did not move after two wheel notches up")
+
+	shot := h.cmd(headless.Request{Cmd: "shot", Path: filepath.Join(h.dir, "chat.png")})
+	ok("chat: the page captures", shot.OK, shot.Error)
+}
+
 func checkWindows() {
 	h := start("windows", "-game", "enchant", "-bag")
 	defer h.stop()
@@ -864,6 +946,14 @@ func (h *host) stopCode() int {
 func (h *host) digest(n int) string {
 	h.cmd(headless.Request{Cmd: "step", N: n})
 	return h.cmd(headless.Request{Cmd: "frame", Path: filepath.Join(h.dir, "d.png")}).Hash
+}
+
+// band is a hash of the pixels inside an on-screen rectangle, used as "did this
+// area change". A hash is enough: it says nothing about how it changed, which is
+// exactly the claim being tested.
+func (h *host) band(r [4]float64, scale int) string {
+	clip := &headless.Clip{X: int(r[0]), Y: int(r[1]), W: int(r[2]), H: int(r[3]), Scale: scale}
+	return h.cmd(headless.Request{Cmd: "frame", Path: filepath.Join(h.dir, "band.png"), Clip: clip}).Hash
 }
 
 func (h *host) state() string {

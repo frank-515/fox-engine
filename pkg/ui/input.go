@@ -16,6 +16,10 @@ import (
 // the scaling decision with the engine's screen, where it belongs.
 func ReadInput(mouse image.Point) Input {
 	_, wheelY := ebiten.Wheel()
+	var typed []rune
+	for _, r := range ebiten.AppendInputChars(nil) {
+		typed = append(typed, r)
+	}
 	return Input{
 		Mouse:    mouse,
 		Down:     ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft),
@@ -23,11 +27,13 @@ func ReadInput(mouse image.Point) Input {
 		Released: inpututil.IsMouseButtonJustReleased(ebiten.MouseButtonLeft),
 		Wheel:    wheelY,
 
-		KeyUp:    firstPressed(ebiten.KeyArrowUp, ebiten.KeyW),
-		KeyDown:  firstPressed(ebiten.KeyArrowDown, ebiten.KeyS),
-		KeyLeft:  firstPressed(ebiten.KeyArrowLeft, ebiten.KeyA),
-		KeyRight: firstPressed(ebiten.KeyArrowRight, ebiten.KeyD),
-		Activate: firstPressed(ebiten.KeyEnter, ebiten.KeySpace),
+		KeyUp:     firstPressed(ebiten.KeyArrowUp, ebiten.KeyW),
+		KeyDown:   firstPressed(ebiten.KeyArrowDown, ebiten.KeyS),
+		KeyLeft:   firstPressed(ebiten.KeyArrowLeft, ebiten.KeyA),
+		KeyRight:  firstPressed(ebiten.KeyArrowRight, ebiten.KeyD),
+		Activate:  firstPressed(ebiten.KeyEnter, ebiten.KeySpace),
+		Typed:     typed,
+		Backspace: firstPressed(ebiten.KeyBackspace, ebiten.KeyDelete),
 	}
 }
 

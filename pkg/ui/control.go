@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"math"
 
 	"github.com/hajimehoshi/ebiten/v2"
 )
@@ -166,7 +167,59 @@ func (s *Scene) rowAt(n *Node, pt image.Point) int {
 	if pt.Y < n.abs.Min.Y {
 		return -1
 	}
+	if n.Rows != nil {
+		y := float64(pt.Y-n.abs.Min.Y) + n.Scroll
+		if y >= n.Rows.Total() {
+			return -1
+		}
+		return n.Rows.IndexAt(y)
+	}
 	return int(n.Scroll) + (pt.Y-n.abs.Min.Y)/s.Theme.RowHeight
+}
+
+// cellAt is rowAt for a grid: which cell of the lattice the point is over, or -1.
+// It is pure arithmetic on the scroll offset, so a click on cell 4 000 of a
+// 100 000-cell grid costs the same as a click on cell 3.
+func (s *Scene) cellAt(n *Node, pt image.Point) int {
+	if n.Cols <= 0 || n.CellW <= 0 || n.CellH <= 0 || n.Count <= 0 {
+		return -1
+	}
+	x := pt.X - n.abs.Min.X
+	y := pt.Y - n.abs.Min.Y + int(n.Scroll)
+	if x < 0 || y < 0 {
+		return -1
+	}
+	c, r := x/n.CellW, y/n.CellH
+	if c >= n.Cols {
+		return -1
+	}
+	idx := r*n.Cols + c
+	if idx >= n.Count {
+		return -1
+	}
+	return idx
+}
+
+// pixelScroll reports whether n scrolls in pixels instead of in rows: a wrapped
+// list (variable row heights) and a grid both do.
+func (s *Scene) pixelScroll(n *Node) bool {
+	return n.Rows != nil || n.Kind == Grid
+}
+
+// wheelStep is how far one wheel notch moves n, in the units n.Scroll is in.
+func (s *Scene) wheelStep(n *Node) float64 {
+	if s.pixelScroll(n) {
+		return float64(s.Theme.RowHeight)
+	}
+	return 1
+}
+
+// dragStep is how much scroll one dragged pixel is worth, in the same units.
+func (s *Scene) dragStep(n *Node) float64 {
+	if s.pixelScroll(n) {
+		return 1
+	}
+	return 1 / float64(s.Theme.RowHeight)
 }
 
 // visibleRows is how many rows of a list fit inside it, at least one.
@@ -180,6 +233,13 @@ func (s *Scene) visibleRows(n *Node) int {
 
 // maxScroll is the last scroll position that still fills the list.
 func (s *Scene) maxScroll(n *Node) float64 {
+	if n.Rows != nil {
+		return math.Max(0, n.Rows.Total()-float64(n.abs.Dy()))
+	}
+	if n.Kind == Grid {
+		rows := (n.Count + n.Cols - 1) / n.Cols
+		return math.Max(0, float64(rows*n.CellH-n.abs.Dy()))
+	}
 	over := len(n.Items) - s.visibleRows(n)
 	if over < 0 {
 		return 0
@@ -189,6 +249,17 @@ func (s *Scene) maxScroll(n *Node) float64 {
 
 // scrollTo keeps a row inside the window, the way the keyboard should.
 func (s *Scene) scrollTo(n *Node, row int) {
+	if n.Rows != nil {
+		top, h := n.Rows.Top(row), n.Rows.Height(row)
+		if top < n.Scroll {
+			n.Scroll = top
+		}
+		if top+h > n.Scroll+float64(n.abs.Dy()) {
+			n.Scroll = top + h - float64(n.abs.Dy())
+		}
+		n.Scroll = clampF(n.Scroll, 0, s.maxScroll(n))
+		return
+	}
 	rows := s.visibleRows(n)
 	if row < int(n.Scroll) {
 		n.Scroll = float64(row)

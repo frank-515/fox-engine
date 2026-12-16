@@ -169,6 +169,7 @@ baseline: ## Refresh the visual regression baselines from fresh captures
 	FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/platformer FOX_CAPTURE_FRAME=200 $(GO) run $(PLATFORMER)
 	FOX_WIRE=1 FOX_CAPTURE=dist/capture-visreg/crates FOX_CAPTURE_FRAME=240 $(GO) run $(CRATES)
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/uilab FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB)
+	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/uilab-chat FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 3
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-table FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT)
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-light FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag -theme light
@@ -178,11 +179,12 @@ baseline: ## Refresh the visual regression baselines from fresh captures
 	cp dist/capture-visreg/platformer/frame.png docs/img/baselines/platformer.png
 	cp dist/capture-visreg/crates/frame.png docs/img/baselines/crates.png
 	cp dist/capture-visreg/uilab/frame.png docs/img/baselines/uilab.png
+	cp dist/capture-visreg/uilab-chat/frame.png docs/img/baselines/uilab-chat.png
 	cp dist/capture-visreg/enchant/frame.png docs/img/baselines/enchant.png
 	cp dist/capture-visreg/enchant-table/frame.png docs/img/baselines/enchant-table.png
 	cp dist/capture-visreg/enchant-light/frame.png docs/img/baselines/enchant-light.png
 	cp dist/capture-visreg/diorama/frame.png docs/img/baselines/diorama.png
-	@echo "baselines: docs/img/baselines/{topdown,platformer,crates,uilab,enchant,enchant-table,enchant-light,diorama}.png"
+	@echo "baselines: docs/img/baselines/{topdown,platformer,crates,uilab,uilab-chat,enchant,enchant-table,enchant-light,diorama}.png"
 
 .PHONY: visreg
 visreg: ## Compare fresh captures against the committed baselines
@@ -191,6 +193,7 @@ visreg: ## Compare fresh captures against the committed baselines
 	FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/platformer FOX_CAPTURE_FRAME=200 $(GO) run $(PLATFORMER)
 	FOX_WIRE=1 FOX_CAPTURE=dist/capture-visreg/crates FOX_CAPTURE_FRAME=240 $(GO) run $(CRATES)
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/uilab FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB)
+	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/uilab-chat FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 3
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-table FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT)
 	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-light FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag -theme light
@@ -207,6 +210,9 @@ visreg: ## Compare fresh captures against the committed baselines
 	$(GO) run ./internal/visreg -want docs/img/baselines/uilab.png \
 		-got dist/capture-visreg/uilab/frame.png \
 		-out dist/capture-visreg/uilab.diff.png
+	$(GO) run ./internal/visreg -want docs/img/baselines/uilab-chat.png \
+		-got dist/capture-visreg/uilab-chat/frame.png \
+		-out dist/capture-visreg/uilab-chat.diff.png
 	$(GO) run ./internal/visreg -want docs/img/baselines/enchant.png \
 		-got dist/capture-visreg/enchant/frame.png \
 		-out dist/capture-visreg/enchant.diff.png
@@ -226,13 +232,14 @@ shot-menu: ## Render a frame with the pause menu open (UI layer evidence)
 	FOX_MENU=1 FOX_CAPTURE=dist/capture-menu FOX_CAPTURE_FRAME=25 $(GO) run $(EXAMPLE)
 
 .PHONY: shot-ui
-shot-ui: ## Render the UI demo's three pages and its dialog (UI layer evidence)
+shot-ui: ## Render the UI demo's four pages and its dialog (UI layer evidence)
 	rm -rf dist/capture-ui
 	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/audio FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB)
 	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/video FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 1
 	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/keys FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 2
+	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/chat FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 3
 	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/dialog FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 1 -modal
-	@echo "shots: dist/capture-ui/{audio,video,keys,dialog}/frame.png"
+	@echo "shots: dist/capture-ui/{audio,video,keys,chat,dialog}/frame.png"
 
 .PHONY: shot-enchant
 shot-enchant: ## Render the enchant-table demo: table, bag, settings, light skin

@@ -80,6 +80,29 @@ type Scroller interface {
 	UIScroll(x, y, dy float64) error
 }
 
+// Typer is the optional half that types text into whatever has focus. It is the
+// only way to test a text field, a chat box or a search bar: a click cannot put
+// characters in, and synthesising key codes would need a keyboard layout table
+// that the OS owns, not us.
+type Typer interface {
+	UIType(s string) error
+}
+
+func (s *Session) uiType(text string) error {
+	t, ok := s.World.(Typer)
+	if !ok {
+		return fmt.Errorf("this world has no typing support (it does not implement headless.Typer)")
+	}
+	if text == "" {
+		return fmt.Errorf("type needs a non-empty text")
+	}
+	if err := t.UIType(text); err != nil {
+		return err
+	}
+	_, err := s.World.Step(1)
+	return err
+}
+
 // interactive returns the world's UI hook, or an error naming the reason there is
 // none. The error is what an agent reads when it asks a sprite world to click.
 func (s *Session) interactive() (Interactive, error) {

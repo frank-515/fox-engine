@@ -2,20 +2,24 @@
 
 A small, modular 2D game engine for Go, built on [Ebitengine](https://ebitengine.org).
 
-> Status: **phase 15 — simple 3D** (`v0.15.0-3d`). A software rasteriser in
-> `pkg/gfx3d` draws boxes, planes, tapered frustums and OBJ meshes with a
-> perspective camera, a directional light and billboards — and it draws into
-> *any rectangle*, so the same renderer fills the screen in the hall and lives
-> inside a 110×94 turntable in the UI panel (`ui.Custom` + `OnDraw`). Five demos
-> prove "general": a top-down shooter, a side-view platformer, a settings lab, an
-> enchantment table and a 3D fox showcase, built on the same packages with no
-> shared gameplay code. Every one of them is also drivable headlessly, by name
-> and by coordinate, too. Per-item evidence:
+> Status: **phase 16 — UI at usable level** (`v0.16.0-ui2`). The widget layer now
+> has the three things a dialog box, a chat window and a 200-row inventory were
+> blocked on: **text that wraps** (UAX #14 line breaking plus Chinese kinsoku, so
+> `。` never opens a line), **variable-height virtualised lists and grids** (1000
+> rows, only the visible dozen are touched), and a **layout layer** (`Place`,
+> `VBox`/`HBox`, `Theme.Inset`) so pages stop being hand-written `image.Rect`s.
+> Plus a text field and a headless `type` command, so an agent can fill it in.
+> Five demos prove "general": a top-down shooter, a side-view platformer, a
+> settings/chat lab, an enchantment table and a 3D fox showcase, built on the same
+> packages with no shared gameplay code. Every one of them is also drivable
+> headlessly, by name and by coordinate. Per-item evidence:
 > [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
 
 ![The platformer demo: a fox on a sloped ramp with grass caps, parallax hills behind](docs/img/baselines/platformer.png)
 
 ![The 3D showcase: a fox statue on a lit plinth in a hall, with a light panel, an exhibit list and a turntable preview](docs/img/baselines/diorama.png)
+
+![The chat page: a log whose messages wrap and clip, an input row with a send button, a 200-row contact list and a 216-cell bag grid](docs/img/baselines/uilab-chat.png)
 
 ## What this is
 
@@ -110,9 +114,9 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | UI skins as tokens: one `Theme` struct (16 colours + 6 metrics), three presets (dark, light, ember), swap at runtime | done, `ui.Themes()` |
 | Floating windows: draggable by the title bar, raised on press, clipped bodies, close boxes, children follow | done |
 | Item slots: hover, click, drag out, drop in, exchanged on drop — the Minecraft shape | done |
-| Third demo (`examples/uilab`): a settings screen with three pages, a confirmation dialog and live readouts | done, `make run-uilab` |
+| Welcome demo (`examples/uilab`): a settings screen with four pages (audio, image, keys, chat), a confirmation dialog and live readouts | done, `make run-uilab` |
 | Fourth demo (`examples/enchant`): an enchantment table — two slots, three priced options, a scrolled bag, a settings window with live skin swap | done, `make run-enchant` |
-| Widgets over the protocol: `ui` / `click` / `hover` / `drag` / `scroll`, listed by name and tree depth, hit by coordinate | done, `fox_headless_ui` / `_click` / `_hover` / `_drag` / `_scroll` |
+| Widgets over the protocol: `ui` / `click` / `hover` / `drag` / `scroll` / `type`, listed by name and tree depth, hit by coordinate | done, `fox_headless_ui` / `_click` / `_hover` / `_drag` / `_scroll` / `_type` |
 | Tilemaps: Tiled `.tmx` → plain data, culled renderer, flip flags, object layers | done, package + tests (first game use lands with the platformer) |
 | Dependency audit with a written ledger of what is in and what is out | done, [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) |
 | Sprite animation: clip table + player (idempotent `Play`, speed, non-looping end) | done, `pkg/anim` |
@@ -126,7 +130,10 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | Simple 3D: `Box`/`Plane`/`Taper`/OBJ meshes, perspective + orbit camera, directional light, backface cull, near clip, adaptive subdivision, painter sort, texture batching, billboards | done, `pkg/gfx3d` (27 tests) |
 | 3D anywhere a rectangle is: the same `World.Draw(dst, rect, cam)` fills the screen or an 110×94 UI turntable (`ui.Custom` + `OnDraw`) | done |
 | Fifth demo (`examples/diorama`): a fox showcase — hall, lit statue, OBJ crate, ember billboards, light panel, exhibit list with live preview | done, `make run-diorama` |
-| Visual regression: eight baselines compared pixel by pixel, three of them the enchant demo in two skins | done, `make visreg` |
+| Text that wraps: UAX #14 breaks from go-text, Chinese kinsoku (`。` never opens a line, `（` never closes one), a face chain for fallback, and `Has`/`Missing` so a missing glyph is reported rather than hidden | done, `pkg/text` (`Wrap`, `DrawSpans`, `WithFallback`) |
+| Virtualised data: variable-height `Rows` (prefix sums, binary-search hit test, pixel scrolling) and `Grid` (cells are arithmetic, not nodes) — 1000 rows touch at most a dozen | done, `pkg/ui` (`Rows`, `Grid`, `Field`) |
+| Layout helpers instead of hand-written rects: nine anchors + `Place`, `VBox`/`HBox` flows, `Theme.Inset` | done, `pkg/ui/layout.go` |
+| Visual regression: nine baselines compared pixel by pixel, three of them the enchant demo in two skins | done, `make visreg` |
 | Automated playtest: a bot plays 300 frames, thresholds judge the report | done, `make playtest` |
 | `-race` on the whole tree (Xcode SDK + a checkptr exception for the Box2D port) | done, `make race` |
 | Font subsetting: 7.3 MB → 741 KB, `game.pak` 324 KB | done, `make font` |

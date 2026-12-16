@@ -569,3 +569,80 @@ make pak          # dist/game.pak 324 KB
 
 生成物在 `dist/`（`capture-*` 抓帧、`playtest/playtest.json`、`game.pak`），基线在 `docs/img/baselines/`。
 `go build ./...` 会在仓库根留下 `platformer`/`visreg`/`crates` 等同名可执行文件，提交前记得 `rm -f`（`make build` 只输出 `dist/fox-topdown` 一个二进制，其余仍会落在根目录）。
+
+---
+
+## ⑳ 文本、虚拟列表与布局器（`v0.16.0-ui2`）
+
+这一期回答的是三件把"可用水平 UI"卡住的事，外加一个问题："这些是不是该换成第三方组件？"
+
+**问题先答**：文本渲染**已经是**第三方组件——`text/v2` 内部就是 go-text/typesetting + HarfBuzz 移植，
+它做 shaping 不做断行；缺的是 shaping 之外的三件事（断行、字面链、缺字统计），所以升级了本来就在
+`go.sum` 里的 `go-text/typesetting` 并直接调用它的 `segmenter`，没有引入任何新框架。列表虚拟化与布局器
+没有合适的现成组件：ebitenui 的布局绑在它自己的树模型上（v0.14 已经把那个模型删了），引入等于把 UI 层
+再裂成两套（D-212、D-218、D-220 是这三个判断的原文）。`go mod tidy` 顺手清掉了 `ebitenui`/`bbcode`/`x/exp`
+三个"已经不用但还挂在 require 里"的依赖。
+
+### ① 文本换行 + 富文本 + 缺字兜底
+
+做了什么：`pkg/text/wrap.go`（UAX #14 断行 + 中文禁则 + 行宽缓存）、`pkg/text/rich.go`（`Span` 分段上色、
+`DrawSpans` 带行数上限与 `…` 截断）、`pkg/text/chain.go`（`NewMultiFace` 字面链、`Has`/`Missing`）。
+
+证据：
+
+| 断言 | 命令 |
+| --- | --- |
+| 18 条测试全过（中文按字断、拉丁词不切碎、显式 `\n` 必断、超宽 rune 硬断、`width<=0` 关断行、拼回等于原文、`MeasureBlock` 与 `Wrap` 高度一致） | `go test ./pkg/text -v` |
+| **禁则**：`。` 不起行、`（` 不收行、推出的实现不让任何一行超出 `width` | `go test ./pkg/text -run 'Closing|Opening|Kinsoku'` |
+| 缺字可查：`Missing("龘靐齉")` 返回 3 个 rune，`Has` 与 `Missing` 结论一致 | 同上 |
+| 字面链不改变行高（`WithFallback` 后 `LineHeight()` 不变） | 同上 |
+
+看画面：`docs/img/baselines/uilab-chat.png` 里第 5 条消息换了 3 行且 `。` 与 `么` 同行；第 6 条消息的
+`龘靐齉` 画成三个空心方块（故意留的，证明缺字是"可见的 bug 报告"而不是静默消失）。
+
+### ② 列表虚拟化
+
+做了什么：`ui.Rows`（一次测完、高度前缀和、二分命中、`Visible` 可见区间）、`Node.Rows` 让 `List` 变高并
+按像素滚动、`Node.Kind=Grid`（只画可见行、命中靠算术、`DrawCell` 回调）。
+
+证据：
+
+| 断言 | 命令 |
+| --- | --- |
+| **1000 行 / 100 px 视口只访问 ≤ 12 行**（虚拟化的核心承诺） | `go test ./pkg/ui -run RowsVisible` |
+| 变高列表滚轮按像素走、不越界；连滚 200 次 `Scroll` 正好等于 `rows*10-20` | `go test ./pkg/ui -run RowsScrolls` |
+| 变高列表点击命中第 2 行（前缀和 + 二分） | `go test ./pkg/ui -run WrappedListRowClick` |
+| `Grid` 命中 `(25,15) → 6`，滚动 10 px 后同一点变 10，越界点击不改选 | `go test ./pkg/ui -run 'GridPicks|GridScroll'` |
+| 无头：200 行联系人滚 6 格后可见带**像素变化**，再点一下选到更靠后的联系人 | `make headless-check`（`chat:` 条目） |
+
+### ③ 布局器
+
+做了什么：`ui.Anchor` + 九宫预置、`ui.Place`、`ui.VBox`/`HBox` + `Flow.Next/NextSized/Rest`、`Theme.Inset`。
+**没有** `Node.Anchor` 字段（D-220：窗口不 resize，半套约束不如函数）。
+
+证据：`go test ./pkg/ui -run 'Place|Flow|Inset'` 覆盖九宫各角、超宽仍贴右、`gap` 只加在已有元素之后、
+过小的 `Inset` 退化成一个点；`uilab` 的聊天页整页矩形都由 `VBox`/`Rest`/`Theme.Inset` 推出（见源码，
+没有一串常量）。
+
+### ④ 输入框 + 无头 `type` 命令（这一期顺带补的两处缺口）
+
+- `ui.Node.Kind=Field`：聚焦后收 `Typed`/`Backspace`、`MaxLen` 截断、控制字符不入、`Changed` 每帧最多一次
+  （`go test ./pkg/ui -run Field`，4 条）。
+- 无头协议加 `type`（参数是**字符串**，D-221）：`{"cmd":"type","text":"引擎好了吗？"}`。MCP 侧
+  `fox_headless_type`。
+- 修掉的真 bug：`examples/uilab` **从未实现 `UIDrag`/`UIScroll`**，所以对 UI 页的任何拖拽与滚轮都会被无头
+  拒答（"this world has no scroll support"）。这不是新功能缺失，是旧缺口——`enchant` 有、`uilab` 没有。
+  现在两个示例行为一致，且 `checkChat` 用"滚完可见带像素必须变化"堵住回归。
+
+### 复跑
+
+```bash
+export CGO_ENABLED=0
+make check                       # 47 包 / 458 测试函数，包含上面全部断言
+make headless-build && make headless-check   # 102 条，含 12 条 chat
+make visreg                      # 9 张基线（新增 uilab-chat.png）逐像素一致
+CGO_ENABLED=0 go run ./examples/uilab -tab 3   # 用眼睛看：打字、Enter 发送、滚联系人、点背包格
+```
+
+已知边界（写在明面上）：字段无光标移动/选段（D-219）；`Span` 只有颜色（D-216）；网格格子不能单独聚焦
+（D-218）；禁则用"推出"所以某行可能少一个字（D-214）。

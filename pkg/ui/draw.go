@@ -7,6 +7,8 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
+
+	foxtext "github.com/frank-515/fox-engine/pkg/text"
 )
 
 // Draw paints the whole scene onto the logical canvas.
@@ -46,7 +48,7 @@ func (s *Scene) drawNode(dst *ebiten.Image, n *Node, front bool) {
 		s.chrome().Window(dst, s, n, front)
 
 	case Label:
-		s.text(dst, n.Text, n.abs.Min.X, s.textTop(n), s.labelColor(n))
+		s.drawLabel(dst, n)
 
 	case Button:
 		th := s.Theme
@@ -116,6 +118,12 @@ func (s *Scene) drawNode(dst *ebiten.Image, n *Node, front bool) {
 	case List:
 		s.drawList(dst, n)
 
+	case Grid:
+		s.drawGrid(dst, n)
+
+	case Field:
+		s.drawField(dst, n)
+
 	case Slot:
 		s.drawSlot(dst, n)
 
@@ -169,6 +177,10 @@ func (s *Scene) drawNode(dst *ebiten.Image, n *Node, front bool) {
 
 // drawList paints the visible rows, the selection and the scrollbar.
 func (s *Scene) drawList(dst *ebiten.Image, n *Node) {
+	if n.Rows != nil {
+		s.drawWrappedList(dst, n)
+		return
+	}
 	th := s.Theme
 	fillRect(dst, n.abs, th.Panel)
 	strokeRect(dst, n.abs, th.PanelBorder)
@@ -266,4 +278,136 @@ func (s *Scene) textCentered(dst *ebiten.Image, str string, r image.Rectangle, c
 	w, _ := text.Measure(str, s.Face, s.Line)
 	x := r.Min.X + (r.Dx()-int(w))/2
 	s.text(dst, str, x, r.Min.Y+(r.Dy()-int(s.Line))/2, clr)
+}
+
+// drawLabel paints a label, wrapped when asked. A wrapped label grows downward
+// from its rectangle's top: the rectangle is the column it wraps in, and its
+// height is a minimum, not a clip — a label that needed four lines still shows
+// four lines unless MaxLines caps it.
+func (s *Scene) drawLabel(dst *ebiten.Image, n *Node) {
+	clr := s.labelColor(n)
+	if len(n.Spans) > 0 {
+		if s.Text == nil {
+			s.text(dst, foxtext.Plain(n.Spans), n.abs.Min.X, s.textTop(n), clr)
+			return
+		}
+		s.Text.DrawSpans(dst, n.Spans, float64(n.abs.Min.X), float64(n.abs.Min.Y), float64(n.abs.Dx()), foxtext.Left, n.MaxLines)
+		return
+	}
+	if !n.Wrap || s.Text == nil {
+		s.text(dst, n.Text, n.abs.Min.X, s.textTop(n), clr)
+		return
+	}
+	s.Text.DrawBlock(dst, n.Text, float64(n.abs.Min.X), float64(n.abs.Min.Y), float64(n.abs.Dx()), foxtext.Left, clr)
+}
+
+// drawGrid paints the cells of a virtual grid that are on screen. Everything the
+// grid needs is arithmetic: which rows are visible from the scroll offset, which
+// columns from the width. A grid of a hundred thousand cells costs the same as one
+// of twenty, which is the reason it is a Kind and not a thousand Slot children.
+func (s *Scene) drawGrid(dst *ebiten.Image, n *Node) {
+	if n.Cols <= 0 || n.CellW <= 0 || n.CellH <= 0 || n.DrawCell == nil {
+		return
+	}
+	rows := (n.Count + n.Cols - 1) / n.Cols
+	firstRow := int(n.Scroll) / n.CellH
+	lastRow := (int(n.Scroll) + n.abs.Dy()) / n.CellH
+	if lastRow >= rows {
+		lastRow = rows - 1
+	}
+	for r := firstRow; r <= lastRow; r++ {
+		for c := 0; c < n.Cols; c++ {
+			idx := r*n.Cols + c
+			if idx >= n.Count {
+				return
+			}
+			cell := image.Rect(
+				n.abs.Min.X+c*n.CellW,
+				n.abs.Min.Y+r*n.CellH-int(n.Scroll),
+				n.abs.Min.X+(c+1)*n.CellW,
+				n.abs.Min.Y+(r+1)*n.CellH-int(n.Scroll),
+			)
+			if !cell.Overlaps(n.abs) {
+				continue
+			}
+			n.DrawCell(dst, cell, idx)
+		}
+	}
+}
+
+// drawWrappedList paints a list whose rows have their own heights: every item is
+// wrapped to the list width and the row is as tall as its text. Only the rows that
+// intersect the viewport are visited, which is what makes a hundred-message chat
+// log cost the same as a five-message one — the heights were measured once, in
+// NewRows, and the visible range is a binary search.
+func (s *Scene) drawWrappedList(dst *ebiten.Image, n *Node) {
+	th := s.Theme
+	fillRect(dst, n.abs, th.Panel)
+	strokeRect(dst, n.abs, th.PanelBorder)
+
+	clip, ok := dst.SubImage(n.abs.Inset(1)).(*ebiten.Image)
+	if !ok {
+		return
+	}
+	first, last, _ := n.Rows.Visible(n.Scroll, n.Scroll+float64(n.abs.Dy()-2))
+	for i := first; i < last; i++ {
+		if i < 0 || i >= len(n.Items) {
+			continue
+		}
+		top := n.abs.Min.Y + 1 + int(n.Rows.Top(i)-n.Scroll)
+		h := int(n.Rows.Height(i))
+		row := image.Rect(n.abs.Min.X+1, top, n.abs.Max.X-1, top+h)
+		if i%2 == 1 {
+			fillRect(clip, row, th.RowAlt)
+		}
+		clr := th.Text
+		if i == n.Index {
+			fillRect(clip, image.Rect(row.Min.X, row.Min.Y, row.Min.X+2, row.Max.Y), th.Accent)
+			clr = th.Accent
+		}
+		if s.Text != nil && len(n.ItemSpans) > i {
+			s.Text.DrawSpans(clip, n.ItemSpans[i], float64(row.Min.X+6), float64(row.Min.Y+2),
+				float64(row.Dx()-12), foxtext.Left, 0)
+		} else if s.Text != nil {
+			s.Text.DrawBlock(clip, n.Items[i], float64(row.Min.X+6), float64(row.Min.Y+2),
+				float64(row.Dx()-12), foxtext.Left, clr)
+		} else {
+			s.text(clip, n.Items[i], row.Min.X+6, row.Min.Y+2, clr)
+		}
+	}
+
+	if max := s.maxScroll(n); max > 0 {
+		track := image.Rect(n.abs.Max.X-4, n.abs.Min.Y+1, n.abs.Max.X-1, n.abs.Max.Y-1)
+		fillRect(dst, track, th.PanelBorder)
+		h := int(float64(track.Dy()) * float64(n.abs.Dy()) / (n.Rows.Total() + 1))
+		if h < 8 {
+			h = 8
+		}
+		y := track.Min.Y + int(float64(track.Dy()-h)*n.Scroll/max)
+		fillRect(dst, image.Rect(track.Min.X, y, track.Max.X, y+h), th.Accent)
+	}
+}
+
+// drawField paints a text input: frame, text, caret. The caret is a solid block at
+// the end of the text, drawn only while the field has the focus — a caret in every
+// field at once would say nothing about where typing goes.
+func (s *Scene) drawField(dst *ebiten.Image, n *Node) {
+	th := s.Theme
+	fillRect(dst, n.abs, th.Panel)
+	edge := th.PanelBorder
+	if n == s.Focused() {
+		edge = th.Accent
+	}
+	strokeRect(dst, n.abs, edge)
+	x := n.abs.Min.X + 4
+	y := s.textTop(n)
+	s.text(dst, n.Text, x, y, s.labelColor(n))
+	if n == s.Focused() {
+		w, _ := text.Measure(n.Text, s.Face, s.Line)
+		cx := x + int(w)
+		vector.DrawFilledRect(dst, float32(cx)+0.5, float32(n.abs.Min.Y)+3, 1, float32(n.abs.Dy())-6, th.Accent, false)
+	}
+	if n.Text == "" && n.Hint != "" && n != s.Focused() {
+		s.text(dst, n.Hint, x, y, th.TextDim)
+	}
 }

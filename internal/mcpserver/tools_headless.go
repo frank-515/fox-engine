@@ -230,6 +230,19 @@ func (p *headlessProvider) Tools() []*Tool {
 			Handler: s.toolHeadlessScroll,
 		},
 		{
+			Name:  "fox_headless_type",
+			Title: "Type text",
+			Description: "Type a string into whatever has focus — the only way to fill a text field, a chat box " +
+				"or a search bar from outside. Pass the characters themselves, not key names, so Chinese and " +
+				"emoji work. Focus a field with fox_headless_click first; the text is appended at the end of " +
+				"the current value. Backspace is a separate command (fox_headless_press with action ui.backspace " +
+				"if the game maps it), so delete deliberately, not by accident.",
+			Schema: objSchema(map[string]any{
+				"text": strProp("characters to type; non-empty"),
+			}),
+			Handler: s.toolHeadlessType,
+		},
+		{
 			Name:  "fox_headless_shot",
 			Title: "Act, then look",
 			Description: "Run a script of step/press/hold/input, then capture the frame — one call, one timing rule. " +
@@ -1048,6 +1061,28 @@ func (s *Server) toolHeadlessScroll(_ context.Context, args map[string]any) (*ca
 		return textResult("scroll %+.0f at (%.0f, %.0f): %s now %s", dy, x, y, rep.Hit, rep.HitValue), nil
 	}
 	return textResult("scroll %+.0f at (%.0f, %.0f): %s moved", dy, x, y, rep.Hit), nil
+}
+
+func (s *Server) toolHeadlessType(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	text, _ := args["text"].(string)
+	if text == "" {
+		return errorResult("type needs a non-empty text"), nil
+	}
+	rep, err := callWithTimeout(sess, headless.Request{Cmd: "type", Text: text})
+	if err != nil {
+		return s.headlessFailure(sess, "type", err), nil
+	}
+	if !rep.OK {
+		return errorResult("type refused: %s", rep.Error), nil
+	}
+	if rep.Hit != "" {
+		return textResult("typed %q; focus is on %s", text, rep.Hit), nil
+	}
+	return textResult("typed %q", text), nil
 }
 
 func (s *Server) toolHeadlessHover(_ context.Context, args map[string]any) (*callResult, error) {

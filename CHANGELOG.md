@@ -4,6 +4,45 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.16.0-ui2] - 2026-12-16
+
+第十六期：**让 UI 到"可用"水平**。三件被对话/背包场景卡住的事——文本换行与富文本、列表虚拟化、布局器——
+都在原有包上加，没有新包；外加一个输入框和一个无头 `type` 命令。验收见 `docs/ACCEPTANCE.md` 第 ⑳ 节。
+
+### Added
+- `pkg/text`（换行）：`(*Font).Wrap(s, width)` 走 **UAX #14**（`go-text/typesetting` 的 `segmenter`）+
+  **中文禁则**（`。，」` 不起行、`（「` 不收行；用"推出前一个字"实现，保证不超宽）、`MeasureBlock`/
+  `BlockHeight`、runewidth 全局缓存（键 `{fontID, rune}`）。
+- `pkg/text`（富文本）：`Span{Text,Color}`、`Styled`、`Plain`、`DrawSpans(dst, spans, x, y, width, align, maxLines)`
+  （超行补 `…`）、`MeasureSpans`、`SpanLines`、行布局缓存。
+- `pkg/text`（字面链与缺字）：`Chain(fonts...)`（`text/v2.NewMultiFace`，保留首字面尺寸）、
+  `(*Font).WithFallback`、`Has(r)`、`Missing(s) []rune`、`ErrNoFace`。缺字**照画 `.notdef`**，不静默替换。
+- `pkg/ui`（变高列表）：`Rows`（一次测量 + 高度前缀和 + 二分命中 + `Visible`）、`Node.Rows` 让 `List` 变高并按
+  **像素**滚动，`Node.ItemSpans` 每行多色。
+- `pkg/ui`（虚拟网格）：`Kind=Grid` + `Cols/CellW/CellH/Count/DrawCell/PressCell`，只画可见行、命中靠算术。
+- `pkg/ui`（输入框）：`Kind=Field` + `MaxLen`/`Hint`，`Input.Typed`/`Backspace`，`Scene.editFocused`；
+  `Changed` 每帧最多一次。
+- `pkg/ui`（布局）：`Anchor{H,V,DX,DY}` + 九宫预置、`Place`、`Theme.Inset`、`Flow`/`VBox`/`HBox`
+  + `Next`/`NextSized`/`Rest`/`Cursor`。
+- 无头协议第 22 个命令 **`type`**（`Request.Text`，字符串而非键名）+ 可选接口 `headless.Typer`；
+  MCP 工具 `fox_headless_type`。
+- `cmd/fox-headless`：`-tab`/`-modal`，让 UI 页的第 4 页与弹窗可以直接开局。
+- `examples/uilab` 第 4 个页签「聊天」：变高日志（多色发送者、长消息换行、故意混三个缺字）、输入框 + 发送
+  （Enter 亦发）、200 行联系人、216 格背包；整页由 `VBox`/`Rest`/`Theme.Inset` 推出。
+- `internal/headlesscheck`：`checkChat()` 12 条 + `host.band()`（区域像素哈希），总数 91 → **102**。
+- `Makefile`：`shot-ui` 增加聊天页；`baseline`/`visreg` 纳入 `uilab-chat`。
+- 基线 `docs/img/baselines/uilab-chat.png`（第 9 张）。
+
+### Fixed
+- `examples/uilab` **从来没有实现 `UIDrag`/`UIScroll`**：对 UI 页的任何拖动、滚轮都会被无头拒绝
+  （`enchant` 有、`uilab` 没有）。补齐，并用"滚完可见带像素必须变化"的断言堵住回归。
+- `go.mod`：`go mod tidy` 清掉 v0.14 之后就不再 import 的 `ebitenui`、`frustra/bbcode`、`golang.org/x/exp`；
+  `go-text/typesetting`、`box2d-go` 由 indirect 升为 direct。
+
+### Changed
+- 文档：`DECISIONS` 第十九节（D-212…D-223）、`SUBSYSTEMS` 第十一节、`STATUS`（版本/能力/数字/缺口/候选 G）、
+  `ACCEPTANCE` 第 ⑳ 节、`HEADLESS.md`（`type` 与 `-tab`）。
+
 ## [v0.15.0-3d] - 2026-12-16
 
 第十五期：**简单 3D**。一个软件光栅器（`pkg/gfx3d`）+ 一个能把任意绘制挂进布局树的节点（`ui.Custom`），

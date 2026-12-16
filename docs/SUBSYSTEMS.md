@@ -506,3 +506,108 @@ box.Press = func(*ui.Node) { spin += 0.4 }   // Custom 本身不可拾取，想�
 左侧灯光面板（两个滑块 + 两个开关）、右侧展品面板（三行列表 + 转台预览 + 选中名）、顶栏两个 3D 图标、
 底部一行统计；拖空白处转相机、滚轮缩放、Esc 回标题、Enter 进展厅，中间有一层黑场过场。
 无头侧 15 条断言（`internal/headlesscheck` 的 `checkDiorama`），与窗口逐字节相同。
+
+## 十一、文本、虚拟列表与布局器（`v0.16.0-ui2`）
+
+这一节是"做对话框 / 聊天框 / 200 行背包"真正卡住的三件事。三件都在原有包上加，没有新包、没有新框架。
+
+### 文本层（`pkg/text`）
+
+`text/v2` 负责 shaping（把字符串变成字形序列），**不负责断行**——那是调用方的事。所以"这句话在这个宽度里
+怎么折"以前得游戏自己写。现在 `pkg/text` 补上三件周边能力：
+
+| 文件 | 管什么 |
+| --- | --- |
+| `wrap.go` | `Wrap(s, width) []string`（UAX #14 断行机会 + 禁则）、`MeasureBlock`、`BlockHeight`、`runeWidth`（全局 advance 缓存，键是 `{fontID, rune}`） |
+| `rich.go` | `Span{Text,Color}`、`Styled`/`Plain`、`DrawSpans(dst, spans, x, y, width, align, maxLines)`（超出行数补 `…`）、`MeasureSpans`、`SpanLines`、行布局缓存 |
+| `chain.go` | `Chain(fonts...)`（字面链，缺字去下一个字面找）、`(*Font).WithFallback`、`Has(r)`、`Missing(s)` |
+
+```go
+face, _ := text.LoadFile("font.ttf", 12)
+emoji, _ := text.LoadFile("emoji.ttf", 12)
+face = face.WithFallback(emoji)          // 主字面没有的字去 emoji 里找
+
+lines := face.Wrap("狐狸在雪地里走了很久，脚下的雪发出细碎的声响。", 180)
+for i, ln := range lines { face.Draw(dst, ln, 8, float64(i)*14, color.White) }
+
+// 名字一个颜色、正文一个颜色，宽度 180，最多 4 行，超了补省略号
+face.DrawSpans(dst, []text.Span{
+    text.Styled("臭包：", gold),
+    text.Styled("今晚八点，老地方？", white),
+}, 8, 20, 180, text.AlignLeft, 4)
+
+if miss := face.Missing("龘靐齉"); len(miss) > 0 {
+    log.Printf("这些东西会画成空心方块: %v", miss)   // 0x9F98 0x9F90 0x9F49
+}
+```
+
+三条语义：
+
+- **不超宽**：`Wrap` 返回的每一行都不比 `width` 宽，`width <= 0` 时只按 `\n` 切。禁则处理用"把前一个字
+  一起推到下一行"实现（D-214），所以宁可少一个字，也不让标点挂在行外被裁掉。
+- **不发明字形**：字库里没有的字照画 `.notdef`（空心方块），`Has`/`Missing` 让你能统计和断言（D-215）。
+  能被看见的缺失是 bug 报告，被悄悄换成空格的缺失是谜案。
+- **行高一致**：`Chain` 保留第一个字面的 `Size`/`LineSpacing`，否则多字面混排会让行高随字变化（两个字面
+  尺寸不同就等于每行都换一次行距）。
+
+### 变高列表与网格（`pkg/ui`）
+
+| API | 用途 |
+| --- | --- |
+| `ui.NewRows(items, font, width, line)` | 一次测完所有行的折行数与高度，存前缀和；`Total()`/`Top(i)`/`Height(i)`/`IndexAt(y)`（二分）/`Visible(y0,y1)` |
+| `Node.Kind = ui.List` + `Node.Rows` | 变高列表：滚动按**像素**走（滚轮一格 = `RowHeight` 而不是一行），斑马纹/选中/滚动条照旧 |
+| `Node.Kind = ui.Grid` + `Cols/CellW/CellH/Count/DrawCell/PressCell` | 虚拟网格：只画可见行，命中靠算术。200 格背包不是 200 个节点（D-218） |
+| `Node.Kind = ui.Field` + `MaxLen`/`Hint` | 单行输入：聚焦后收 `Input.Typed`/`Backspace`，`Changed` 每帧最多一次 |
+
+```go
+rows := ui.NewRows(msgs, face, 260, face.LineHeight()+4)   // 行高 = 行盒 + 间隙
+log := ui.NewList("chat.log", area, msgs, len(msgs)-1)
+log.Rows = rows                       // 有 Rows 就是变高列表
+log.ItemSpans = spans                 // 每行的彩色片段
+log.Scroll = rows.Total() - float64(area.Dy())   // 滚到底
+
+bag := &ui.Node{Kind: ui.Grid, Name: "bag", Rect: r, Cols: 9, CellW: 14, CellH: 14, Count: 216}
+bag.DrawCell = func(dst *ebiten.Image, cell image.Rectangle, idx int) { /* 自己画 */ }
+bag.PressCell = func(idx int) { selectItem(idx) }
+
+name := &ui.Node{Kind: ui.Field, Name: "chat.input", Rect: r, MaxLen: 60, Hint: "说点什么…"}
+name.Changed = func(n *ui.Node) { w.input = n.Text }
+```
+
+三条语义：
+
+- **只画可见的**：`Rows.Visible` 给出可见区间的首行/末行/像素偏移，`drawWrappedList` 只遍历这几行；
+  `drawGrid` 从 `Scroll` 与 `CellH` 算可见行。1000 行 / 100 px 视口只访问 ≤ 12 行（有测试守着）。
+- **滚动单位跟着模型走**：`Rows != nil` 或 `Grid` 用像素，普通列表用行。同一个滚轮、同一段惯性代码，
+  四条分支收在 `pixelScroll`/`wheelStep`/`dragStep`/`maxScroll` 四个小函数里。
+- **字段是"末尾追加"**（D-219）：`Input.Typed` 追加到结尾，`Backspace` 删一个 rune，`MaxLen` 截断，
+  控制字符（`< ' '`）不入；未聚焦时一律忽略。
+
+### 布局器（`pkg/ui/layout.go`）
+
+| API | 用途 |
+| --- | --- |
+| `ui.Anchor{H,V,DX,DY}` + `TopLeft … BottomRight` 九宫 | 九种预置锚点，`DX`/`DY` 是相对该锚点的偏移 |
+| `ui.Place(area, anchor, w, h) image.Rectangle` | 在 `area` 里按锚点摆一个 `w×h` 的块（超宽时仍贴右，不偷偷居中） |
+| `ui.VBox/HBox(area, gap)` + `Next/NextSized/Rest/Cursor` | 行流：按顺序切带宽/带高，`gap` 只加在已有元素之后 |
+| `Theme.Inset(area)` | 面板内边距（主题度量），过小退化为一个点而不是负矩形 |
+
+```go
+body := image.Rect(8, 52, 472, 212)
+flow := ui.VBox(body.Inset(6), 3)
+flow.Next(12)                     // 标题栏
+left := flow.Rest()               // 剩下的全给左边
+hint := ui.Place(body, ui.BottomCenter, body.Dx()-40, 14)   // 底部居中一条
+```
+
+语义：**没有 `Node.Anchor` 字段**（D-220）。锚点是函数，不是节点的属性：节点本来就相对父节点定位，
+窗口也不会 resize，再加一层约束只会得到半套 flexbox。
+
+### 第四个页签（`examples/uilab -tab 3`）
+
+一页聊天：左侧"狐狸邮箱"窗口里是变高日志（发送者金色、自己灰、长消息换三行、故意混了三个缺字），
+底部输入框 + 发送按钮（Enter 也发）；右上 200 行联系人（虚拟化，滚轮按行），右下 216 格背包
+（虚拟网格，点击选格）。整页的矩形都来自 `VBox`/`Rest`/`Theme.Inset`，没有一串手写坐标。
+
+无头侧 12 条断言（`checkChat`）：开页即有历史、控件齐全、点输入框拿到焦点、打字进字段、发送只加一条、
+发送清空字段、点格子选中、200 行列表滚得动（像素证据）、滚动后点击选到后面的联系人、日志滚得动、能抓帧。
