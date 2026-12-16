@@ -62,6 +62,11 @@ const (
 	Separator Kind = "separator"
 	// Sprite is an image drawn in the UI, for icons and portraits.
 	Sprite Kind = "sprite"
+	// Custom draws itself through OnDraw: a 3D icon, a chart, a minimap, an
+	// animated portrait. It is the escape hatch that keeps every future widget
+	// from needing a new Kind — and the reason the widget layer never has to know
+	// what a mesh is.
+	Custom Kind = "custom"
 )
 
 // Item is the thing a Slot holds and a drag carries. Colour is what the demo
@@ -145,6 +150,17 @@ type Node struct {
 
 	// Src is the image a Sprite draws.
 	Src *ebiten.Image
+	// OnDraw paints a Custom node. The rectangle is absolute, in canvas pixels,
+	// and the node is already clipped to it, so a 3D viewport can be handed
+	// straight to a renderer:
+	//
+	//	n.OnDraw = func(dst *ebiten.Image, r image.Rectangle) {
+	//		world.Draw(dst, r, gfx3d.Orbit(target, yaw, pitch, dist))
+	//	}
+	//
+	// Set Press as well and the node also takes clicks, which is what a
+	// clickable 3D icon or a rotating preview needs.
+	OnDraw func(dst *ebiten.Image, abs image.Rectangle)
 
 	// Parent is set by Scene.Add and Node.Add; a top-level node has none.
 	Parent *Node
@@ -178,6 +194,9 @@ func (n *Node) Focusable() bool {
 		return true
 	case Slot:
 		return n.Get != nil || n.Drop != nil
+	case Custom:
+		// A decoration is not focusable; a clickable 3D icon is.
+		return n.Press != nil
 	}
 	return false
 }

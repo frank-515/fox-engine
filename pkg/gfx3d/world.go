@@ -1,0 +1,185 @@
+package gfx3d
+
+import (
+	"image/color"
+
+	"github.com/hajimehoshi/ebiten/v2"
+)
+
+// DefaultAmbient is the floor of the shading ramp: the darkest a face facing
+// away from the light can get. Pure black would flatten a cube's silhouette
+// against a dark background, and a little ambient keeps every edge readable.
+const DefaultAmbient = 0.3
+
+// Material is how a surface looks: one texture, one tint, two switches.
+//
+// There is no shader, no normal map and no specular term. A texture and a
+// Lambert term is what a 480x270 canvas can show, and leaving the rest out is
+// what keeps this layer auditable.
+type Material struct {
+	// Texture is sampled with nearest filtering and repeating coordinates, so a
+	// ground plane can tile it. Pass a standalone image, not a slice of an atlas:
+	// wrapping would sample the neighbour.
+	//
+	// Nil means solid colour, drawn from a 1x1 white texture.
+	Texture *ebiten.Image
+	// Color tints the texture. Zero means white.
+	Color color.RGBA
+	// Unlit skips the light entirely, for a UI icon that must keep its colours.
+	Unlit bool
+	// DoubleSided draws and lights both faces, for an open box or a leaf.
+	DoubleSided bool
+}
+
+// tintColor resolves the tint with its default.
+func (m Material) tintColor() color.RGBA {
+	c := m.Color
+	if c.R == 0 && c.G == 0 && c.B == 0 {
+		c.R, c.G, c.B = 255, 255, 255
+	}
+	if c.A == 0 {
+		c.A = 255
+	}
+	return c
+}
+
+// Object is one mesh placed in the world.
+//
+// It is a plain struct with no parent and no children: a scene of a few dozen
+// props is a list, and a list is what the headless protocol can dump and what a
+// save file can hold.
+type Object struct {
+	// Name is the stable identifier an agent or a test uses to mean this prop.
+	Name string
+	Mesh *Mesh
+	Mat  Material
+	Pos  Vec3
+	// Rot is yaw about +Y, then pitch about +X, then roll about +Z, in radians.
+	// Spinning a prop is Rot.X alone, which is why that axis comes first.
+	Rot Vec3
+	// Scale is a multiplier per axis; a zero component means 1.
+	Scale Vec3
+	// Spin is added to Rot.X every second by Tick, in radians. Zero is still.
+	Spin float64
+
+	// Billboard makes the object a quad that always faces the camera. Scale.X and
+	// Scale.Y are then its width and height in world units and Mesh is ignored.
+	Billboard bool
+	// Hidden keeps the object out of the frame without removing it.
+	Hidden bool
+}
+
+// Model returns the object's model matrix.
+func (o *Object) Model() Mat4 { return TRS(o.Pos, o.Rot, o.Scale) }
+
+// World is a flat list of objects plus the lighting.
+//
+// Draw keeps its scratch buffers here: a frame allocates nothing once the
+// buffers have grown, which is the difference between 60 fps and a garbage
+// collection every other second on the 300-entity budget.
+type World struct {
+	Objects []*Object
+	// Light points from the surface towards the light. Zero means a key light
+	// from above, right and slightly in front.
+	Light Vec3
+	// Ambient is the floor of the shading ramp, 0..1. Zero means DefaultAmbient.
+	Ambient float64
+
+	tris  []tri
+	verts []ebiten.Vertex
+	idx   []uint16
+}
+
+// New returns a world with the default light.
+func New() *World {
+	return &World{Light: V3(0.45, -1, 0.4)}
+}
+
+// lightDir resolves the light direction.
+func (w *World) lightDir() Vec3 {
+	l := w.Light
+	if l.IsZero() {
+		l = V3(0.45, -1, 0.4)
+	}
+	return l.Normalize()
+}
+
+// ambient resolves the ambient term.
+func (w *World) ambient() float64 {
+	if w.Ambient <= 0 {
+		return DefaultAmbient
+	}
+	if w.Ambient > 1 {
+		return 1
+	}
+	return w.Ambient
+}
+
+// Add appends an object and returns it, so a world can be built in one
+// expression.
+func (w *World) Add(o *Object) *Object {
+	if o == nil {
+		return nil
+	}
+	w.Objects = append(w.Objects, o)
+	return o
+}
+
+// Get finds an object by name.
+func (w *World) Get(name string) *Object {
+	for _, o := range w.Objects {
+		if o != nil && o.Name == name {
+			return o
+		}
+	}
+	return nil
+}
+
+// Remove drops an object by name and reports whether it was there.
+func (w *World) Remove(name string) bool {
+	for i, o := range w.Objects {
+		if o != nil && o.Name == name {
+			w.Objects = append(w.Objects[:i], w.Objects[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// Clear empties the world but keeps the light and the scratch buffers.
+func (w *World) Clear() { w.Objects = w.Objects[:0] }
+
+// Count returns how many objects the world holds, hidden ones included.
+func (w *World) Count() int { return len(w.Objects) }
+
+// AddBillboard adds a camera-facing quad: an ember, a tree, a name tag.
+func (w *World) AddBillboard(name string, tex *ebiten.Image, pos Vec3, size Vec2, mat Material) *Object {
+	mat.Texture = tex
+	mat.DoubleSided = true
+	return w.Add(&Object{
+		Name:      name,
+		Mat:       mat,
+		Pos:       pos,
+		Scale:     V3(size.X, size.Y, 1),
+		Billboard: true,
+	})
+}
+
+// Tick advances the world's own animation: the spin of each prop. Everything
+// else is the game's business.
+func (w *World) Tick(dt float64) {
+	for _, o := range w.Objects {
+		if o != nil && o.Spin != 0 {
+			o.Rot.X += o.Spin * dt
+		}
+	}
+}
+
+// SetSpin changes an object's spin rate, in radians per second.
+func (w *World) SetSpin(name string, rad float64) bool {
+	if o := w.Get(name); o != nil {
+		o.Spin = rad
+		return true
+	}
+	return false
+}

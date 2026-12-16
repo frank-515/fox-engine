@@ -1,0 +1,215 @@
+package gfx3d
+
+import (
+	"math"
+	"testing"
+)
+
+// near returns the projection of p to normalised device coordinates.
+func ndc(t *testing.T, m Mat4, p Vec3) (x, y, z float64, ok bool) {
+	t.Helper()
+	c := m.MulPoint(p)
+	if math.Abs(c.W) < 1e-12 {
+		return 0, 0, 0, false
+	}
+	return c.X / c.W, c.Y / c.W, c.Z / c.W, true
+}
+
+func TestPerspectiveMapsNearAndFarToTheCube(t *testing.T) {
+	m := Perspective(DefaultFOV, 16.0/9.0, 1, 100)
+	if _, _, z, ok := ndc(t, m, V3(0, 0, -1)); !ok || math.Abs(z+1) > 1e-9 {
+		t.Fatalf("near plane should map to z=-1, got %v %v", z, ok)
+	}
+	if _, _, z, ok := ndc(t, m, V3(0, 0, -100)); !ok || math.Abs(z-1) > 1e-9 {
+		t.Fatalf("far plane should map to z=+1, got %v %v", z, ok)
+	}
+	// A point on the edge of the vertical cone lands exactly on the top or the
+	// bottom edge. Which sign it gets depends on the view-space axis, where y
+	// still points down: LookAt is what turns that into "up on screen".
+	half := math.Tan(DefaultFOV/2) * 5
+	_, y, _, ok := ndc(t, m, V3(0, -half, -5))
+	if !ok || math.Abs(math.Abs(y)-1) > 1e-9 {
+		t.Fatalf("edge of the cone should map to y=+-1, got %v", y)
+	}
+}
+
+func TestPerspectiveAspectWidensTheSides(t *testing.T) {
+	wide := Perspective(DefaultFOV, 2, 0.1, 100)
+	tall := Perspective(DefaultFOV, 1, 0.1, 100)
+	half := math.Tan(DefaultFOV/2) * 5
+	xw, _, _, _ := ndc(t, wide, V3(half, 0, -5))
+	xt, _, _, _ := ndc(t, tall, V3(half, 0, -5))
+	if !(xt > xw) {
+		t.Fatalf("a narrower aspect must push the same x further out: wide %v tall %v", xw, xt)
+	}
+}
+
+func TestLookAtPutsTheTargetInFront(t *testing.T) {
+	eye := V3(0, 5, -10)
+	target := V3(0, 0, 0)
+	v := LookAt(eye, target, V3(0, -1, 0))
+	c := v.MulPoint(target)
+	if math.Abs(c.X) > 1e-9 || math.Abs(c.Y) > 1e-9 {
+		t.Fatalf("target should land on the view axis, got (%v, %v)", c.X, c.Y)
+	}
+	dist := eye.Sub(target).Len()
+	if math.Abs(c.Z+dist) > 1e-9 {
+		t.Fatalf("target should be %v in front, got z=%v", dist, c.Z)
+	}
+}
+
+func TestLookAtUpIsUp(t *testing.T) {
+	// A point higher in the world (smaller y) must project above the target.
+	v := LookAt(V3(0, 0, -10), V3(0, 0, 0), V3(0, -1, 0))
+	high := v.MulPoint(V3(0, -2, 0))
+	low := v.MulPoint(V3(0, 2, 0))
+	if !(high.Y > low.Y) {
+		t.Fatalf("up should have a larger view y: high %v low %v", high.Y, low.Y)
+	}
+}
+
+func TestTRSAppliesScaleThenRotationThenTranslation(t *testing.T) {
+	m := TRS(V3(1, 2, 3), V3(math.Pi/2, 0, 0), V3(2, 2, 2))
+	// A unit +X point, doubled, then yawed 90 degrees about +Y, lands on -Z.
+	p := m.MulPoint(V3(1, 0, 0))
+	if math.Abs(p.X-1) > 1e-9 || math.Abs(p.Z-1) > 1e-9 {
+		t.Fatalf("expected (1, 2, 1), got (%v, %v, %v)", p.X, p.Y, p.Z)
+	}
+}
+
+func TestCubeFacesPointOutward(t *testing.T) {
+	m := Cube(2)
+	if m.TriCount() != 12 {
+		t.Fatalf("a cube is 12 triangles, got %d", m.TriCount())
+	}
+	for i := 0; i < m.TriCount(); i++ {
+		n := m.FaceNormal(i)
+		a := m.Positions[m.Indices[i*3]]
+		b := m.Positions[m.Indices[i*3+1]]
+		c := m.Positions[m.Indices[i*3+2]]
+		centre := a.Add(b).Add(c).Scale(1.0 / 3.0)
+		if n.Dot(centre) <= 0 {
+			t.Fatalf("triangle %d faces inward: normal %v at %v", i, n, centre)
+		}
+	}
+}
+
+func TestPlaneFacesUpAndTiles(t *testing.T) {
+	m := Plane(10, 10, 4, 2)
+	if m.TriCount() != 8 {
+		t.Fatalf("a 2x2-segment plane is 8 triangles, got %d", m.TriCount())
+	}
+	for i := 0; i < m.TriCount(); i++ {
+		if n := m.FaceNormal(i); math.Abs(n.Y+1) > 1e-9 {
+			t.Fatalf("triangle %d should face up (0,-1,0), got %v", i, n)
+		}
+	}
+	// The far corner carries the tiling factor, which is what makes a texture
+	// repeat instead of stretching.
+	maxU := 0.0
+	for _, uv := range m.UVs {
+		maxU = math.Max(maxU, uv.X)
+	}
+	if math.Abs(maxU-4) > 1e-9 {
+		t.Fatalf("expected uv to reach the tile count 4, got %v", maxU)
+	}
+}
+
+func TestQuadFacesTheCamera(t *testing.T) {
+	m := Quad(4, 2)
+	if m.TriCount() != 2 {
+		t.Fatalf("a quad is 2 triangles, got %d", m.TriCount())
+	}
+	for i := 0; i < m.TriCount(); i++ {
+		if n := m.FaceNormal(i); math.Abs(n.Z+1) > 1e-9 {
+			t.Fatalf("triangle %d should face -Z, got %v", i, n)
+		}
+	}
+}
+
+func TestOrbitKeepsDistanceAndRaisesTheEye(t *testing.T) {
+	target := V3(1, 0, 2)
+	cam := Orbit(target, 0.7, 0.4, 9)
+	if d := cam.Pos.Sub(target).Len(); math.Abs(d-9) > 1e-9 {
+		t.Fatalf("orbit radius should stay 9, got %v", d)
+	}
+	if !(cam.Pos.Y < target.Y) {
+		t.Fatalf("a positive pitch must put the eye above the target, got y=%v", cam.Pos.Y)
+	}
+	level := Orbit(target, 0, 0, 9)
+	if math.Abs(level.Pos.Y-target.Y) > 1e-9 {
+		t.Fatalf("pitch 0 should be level, got y=%v", level.Pos.Y)
+	}
+}
+
+func TestClipNearKeepsTheVisiblePart(t *testing.T) {
+	// One vertex in front of the near plane, two behind it: the visible sliver is
+	// a triangle of three vertices, because each crossing edge contributes one.
+	in := [3]viewVert{
+		{p: V3(0, 0, -5), uv: V2(0, 0)},
+		{p: V3(0, 1, 1), uv: V2(0, 1)},
+		{p: V3(0, -1, 1), uv: V2(1, 0)},
+	}
+	out := clipNear(&in, 0.5)
+	if len(out) != 3 {
+		t.Fatalf("expected 3 vertices after clipping, got %d", len(out))
+	}
+	// Two vertices in front and one behind is the case that becomes a quad: the
+	// fan then needs two triangles instead of one.
+	quadIn := [3]viewVert{
+		{p: V3(-1, 0, -5)}, {p: V3(1, 0, -5)}, {p: V3(0, 1, 2)},
+	}
+	if got := clipNear(&quadIn, 0.5); len(got) != 4 {
+		t.Fatalf("expected 4 vertices for the straddling case, got %d", len(got))
+	}
+	for _, v := range out {
+		if -v.p.Z < 0.5-1e-9 {
+			t.Fatalf("vertex %v is behind the near plane", v.p)
+		}
+	}
+	// Entirely behind: nothing survives.
+	behind := [3]viewVert{
+		{p: V3(0, 0, 1)}, {p: V3(1, 0, 1)}, {p: V3(0, 1, 1)},
+	}
+	if got := clipNear(&behind, 0.5); len(got) != 0 {
+		t.Fatalf("a triangle behind the camera should vanish, got %d vertices", len(got))
+	}
+	// Entirely in front: untouched.
+	front := [3]viewVert{
+		{p: V3(0, 0, -4)}, {p: V3(1, 0, -4)}, {p: V3(0, 1, -4)},
+	}
+	if got := clipNear(&front, 0.5); len(got) != 3 {
+		t.Fatalf("a visible triangle should keep three vertices, got %d", len(got))
+	}
+}
+
+func TestUVSpreadSkipsFlatTriangles(t *testing.T) {
+	if got := uvSpread(V2(0.5, 0.5), V2(0.5, 0.5), V2(0.5, 0.5)); got != 0 {
+		t.Fatalf("a solid triangle has no spread, got %v", got)
+	}
+	if got := uvSpread(V2(0, 0), V2(1, 0), V2(0, 1)); math.Abs(got-1) > 1e-9 {
+		t.Fatalf("a textured triangle spans 1, got %v", got)
+	}
+}
+
+func TestMeshAppendKeepsIndicesAligned(t *testing.T) {
+	m := Cube(1)
+	before := len(m.Positions)
+	m.Append(Cube(1))
+	if len(m.Indices) != 36*2 {
+		t.Fatalf("two cubes are 24 triangles, got %d indices", len(m.Indices))
+	}
+	for _, i := range m.Indices[36:] {
+		if int(i) < before {
+			t.Fatalf("appended index %d points into the first mesh", i)
+		}
+	}
+}
+
+func TestBakedMovesPositions(t *testing.T) {
+	m := Cube(2).Baked(Translate(5, 0, 0))
+	min, max := m.Bounds()
+	if math.Abs(min.X-4) > 1e-9 || math.Abs(max.X-6) > 1e-9 {
+		t.Fatalf("baked cube should sit at x=5, got %v..%v", min.X, max.X)
+	}
+}

@@ -136,6 +136,12 @@ func (s *Scene) activateAt(n *Node, pt image.Point) {
 		if n.Press != nil {
 			n.Press(n)
 		}
+	case Custom:
+		// A custom widget that wants clicks gets the same treatment as a button.
+		// Drawing stays the node's own business either way.
+		if n.Press != nil {
+			n.Press(n)
+		}
 	}
 }
 

@@ -133,6 +133,11 @@ func (s *Scene) drawNode(dst *ebiten.Image, n *Node, front bool) {
 		y := n.abs.Min.Y + n.abs.Dy()/2
 		vector.StrokeLine(dst, float32(n.abs.Min.X), float32(y), float32(n.abs.Max.X), float32(y), 1, s.Theme.PanelBorder, false)
 
+	case Custom:
+		if n.OnDraw != nil {
+			n.OnDraw(dst, n.abs)
+		}
+
 	case Sprite:
 		if n.Src != nil {
 			op := &ebiten.DrawImageOptions{}

@@ -211,6 +211,9 @@ func pickable(n *Node) bool {
 	switch n.Kind {
 	case Button, Toggle, Slider, Options, List, Slot, Window:
 		return true
+	case Custom:
+		// Drawing alone is decoration; a Press makes it a control.
+		return n.Press != nil
 	}
 	return false
 }
