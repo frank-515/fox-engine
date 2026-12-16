@@ -4,6 +4,18 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第二十八期：**玩家设置**。`pkg/settings`：窗口模式/分辨率/垂直同步/主音量/主题/语言，读旧文件会升级、
+不可信的值会被修好并逐条报告、写入是临时文件 + rename。10 个测试，不需要显示器。
+
+### Added
+- `pkg/settings`（新包，不依赖 ebiten）：`Default`/`Validate`/`Parse`/`Load`/`Save`/`DefaultPath`/`Keys`、
+  `Apply(Window)` 接口；旧布局（无 `version`）自动升级；更新版本的文件返回 `ErrNewerVersion`。
+- `internal/demohost`：`LoadSettings` / `ApplySettings`（唯一的 ebiten adapter；确定性抓帧下忽略设置）。
+- `cmd/fox` 选单与 `cmd/fox-arena` 启动时应用玩家设置。
+
+### Fixed
+- `docs/STATUS.md` 里那条"638 个函数 / 61 包"的实测数字落后了七八期，改成 696 / 67，并纳入 `doccheck` 之外的自觉维护。
+
 第二十七期：**能开发网络游戏的那层**。`pkg/netgame`：60 Hz 逻辑时钟、四字节输入编码、参考世界
 （定长快照 + 1/256 精度校验和）、每帧门面 `Match`、房间码大厅 `Room`/`Client`、N 人星形中继。
 8 个测试，含"三人真 socket 互相听见且同一个 tick 哈希一致"。示例仍然全部单机，这一期只给底座。

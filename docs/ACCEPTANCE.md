@@ -1357,3 +1357,46 @@ guest 1: 180 ticks, hash 8705c7b1eaf2941e
 
 两行哈希相同，是同一句话：两个进程在 tick 180 上处于同一个世界。窗口关掉时若还挂着 desync，
 进程以非 0 退出并打印它——脚本能抓到，人不会漏看。
+
+## ㉜ P27：玩家设置（`pkg/settings`）
+
+这是"打磨到商业水准"的第一块：不是加功能，是把一个每个游戏都有、但没人愿意在引擎里写第二遍的东西
+做成可信的——读旧文件、修不可信的值、写回去不把文件写坏。
+
+### 它保证什么
+
+- `Default()` 能直接过 `Validate()`（零修复），并且 `Apply` 到一个假窗口时给出的正是默认值。
+- 五个字段被改坏（mode/width/height/volume/theme/locale）时各自被修好，且**每个修复都有一条 note**，不是修了不说。
+- 尺寸夹进 640×360..7680×4320 且取偶（1281 → 1280）；音量 NaN → 1；未知主题原样留下。
+- 旧布局（`fullscreen`/`width`/`height`/`volume`/`muted`/`theme`，无 `version`）升级成功并如实报告；
+  `version` 比本 build 高的文件返回 `ErrNewerVersion`；`""`/`{`/`[1,2,3]`/`"x"` 都被拒。
+- 保存 → 读回逐字段相等；目录不存在会自动建；写完不留 `.settings-*` 临时文件。
+- `Keys()` 与实际写入的 JSON 键**完全一致**（设置页照着它画，两边不许漂）。
+
+### 它不保证什么
+
+- 还没有设置界面：改设置目前靠手改 `~/Library/Application Support/fox-engine/settings.json`。
+- 设置只接到了两个入口（`fox menu` 与 `fox-arena`）；`go run ./examples/<demo>` 直跑仍用自己的尺寸。
+- 主题名、语言码只是存下来，没有做回退与切换逻辑（那是 UI 层的事）。
+- 不改系统音量、不改显示器分辨率、不支持多显示器选择。
+
+### 复跑
+
+```sh
+cd /Users/frank515/Desktop/fox-engine
+export CGO_ENABLED=0
+go test ./pkg/settings -count=1 -v     # 10 个测试
+cat "$HOME/Library/Application Support/fox-engine/settings.json"   # 真机上长什么样
+```
+
+对着输出看三件事：
+
+1. `TestDefaultPassesValidation`：默认值零修复——一个要修自己的默认值，等于每次启动都在改用户的文件。
+2. `TestParseLegacyFileUpgrades`：`{"fullscreen":true,"width":1281,...}` 读成 fullscreen + 1280×720，并且 note 里写着升级过。
+3. `TestSaveLoadRoundTrips`：保存的文件读回来逐字段相等，目录里没有残留临时文件。
+
+### 被自己的测试抓到
+
+| 现象 | 真因 | 修法 |
+| --- | --- | --- |
+| 测试要求"五个字段各有一条 note"，实际只有四条 | 空 `theme`/`locale` 被默默改成了默认值，没有报告：修了不说，等于让玩家怀疑自己的文件 | `Validate` 补上这两条 note，测试保持严格（D-316） |

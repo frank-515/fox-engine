@@ -25,6 +25,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 
+	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/lockstep"
 	"github.com/frank-515/fox-engine/pkg/netgame"
 )
@@ -100,6 +101,7 @@ func main() {
 
 	ebiten.SetWindowSize(960, 540)
 	ebiten.SetWindowTitle("fox-arena — " + role)
+	demohost.ApplySettings(demohost.LoadSettings())
 	if err := ebiten.RunGame(&game{match: match, role: role}); err != nil {
 		log.Fatal(err)
 	}

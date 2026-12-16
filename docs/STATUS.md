@@ -59,8 +59,8 @@
 
 ## 二、代码地图
 
-**66 个包**（36 个 `pkg` + 14 个 `internal` + 5 个 `cmd` + 11 个示例包），约 58.8k 行 Go（含测试），
-**686 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck）全绿。
+**67 个包**（37 个 `pkg` + 14 个 `internal` + 5 个 `cmd` + 11 个示例包），约 59.4k 行 Go（含测试），
+**696 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -70,6 +70,7 @@
 | `camera` | 正交 + 等距 + 自由旋转相机（跟随/缩放/边界/震屏/像素对齐） | core |
 | `anim` / `scene` / `save` | 帧动画（含事件帧）+ 混合器、关卡切换编排、存档（版本 + 迁移） | image / 无 / 标准库 |
 | `vm` | 关卡脚本字节码 VM：编译、燃料、反汇编、trace | 标准库 |
+| `settings` | 玩家设置：窗口模式/分辨率/垂直同步/音量/主题/语言；旧文件升级、坏值修复并报告、原子写入 | 标准库 |
 | `lockstep` / `netgame` | 命令型 lockstep（预测/回滚/校验和）+ 游戏面向层（时钟、四字节输入、参考世界、`Match`、房间码大厅、N 人星形中继） | 标准库（`netgame` 另需 `lockstep`） |
 | `script` / `trigger` / `dialogue` | 关卡脚本（条件 + 动作 + 时间线）、触发器（矩形 zone/once/条件）、对话图（打字机/条件选项/变量替换）；**三个都只依赖 `script.Env`，互不 import** | 标准库（`dialogue` 另需 `script`） |
 | `parallax` | 多层视差背景 | core、ebiten |
@@ -128,7 +129,7 @@
 | playtest | 300 帧 = 535 单位 / 34 发 / 6 破坏 / 13 伤害 / 209 实体 / 49.5 fps | `make playtest` |
 | 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧、UI 页第 20 帧、附魔台第 20 帧（背包开着）、陈列室第 20 帧（木箱展品）同样相同 | `make headless-check`（**155 条全过**） |
 | 无头吞吐 | `step 600` ≈ 数十毫秒（命令排空，不等 60 次 tick） | `fox_headless_step` 实测 180 帧 6.1 ms |
-| 测试 | 638 个函数 + 5 基准，`make check` 全绿，61 包 | `go test ./...` |
+| 测试 | 696 个函数 + 5 基准，`make check` 全绿，67 包 | `go test ./...` |
 | 数据竞争 | `make race` 31 包全 ok（无 DATA RACE） | `make race` |
 
 ## 四、AI 原生开发桥

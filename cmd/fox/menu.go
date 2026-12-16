@@ -186,6 +186,10 @@ func runMenu() error {
 	g := &menuGame{model: model, theme: ui.ThemeDark(), small: small, big: big}
 	ebiten.SetWindowTitle("Fox Engine — demos")
 	ebiten.SetWindowSize(menuW, menuH)
+	// The picker is the first window a player sees, so the player's preferences
+	// apply here: fullscreen already at the menu is what a console does, and it is
+	// the one place where applying them costs nothing (no baseline is captured).
+	demohost.ApplySettings(demohost.LoadSettings())
 	if err := ebiten.RunGame(g); err != nil && !errors.Is(err, ebiten.Termination) {
 		return err
 	}
