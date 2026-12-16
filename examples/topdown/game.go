@@ -1,7 +1,10 @@
 package main
 
 import (
+	"fmt"
+	"image"
 	"image/color"
+	"log"
 	"math"
 	"math/rand"
 	"os"
@@ -10,6 +13,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/vector"
 	"github.com/yohamta/donburi"
 
+	"github.com/frank515/fox-engine/pkg/assets"
 	"github.com/frank515/fox-engine/pkg/camera"
 	"github.com/frank515/fox-engine/pkg/core"
 	"github.com/frank515/fox-engine/pkg/debugdraw"
@@ -36,32 +40,39 @@ const (
 	bulletSize  = 4.0
 	bulletSpeed = 240.0
 	bulletLife  = 1.6 // seconds before a stray shot is recycled
+
+	// pollInterval is how often the hot reload checks mtimes. Four times a second
+	// costs one stat per asset, which is invisible next to a frame, and it reacts
+	// faster than a human can alt-tab back after saving a png.
+	pollInterval = 0.25
 )
 
-var (
-	colGround = color.RGBA{R: 26, G: 24, B: 34, A: 255}
-	colGrid   = color.RGBA{R: 36, G: 33, B: 46, A: 255}
-	colFur    = color.RGBA{R: 226, G: 126, B: 58, A: 255}
-	colFurLow = color.RGBA{R: 150, G: 74, B: 30, A: 255}
-	colCream  = color.RGBA{R: 248, G: 226, B: 188, A: 255}
-	colDark   = color.RGBA{R: 52, G: 32, B: 24, A: 255}
-	colCrate  = color.RGBA{R: 138, G: 92, B: 46, A: 255}
-	colCrateH = color.RGBA{R: 168, G: 118, B: 64, A: 255}
-	colCrateL = color.RGBA{R: 92, G: 58, B: 28, A: 255}
-	colMoss   = color.RGBA{R: 38, G: 58, B: 44, A: 255}
-	colBullet = color.RGBA{R: 255, G: 226, B: 130, A: 255}
-	colWire   = color.RGBA{R: 80, G: 220, B: 160, A: 170}
-	colShot   = color.RGBA{R: 120, G: 170, B: 255, A: 140}
+// Asset paths live in one place: they are the manifest's keys, and a typo here is
+// the failure the loader reports by name.
+const (
+	assetFox   = "images/fox.png"
+	assetSheet = "atlas/actors.png"
+	assetAtlas = "atlas/actors.json"
+	assetFont  = "fonts/fusion-pixel-12px.ttf"
+	assetScene = "level"
 )
 
 // Actions are names, not keys: the same gameplay code runs on a keyboard, a pad
 // or anything else that feeds the input map.
 const (
-	actUp    input.Action = "move.up"
-	actDown  input.Action = "move.down"
-	actLeft  input.Action = "move.left"
-	actRight input.Action = "move.right"
-	actFire  input.Action = "fire"
+	actUp     input.Action = "move.up"
+	actDown   input.Action = "move.down"
+	actLeft   input.Action = "move.left"
+	actRight  input.Action = "move.right"
+	actFire   input.Action = "fire"
+	actReload input.Action = "assets.reload"
+)
+
+var (
+	colGround = color.RGBA{R: 26, G: 24, B: 34, A: 255}
+	colGrid   = color.RGBA{R: 36, G: 33, B: 46, A: 255}
+	colWire   = color.RGBA{R: 80, G: 220, B: 160, A: 170}
+	colShot   = color.RGBA{R: 120, G: 170, B: 255, A: 140}
 )
 
 // HitWall is published once per fixed step in which the fox is pushed against
@@ -69,17 +80,18 @@ const (
 // still delivers across modules now that physics is the one raising the alarm.
 type HitWall struct{ Side string }
 
-// HitCrate is published when a bullet destroys a crate, so the HUD and the
-// scene dump can prove the contact loop actually ran.
+// HitCrate is published when a bullet destroys a crate, so the HUD and the scene
+// dump can prove the contact loop actually ran.
 type HitCrate struct{ Name string }
 
 // Sprite is the demo's view of an image. The engine renderer knows nothing about
 // it: components live in the game, which is what keeps the ECS generic.
 type Sprite struct {
 	Image  *ebiten.Image
-	Origin core.Vec2 // pivot inside the image; zero means top-left
-	Layer  int       // -1 ground decals, 0 entities
-	Feet   float64   // distance from the top edge to the depth-sorting line
+	Src    image.Rectangle // frame inside the sheet; zero means the whole image
+	Origin core.Vec2       // pivot inside the frame; zero means its top-left
+	Layer  int             // -1 ground decals, 0 entities
+	Feet   float64         // distance from the top edge to the depth-sorting line
 }
 
 // Collider links an entity to its physics body.
@@ -103,20 +115,32 @@ var (
 
 // game owns the world, the bodies and the art. It only talks to the engine
 // through the module interfaces, and reaches the renderer, camera, wireframe
-// drawer and input map through fields the constructor received: explicit
-// dependencies, no globals.
+// drawer, input map and asset loader through fields the constructor received:
+// explicit dependencies, no globals.
 type game struct {
 	cam *camera.Camera
 	rd  *render.Renderer
 	dd  *debugdraw.Drawer
 	in  *input.Map
+	as  *assets.Loader
 
 	world *ecs.World
 	space *physics.Space
 
 	player *donburi.Entry
 
-	foxImg, crateImg, mossImg, bulletImg *ebiten.Image
+	// Textures live as long as the game does. A hot reload writes new pixels into
+	// the same *ebiten.Image, so these pointers stay valid across a reload and no
+	// entity has to be rebuilt.
+	foxImg *ebiten.Image
+	sheet  *ebiten.Image
+
+	// Frames inside the sheet, re-read when the atlas file changes.
+	crateSrc, mossSrc, bulletSrc image.Rectangle
+
+	hotReload bool
+	pollAcc   float64
+	lastPoll  string // last asset change, for the HUD
 
 	facing   core.Vec2 // last non-zero movement direction, for shooting
 	alpha    float64   // render interpolation factor, set in Update
@@ -124,7 +148,7 @@ type game struct {
 	lastHit  string
 	cratesN  int // live crates, kept as a counter so the HUD needs no walk
 	bulletsN int
-	shots    int // bullets that hit a crate
+	shots    int // crates destroyed by bullets
 	contacts int // pairs reported by the last physics step
 	seeded   bool
 
@@ -137,22 +161,31 @@ type game struct {
 	injectFire bool
 }
 
-func newGame(cam *camera.Camera, rd *render.Renderer, dd *debugdraw.Drawer, in *input.Map) *game {
+func newGame(cam *camera.Camera, rd *render.Renderer, dd *debugdraw.Drawer, in *input.Map, as *assets.Loader) *game {
 	// FOX_AUTO=run walks and shoots, FOX_AUTO=walk only walks. Two modes, because
 	// a frame that proves "the wall stops the fox" cannot also be a frame where
 	// bullets have already cleared the path.
 	mode := os.Getenv("FOX_AUTO")
-	return &game{cam: cam, rd: rd, dd: dd, in: in, auto: mode != "", autoFire: mode == "run"}
+	return &game{
+		cam: cam, rd: rd, dd: dd, in: in, as: as,
+		auto: mode != "", autoFire: mode == "run",
+	}
 }
 
 func (g *game) Name() string  { return "game.world" }
 func (g *game) Priority() int { return 10 }
 
 func (g *game) Init(c *engine.Ctx) error {
-	g.foxImg = newFoxImage()
-	g.crateImg = newCrateImage()
-	g.mossImg = newMossImage()
-	g.bulletImg = newBulletImage()
+	var err error
+	if g.foxImg, err = texture(g.as, assetFox); err != nil {
+		return err
+	}
+	if g.sheet, err = texture(g.as, assetSheet); err != nil {
+		return err
+	}
+	if err := g.refreshFrames(); err != nil {
+		return err
+	}
 
 	g.world = ecs.New()
 	g.space = physics.NewSpace()
@@ -174,10 +207,9 @@ func (g *game) Init(c *engine.Ctx) error {
 
 	// Two showcase crates: one just below the fox and one just above it. The
 	// first must draw in front, the second behind, which is the depth sorting
-	// rule made visible in a single screenshot.
-	// They sit one body-width to the right of the spawn point, not on top of it:
-	// a crate inside the fox would push it out on the first step and look like a
-	// physics bug.
+	// rule made visible in a single screenshot. They sit one body-width to the
+	// right of the spawn point, not on top of it: a crate inside the fox would
+	// push it out on the first step and look like a physics bug.
 	g.spawnCrate(core.V(worldW/2+24, worldH/2+8))
 	g.spawnCrate(core.V(worldW/2+24, worldH/2-18))
 
@@ -203,11 +235,54 @@ func (g *game) Init(c *engine.Ctx) error {
 	return nil
 }
 
-// FixedUpdate owns gameplay: input, movement, shooting and the physics step,
-// all on the fixed clock so behaviour does not change with the frame rate.
+// texture unwraps a loaded asset to the concrete Ebiten image the renderer takes.
+func texture(as *assets.Loader, path string) (*ebiten.Image, error) {
+	tex, err := as.Image(path)
+	if err != nil {
+		return nil, err
+	}
+	img, ok := tex.Native().(*ebiten.Image)
+	if !ok {
+		return nil, fmt.Errorf("asset %s is not an ebiten image", path)
+	}
+	return img, nil
+}
+
+// refreshFrames re-reads the atlas frame table. It runs at startup and again
+// whenever the atlas file is reloaded, so an editor can re-pack frames without a
+// restart.
+func (g *game) refreshFrames() error {
+	a, err := g.as.Atlas(assetAtlas)
+	if err != nil {
+		return err
+	}
+	get := func(name string) (image.Rectangle, error) {
+		f, ok := a.Frame(name)
+		if !ok {
+			return image.Rectangle{}, fmt.Errorf("%s has no frame %q", assetAtlas, name)
+		}
+		return f.R(), nil
+	}
+	if g.crateSrc, err = get("crate"); err != nil {
+		return err
+	}
+	if g.mossSrc, err = get("moss"); err != nil {
+		return err
+	}
+	if g.bulletSrc, err = get("bullet"); err != nil {
+		return err
+	}
+	return nil
+}
+
+// FixedUpdate owns gameplay: input, movement, shooting and the physics step, all
+// on the fixed clock so behaviour does not change with the frame rate.
 func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 	if !g.seeded {
 		return
+	}
+	if g.in.JustPressed(actReload) {
+		g.reloadAll()
 	}
 	donburi.Get[Prev](g.player, CTPrev).Vec2 = g.playerPos()
 
@@ -215,11 +290,9 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 	// to whatever keys are bound to the four action names.
 	v := g.in.Vector(actUp, actDown, actLeft, actRight)
 	if g.auto {
-		// Walk right along a zig-zag and shoot every 12 steps: enough to hit a
-		// crate within the first second, which is what a capture frame needs.
-		g.ticks++
-		// Straight right into the showcase crate first, so a capture at frame 70
+		// Walk right into the showcase crate first, so a capture at frame 70
 		// shows the fox stopped against a wall, then a slow zig-zag.
+		g.ticks++
 		v = core.V(1, math.Sin(float64(g.ticks)/9)*0.35)
 		if g.autoFire && g.ticks%12 == 0 {
 			g.injectFire = true
@@ -254,8 +327,8 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 	g.world.Flush()
 }
 
-// Update advances the camera only. Variable-rate work, as promised by the
-// three-phase loop.
+// Update advances the camera and polls the asset files. Variable-rate work, as
+// promised by the three-phase loop.
 func (g *game) Update(c *engine.Ctx) {
 	if !g.seeded {
 		return
@@ -263,6 +336,46 @@ func (g *game) Update(c *engine.Ctx) {
 	g.alpha = c.Clock.Alpha
 	g.cam.Target = g.drawPos().Add(core.V(foxSize/2, foxSize/2))
 	g.cam.Update(c.Clock.DeltaTime)
+
+	if !g.hotReload {
+		return
+	}
+	g.pollAcc += c.Clock.DeltaTime
+	if g.pollAcc < pollInterval {
+		return
+	}
+	g.pollAcc = 0
+	for _, ch := range g.as.Poll() {
+		g.applyChange(ch)
+	}
+}
+
+// reloadAll is the F5 path: re-read the manifest and every loaded asset, whether
+// or not its mtime moved. After a git checkout mtimes can look unchanged, and a
+// forced reload is the only thing a developer can trust.
+func (g *game) reloadAll() {
+	changes := g.as.ReloadAll()
+	log.Printf("assets: forced reload, %d change(s)", len(changes))
+	for _, ch := range changes {
+		g.applyChange(ch)
+	}
+}
+
+func (g *game) applyChange(ch assets.Change) {
+	if ch.Err != nil {
+		g.lastPoll = ch.String()
+		log.Printf("assets: reload failed: %v", ch.Err)
+		return
+	}
+	g.lastPoll = ch.String()
+	log.Printf("assets: reloaded %s", ch.Path)
+	// A new frame table means the game's cached rects are stale. Textures need no
+	// work at all: their pixels were replaced in place.
+	if ch.Kind == assets.KindAtlas || ch.Path == assetAtlas {
+		if err := g.refreshFrames(); err != nil {
+			log.Printf("assets: %v", err)
+		}
+	}
 }
 
 // Draw fills the queue: ground first (direct vector drawing), then decals on
@@ -286,6 +399,7 @@ func (g *game) Draw(c *engine.Ctx, dst *ebiten.Image) {
 		g.rd.Push(render.Sprite{
 			Name:   ecs.NameOf(e),
 			Image:  sp.Image,
+			Src:    sp.Src,
 			Pos:    p,
 			Origin: sp.Origin,
 			Layer:  sp.Layer,
@@ -312,8 +426,10 @@ func (g *game) spawnCrate(p core.Vec2) *donburi.Entry {
 	ecs.SetPos(e, p)
 	donburi.Get[ecs.Name](e, ecs.CTName).Value = "crate"
 	donburi.Get[Collider](e, CTBody).ID = id
-	donburi.Get[Sprite](e, CTSprite).Image = g.crateImg
-	donburi.Get[Sprite](e, CTSprite).Feet = crateSize
+	sp := donburi.Get[Sprite](e, CTSprite)
+	sp.Image = g.sheet
+	sp.Src = g.crateSrc
+	sp.Feet = crateSize
 	g.space.Body(id).Data = e
 	g.cratesN++
 	return e
@@ -326,8 +442,9 @@ func (g *game) spawnMoss(p core.Vec2) *donburi.Entry {
 	ecs.SetPos(e, p)
 	donburi.Get[ecs.Name](e, ecs.CTName).Value = "moss"
 	sp := donburi.Get[Sprite](e, CTSprite)
-	sp.Image = g.mossImg
-	sp.Origin = core.V(8, 4)
+	sp.Image = g.sheet
+	sp.Src = g.mossSrc
+	sp.Origin = core.V(8, 4) // the moss frame is drawn from its middle
 	sp.Layer = -1
 	return e
 }
@@ -342,8 +459,9 @@ func (g *game) spawnPlayer(p core.Vec2) *donburi.Entry {
 	ecs.SetPos(e, p)
 	donburi.Get[ecs.Name](e, ecs.CTName).Value = "fox"
 	donburi.Get[Collider](e, CTBody).ID = id
-	donburi.Get[Sprite](e, CTSprite).Image = g.foxImg
-	donburi.Get[Sprite](e, CTSprite).Feet = foxSize
+	sp := donburi.Get[Sprite](e, CTSprite)
+	sp.Image = g.foxImg
+	sp.Feet = foxSize
 	donburi.Get[Prev](e, CTPrev).Vec2 = p
 	g.space.Body(id).Data = e
 	g.player = e
@@ -371,8 +489,10 @@ func (g *game) fire() {
 	ecs.SetPos(e, p)
 	donburi.Get[ecs.Name](e, ecs.CTName).Value = "bullet"
 	donburi.Get[Collider](e, CTBody).ID = id
-	donburi.Get[Sprite](e, CTSprite).Image = g.bulletImg
-	donburi.Get[Sprite](e, CTSprite).Feet = bulletSize
+	sp := donburi.Get[Sprite](e, CTSprite)
+	sp.Image = g.sheet
+	sp.Src = g.bulletSrc
+	sp.Feet = bulletSize
 	donburi.Get[Bullet](e, CTBullet).Life = bulletLife
 	g.space.Body(id).Data = e
 	g.bulletsN++
@@ -538,49 +658,4 @@ func (g *game) drawGround(dst *ebiten.Image) {
 		p := g.cam.WorldToScreen(core.V(view.X, y))
 		vector.DrawFilledRect(dst, float32(math.Round(p.X)), float32(math.Round(p.Y)), float32(g.cam.ViewW), float32(z), colGrid, false)
 	}
-}
-
-// newFoxImage draws the player sprite procedurally: 16x16, ears up, cream
-// muzzle. No external art in this phase, so the demo stays self-contained.
-func newFoxImage() *ebiten.Image {
-	const s = foxSize
-	img := ebiten.NewImage(int(s), int(s))
-
-	// Ears.
-	vector.DrawFilledRect(img, 2, 0, 4, 4, colFurLow, false)
-	vector.DrawFilledRect(img, 10, 0, 4, 4, colFurLow, false)
-	// Body.
-	vector.DrawFilledRect(img, 1, 3, 14, 12, colFur, false)
-	// Belly and muzzle.
-	vector.DrawFilledRect(img, 4, 9, 8, 5, colCream, false)
-	// Eyes.
-	vector.DrawFilledRect(img, 4, 5, 2, 2, colDark, false)
-	vector.DrawFilledRect(img, 10, 5, 2, 2, colDark, false)
-	// Tail tip.
-	vector.DrawFilledRect(img, 13, 11, 3, 3, colCream, false)
-	return img
-}
-
-func newCrateImage() *ebiten.Image {
-	const s = crateSize
-	img := ebiten.NewImage(int(s), int(s))
-	vector.DrawFilledRect(img, 0, 0, s, s, colCrate, false)
-	// One light edge on top and one dark on the bottom read as a bevel at 12px.
-	vector.DrawFilledRect(img, 0, 0, s, 1, colCrateH, false)
-	vector.DrawFilledRect(img, 0, 0, 1, s, colCrateH, false)
-	vector.DrawFilledRect(img, 0, s-1, s, 1, colCrateL, false)
-	vector.DrawFilledRect(img, s-1, 0, 1, s, colCrateL, false)
-	return img
-}
-
-func newMossImage() *ebiten.Image {
-	img := ebiten.NewImage(16, 8)
-	vector.DrawFilledCircle(img, 8, 4, 4, colMoss, false)
-	return img
-}
-
-func newBulletImage() *ebiten.Image {
-	img := ebiten.NewImage(int(bulletSize), int(bulletSize))
-	vector.DrawFilledRect(img, 0, 0, bulletSize, bulletSize, colBullet, false)
-	return img
 }

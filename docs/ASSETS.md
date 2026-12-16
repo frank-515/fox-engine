@@ -1,0 +1,144 @@
+# 素材管线（P4）
+
+一句话：**一份清单说清所有素材，一个容器把它打包，一秒钟内改完就能在主循环里看到。**
+
+```
+assets/
+├── manifest.json          唯一的清单：有哪些场景、每个场景要哪些文件
+├── images/
+│   ├── fox.png            单独用的大图（不参与图集）
+│   └── actors/            要打成图集的小图（源文件，不进 pak 之外的运行时）
+│       ├── crate.png  moss.png  bullet.png
+├── atlas/
+│   ├── actors.png         atlasgen 生成
+│   └── actors.json        atlasgen 生成：帧表
+└── fonts/
+    └── fusion-pixel-12px.ttf
+```
+
+四个工具/入口：
+
+| 做什么 | 命令 |
+| --- | --- |
+| 打图集 | `make atlas`（`go run ./internal/atlasgen`） |
+| 打容器 | `make pak`（`go run ./internal/pakgen`） |
+| 跑源码目录（可热重载） | `make run` / `go run ./examples/topdown` |
+| 跑打包产物 | `make run-prod` / `go run ./examples/topdown -pak dist/game.pak` |
+
+---
+
+## 一、清单（`manifest.json`）
+
+```json
+{
+  "version": 1,
+  "scenes": {
+    "level": {
+      "images":  ["images/fox.png"],
+      "atlases": [{ "image": "atlas/actors.png", "data": "atlas/actors.json" }],
+      "fonts":   [{ "path": "fonts/fusion-pixel-12px.ttf", "size": 12 }]
+    }
+  }
+}
+```
+
+- **只有一层**：没有 glob、没有继承、没有 import。文件里写什么就加载什么，读的人不用推理。
+- **场景（scene）是加载单位**。加载一个场景只带来它列出的文件；卸载它，没人再用的文件才真的走。
+  这样一个关卡切下一个关卡不会把内存越吃越多。
+- **字体大小跟着素材走**：像素字体只有在一个设计尺寸下才锐利，写错就是糊的。
+- 校验很严（`ParseManifest`）：版本号、空场景、空列表、绝对路径、`../`、反斜杠、未知字段、
+  字体没写尺寸——全部在加载时报错，而不是等到某一帧该出现的精灵没出现。
+- 路径一律正斜杠、相对素材根目录。磁盘源会把根目录过一次 `EvalSymlinks`（macOS 的
+  `/var → /private/var` 会让人白白丢掉所有文件）。
+
+## 二、图集（`atlasgen`）
+
+```bash
+go run ./internal/atlasgen \
+  -src examples/topdown/assets/images/actors \
+  -out examples/topdown/assets/atlas/actors.png \
+  -json examples/topdown/assets/atlas/actors.json -pad 2
+```
+
+- **货架打包（shelf packing）**：按高度从大到小排，往右填，满了换行。不是最优，但**确定性**——
+  同样的输入必然产出同样的图，二进制不会每次构建都抖。省下的那点面积不值这个代价。
+- 帧之间默认留 2px 内边距，防止缩放或 shader 把邻居的颜色吸到边缘（bleeding）。
+- 输出的 JSON 就是 `assets.Atlas` 的结构，加载器直接读：`{image,width,height,frames:{name:{x,y,w,h}}}`。
+  手改 JSON 挪一格像素是合法操作，不需要重跑工具。
+- 加载器会校验每个帧矩形确实在图集内、宽高为正、至少一帧。
+
+图集只解决"很多小图幸免于绘制调用"这一件事。真的省 draw call 还要同纹理连续绘制，
+这条 P2 就交给 Ebiten 自己合批了（ADR-0002）。
+
+## 三、容器（`.pak`）
+
+```bash
+go run ./internal/pakgen -src examples/topdown/assets -out dist/game.pak
+# pakgen: 9 files, 7.0 MB -> dist/game.pak (1.7 MB, 24% of source)
+```
+
+格式刻意朴素——**就是一个 zip**，里面多两个文件：
+
+```
+manifest.json      从素材目录原样复制
+checksums.json     {"version":1,"files":{"images/fox.png":"<sha256>", ...}}
+images/fox.png ... 素材保持原路径
+```
+
+- **为什么是 zip**：任何系统都能用系统自带工具打开。一个构建出问题时，不该还需要引擎才能看里面。
+- **为什么要校验和**：pak 是要发出去的东西，下载截断和"少一张图"在运行时看起来一样。
+  读取时**全量校验**（素材很小），启动就失败好过第三关才失败。
+- **压缩策略**：png/jpg/ogg/mp3 这类已经压过的用 store，其它用 deflate。7MB 字体压到 1.7MB 的整体大小。
+- **多出来的文件也要报错**：清单说没有的文件出现在包里 = 内容不可信。
+
+## 四、加载器（`pkg/assets`）
+
+```go
+src, _ := assets.NewDirSource("examples/topdown/assets")  // 或者 pak.Open("dist/game.pak")
+loader, _ := assets.New(src, myBackend)                  // Backend 由游戏实现
+loader.LoadScene("level")
+
+tex, _ := loader.Image("images/fox.png")
+atlas, _ := loader.Atlas("atlas/actors.json")
+data, size, _ := loader.FontData("fonts/fusion-pixel-12px.ttf")
+```
+
+三个设计点：
+
+1. **`Source` 抹掉目录与 pak 的区别**。`ReadFile` / `Stat` / `List`，仅此而已。所以
+   "同一份代码能跑打包产物"是结构保证，不是口号。
+2. **`Backend` 把 GPU 挡在外面**。`pkg/assets` 只产出 `image.Image`，由游戏实现
+   `Backend.NewTexture`。因此这一包的全部规则（清单校验、引用计数、变更检测）都有**不需要开窗**
+   的单测；反过来，`pkg/assets` 也因此不能 import `pkg/text`（兄弟子系统不许互引，archtest 会抓）。
+3. **引用计数按场景**。`LoadScene` 同一个场景第二次是空操作；`ReleaseScene` 把该场景的每个
+   资产减一，减到 0 才真正从缓存里删。
+
+## 五、热重载
+
+| 事实 | 做法 |
+| --- | --- |
+| 怎么发现改动 | 每 0.25s `Stat` 一遍已加载的文件，mtime 或大小变了就重载 |
+| 为什么不用 fsnotify | 一个新依赖换来的只是"更早 100ms"。轮询每帧成本是几次 stat，肉眼不可见；引入依赖要你点头，这里不值得 |
+| 怎么换像素 | `Texture.SetPixels` → Ebiten `WritePixels`，**同一个 `*ebiten.Image`**，所以场上几百个精灵的指针全都还有效，不用重建任何实体 |
+| 尺寸变了怎么办 | 拒绝并报错（`size changed ... resize needs a restart`）。改尺寸会同时废掉轴心、碰撞盒和排序线，偷偷裁切只会更难查 |
+| 图集 JSON 变了 | 重载后游戏重新读帧表（`refreshFrames`），精灵的 `Src` 矩形跟着换 |
+| 字体变了 | 字体没法原地换像素，所以由拥有者重建：HUD 每次绘制比对 `loader.Version(path)`，变了就重新 `text.LoadBytes` |
+| 强制全量 | `F5` → `ReloadAll()`：重读清单 + 重载所有已加载资产。git checkout 之后 mtime 可能看起来没变，只有强制重载能信 |
+| pak 模式 | 不重载：容器是不可变的。重载是开发期功能，`-pak` 的构建里它自然什么都不做 |
+
+## 六、验收（本期实测）
+
+| 验收项 | 结果 |
+| --- | --- |
+| 改一张 png 不重启就变 | 运行中把狐狸的橙色换成蓝色，日志 `assets: reloaded images/fox.png`；抓帧像素统计：蓝 113、橙 0 |
+| 打包后能跑 | `dist/game.pak`（1.7MB，源 7.0MB）；`-pak` 抓帧与目录模式**逐像素相同**（差异 0） |
+| 图集可用 | 3 帧打进 36×12，帧不重叠、都在图内、可重复构建（测试钉住） |
+| 清单错误早发现 | 12 种坏清单、5 种坏图集、越界路径、校验和不符、缺 checksums.json —— 全部在加载时报错 |
+
+## 七、本期没做的事（有意的）
+
+- **没有依赖图 / 没有异步加载**。素材是几 MB 的像素图，同步读 + 转一圈就够；等真出现
+  几百 MB 的场景再谈后台加载。
+- **没有压缩纹理、没有纹理数组**。Ebiten 的合批已经按同纹理处理，包一层只会增加一层 bug。
+- **pak 不做增量、不做签名**。校验和防的是损坏，不是恶意；真要防篡改得签名，那时再说。
+- **图集不裁剪透明边**。裁剪能省面积，但会让帧矩形与美术画布脱钩，改画时位置全变。

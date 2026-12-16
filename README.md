@@ -64,7 +64,9 @@ wireframe layer, `Esc` quits. Walk into a wall to feel the shake.
 | ECS over donburi: deferred destroy, `Position`/`Velocity`/`Name`, `Flush` at frame end | done, [docs/SUBSYSTEMS.md](docs/SUBSYSTEMS.md) |
 | Input: actions mapped to keys **and** pad buttons, injectable source, device auto-switch | done |
 | Physics: six layers + Sensor channel, axis-separated sliding, `Enter/Stay/Exit` contacts, 1.16 ms/step at 1300 bodies | done ([ADR-0003](docs/adr/0003-ecs-and-physics.md)) |
-| Assets, UI, audio | phase 4 onward |
+| Assets: `manifest.json`, scene load/unload with refcounts, hot reload by mtime polling | done, [docs/ASSETS.md](docs/ASSETS.md) |
+| Atlas packer (`internal/atlasgen`) and `.pak` container with SHA-256 checksums (`pkg/pak`) | done |
+| UI and audio | phase 5 onward |
 
 ## Design in one screen
 
@@ -88,6 +90,7 @@ wireframe layer, `Esc` quits. Walk into a wall to feel the shake.
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Every locked-in decision and why |
 | [docs/adr/](docs/adr/) | Architecture decision records: [three-phase loop](docs/adr/0001-three-phase-loop.md), [draw queue](docs/adr/0002-immediate-mode-draw-queue.md), [ECS and physics](docs/adr/0003-ecs-and-physics.md) |
 | [docs/SUBSYSTEMS.md](docs/SUBSYSTEMS.md) | ECS, input and physics: APIs, layers, contact rules, measured numbers |
+| [docs/ASSETS.md](docs/ASSETS.md) | Manifest, atlas, `.pak`, loader and hot reload |
 | [docs/MCP.md](docs/MCP.md) | The MCP bridge: tools, security model, capture contract |
 
 ## Requirements

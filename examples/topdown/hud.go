@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"image/color"
 	"log"
+	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 
+	"github.com/frank515/fox-engine/pkg/assets"
 	"github.com/frank515/fox-engine/pkg/camera"
 	"github.com/frank515/fox-engine/pkg/engine"
 	"github.com/frank515/fox-engine/pkg/render"
@@ -15,6 +17,18 @@ import (
 )
 
 const hudPriority = 700
+
+// shortChange trims the asset path to its last element: the HUD line has room for
+// one file name, and the full path is in the log.
+func shortChange(s string) string {
+	if s == "" {
+		return "无变化"
+	}
+	if i := strings.LastIndexByte(s, '/'); i >= 0 && i+1 < len(s) {
+		return s[i+1:]
+	}
+	return s
+}
 
 var (
 	colPanel  = color.RGBA{R: 12, G: 10, B: 16, A: 200}
@@ -30,28 +44,55 @@ type hud struct {
 	cam  *camera.Camera
 	rd   *render.Renderer
 	game *game
+	as   *assets.Loader
 	font *text.Font
+	ver  uint64 // asset version the current face was built from
 }
 
-func newHUD(cam *camera.Camera, rd *render.Renderer, g *game) *hud {
-	return &hud{cam: cam, rd: rd, game: g}
+func newHUD(cam *camera.Camera, rd *render.Renderer, g *game, as *assets.Loader) *hud {
+	return &hud{cam: cam, rd: rd, game: g, as: as}
 }
 
 func (h *hud) Name() string  { return "game.hud" }
 func (h *hud) Priority() int { return hudPriority }
 
 func (h *hud) Init(_ *engine.Ctx) error {
-	f, err := loadFont()
-	if err != nil {
-		return fmt.Errorf("hud: load font: %w", err)
+	// The font is an asset like any other now: it comes from the manifest, so a
+	// packed build and a source checkout load it the same way.
+	if err := h.buildFont(); err != nil {
+		return err
 	}
-	h.font = f
+	f := h.font
 	log.Printf("hud: font ready, line spacing %.1fpx", f.LineSpacing)
 	return nil
 }
 
+// buildFont turns the loaded bytes into a drawable face. Textures reload
+// themselves in place; a font cannot, so the owner rebuilds it when the asset
+// version moves. That is the whole hot-reload story for fonts.
+func (h *hud) buildFont() error {
+	data, size, err := h.as.FontData(assetFont)
+	if err != nil {
+		return fmt.Errorf("hud: font asset: %w", err)
+	}
+	f, err := text.LoadBytes(data, size)
+	if err != nil {
+		return fmt.Errorf("hud: build font: %w", err)
+	}
+	h.font, h.ver = f, h.as.Version(assetFont)
+	return nil
+}
+
 func (h *hud) Draw(c *engine.Ctx, dst *ebiten.Image) {
-	if dst == nil || h.font == nil {
+	if dst == nil {
+		return
+	}
+	if v := h.as.Version(assetFont); v != h.ver {
+		if err := h.buildFont(); err != nil {
+			log.Printf("hud: %v", err)
+		}
+	}
+	if h.font == nil {
 		return
 	}
 
@@ -68,7 +109,9 @@ func (h *hud) Draw(c *engine.Ctx, dst *ebiten.Image) {
 			h.game.world.Len(), h.game.space.Len(), h.game.bulletsN, h.game.contacts), colText},
 		{fmt.Sprintf("箱 %d   击碎 %d   撞墙 %d   输入 %s",
 			h.game.cratesN, h.game.shots, h.game.hits, h.game.in.Device()), colText},
-		{"WASD 移动 / 空格射击 / F1 帧面板 / F2 线框", colAccent},
+		{fmt.Sprintf("资源 %d 个 %.0fKB   重载 %d   %s",
+			h.as.Count(), float64(h.as.Bytes())/1024, h.as.Reloads, shortChange(h.game.lastPoll)), colText},
+		{"WASD 移动 / 空格射击 / F5 重载素材 / F1 帧面板 / F2 线框", colAccent},
 	}
 
 	// Size the panel to the text instead of guessing a width: a longer reading

@@ -37,6 +37,27 @@ cover: ## Run tests with a coverage report
 race: ## Run the full test suite with the race detector
 	$(GO) test -race ./...
 
+.PHONY: assets
+assets: ## Rebuild the atlas and the pak from the asset directory
+	$(GO) run ./internal/atlasgen -src examples/topdown/assets/images/actors \
+		-out examples/topdown/assets/atlas/actors.png \
+		-json examples/topdown/assets/atlas/actors.json
+	$(GO) run ./internal/pakgen -src examples/topdown/assets -out dist/game.pak
+
+.PHONY: atlas
+atlas: ## Rebuild only the atlas sheet from assets/images/actors
+	$(GO) run ./internal/atlasgen -src examples/topdown/assets/images/actors \
+		-out examples/topdown/assets/atlas/actors.png \
+		-json examples/topdown/assets/atlas/actors.json
+
+.PHONY: pak
+pak: ## Rebuild only the .pak from the asset directory
+	$(GO) run ./internal/pakgen -src examples/topdown/assets -out dist/game.pak
+
+.PHONY: run-prod
+run-prod: pak ## Run the demo from dist/game.pak, the way a build ships
+	$(GO) run $(EXAMPLE) -pak dist/game.pak
+
 .PHONY: shot
 shot: ## Render one frame + scene dump to dist/capture/ (walks and shoots, no input)
 	rm -rf dist/capture

@@ -1,32 +1,61 @@
-// Command topdown is the phase 3 demo of Fox Engine: the same 200 depth-sorted
-// sprites and scrolling camera, now driven by the real subsystems. Entities live
-// in an ECS world, movement comes from named input actions that switch between
-// keyboard and gamepad by themselves, and a physics space with six layers plus a
-// sensor channel decides what blocks the fox and which contact events fire.
+// Command topdown is the demo of Fox Engine: depth-sorted sprites drawn through
+// the engine's renderer and camera, entities in an ECS world, movement from named
+// input actions, a physics space with six layers plus a sensor channel, and art
+// loaded from an asset manifest that can be hot-reloaded while the game runs.
 //
-// Run it with:
+// Run it from the repository root:
 //
 //	go run ./examples/topdown
+//	go run ./examples/topdown -pak dist/game.pak   # the packed build
 package main
 
 import (
+	"flag"
 	"log"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
+	"github.com/frank515/fox-engine/pkg/assets"
 	"github.com/frank515/fox-engine/pkg/camera"
 	"github.com/frank515/fox-engine/pkg/debug"
 	"github.com/frank515/fox-engine/pkg/debugdraw"
 	"github.com/frank515/fox-engine/pkg/engine"
 	"github.com/frank515/fox-engine/pkg/input"
+	"github.com/frank515/fox-engine/pkg/pak"
 	"github.com/frank515/fox-engine/pkg/render"
 )
+
+// AssetsDir is where the manifest lives in a source checkout.
+const AssetsDir = "examples/topdown/assets"
 
 func main() {
 	const (
 		viewW = 480
 		viewH = 270
 	)
+
+	var (
+		assetsDir = flag.String("assets", AssetsDir, "asset directory holding manifest.json")
+		pakPath   = flag.String("pak", "", "read assets from this .pak instead of a directory")
+		noReload  = flag.Bool("no-hot", false, "disable the asset hot reload")
+	)
+	flag.Parse()
+
+	src, closeSrc, err := openSource(*assetsDir, *pakPath)
+	if err != nil {
+		log.Fatalf("assets: %v", err)
+	}
+	defer closeSrc()
+
+	loader, err := assets.New(src, ebitenBackend{})
+	if err != nil {
+		log.Fatalf("assets: %v", err)
+	}
+	// One scene for the whole demo. A bigger game would load per level and
+	// release the previous one; the loader refcounts, so both can overlap.
+	if err := loader.LoadScene("level"); err != nil {
+		log.Fatalf("assets: %v", err)
+	}
 
 	// The camera, renderer and wireframe drawer are wired by hand. Nothing is
 	// registered globally: a game that does not want rendering simply never
@@ -45,11 +74,13 @@ func main() {
 	in.Bind(actRight, ebiten.KeyD, ebiten.KeyRight)
 	in.Bind(actFire, ebiten.KeySpace)
 	in.BindButtons(actFire, ebiten.GamepadButton0)
+	in.Bind(actReload, ebiten.KeyF5)
 
-	world := newGame(cam, rd, dd, in)
+	world := newGame(cam, rd, dd, in, loader)
+	world.hotReload = !*noReload
 
 	eng := engine.New(engine.Config{
-		Title:       "Fox Engine - phase 3 ecs, input & physics",
+		Title:       "Fox Engine - phase 4 asset pipeline",
 		Width:       viewW,
 		Height:      viewH,
 		WindowScale: 3,
@@ -57,7 +88,7 @@ func main() {
 	// Priority order decides the phases: input is sampled first at 1, world
 	// pushes sprites at 10, the renderer sorts and blits at 500, the HUD draws at
 	// 700, wires at 900 and the developer overlay last at 1000.
-	eng.Add(&inputModule{m: in}, world, rd, newHUD(cam, rd, world), dd, debug.New())
+	eng.Add(&inputModule{m: in}, world, rd, newHUD(cam, rd, world, loader), dd, debug.New())
 
 	// Optional capture hook: writes frame.png + scene.json and exits, off
 	// unless FOX_CAPTURE is set. This is what the MCP server drives.
@@ -70,9 +101,30 @@ func main() {
 	}
 }
 
-// inputModule just samples the map once per frame. Keeping it a module (and not
-// a call inside the game) means a game that has no input never pays for it, and
-// the ordering is visible where every other priority is declared.
+// openSource picks the asset source: a directory in development, a pak in a
+// build. The rest of the program cannot tell which one it got, which is the whole
+// point of the Source interface.
+func openSource(dir, pakPath string) (assets.Source, func(), error) {
+	noop := func() {}
+	if pakPath != "" {
+		r, err := pak.Open(pakPath)
+		if err != nil {
+			return nil, noop, err
+		}
+		log.Printf("assets: %s (%d files, packed)", pakPath, len(r.List()))
+		return r, func() { r.Close() }, nil
+	}
+	d, err := assets.NewDirSource(dir)
+	if err != nil {
+		return nil, noop, err
+	}
+	log.Printf("assets: %s (directory, hot reload available)", d.Root())
+	return d, noop, nil
+}
+
+// inputModule just samples the map once per frame. Keeping it a module (and not a
+// call inside the game) means a game that has no input never pays for it, and the
+// ordering is visible where every other priority is declared.
 type inputModule struct{ m *input.Map }
 
 func (i *inputModule) Name() string       { return "input" }

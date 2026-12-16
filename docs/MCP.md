@@ -155,6 +155,11 @@ Rules, all enforced in `loadTasks`:
 - `timeoutSeconds` is 0–300; 0 means the default of 120.
 - Extra arguments passed to `fox_task` must match `^[A-Za-z0-9._/:=@%,+-]{1,120}$`.
 
+Declared today: `shot`, `shot-wall`, `shot-pak`, `check`, `bench-render`, `lint`,
+`atlas`, `pak`. The asset pipeline is therefore drivable from the bridge without a
+single line of Go in the server: `fox_task{"name":"atlas"}` re-packs the sheet,
+`fox_task{"name":"pak"}` rebuilds the container, `fox_frame` shows the result.
+
 The manifest is re-read on every call, so an agent can add a task with
 `fox_write` and run it on the next call — no restart. That is the whole
 data-driven extension story, and it is why the server never needs a shell.
@@ -197,6 +202,10 @@ output honest without a reflection layer.
 FOX_CAPTURE=<tmpdir> FOX_CAPTURE_FRAME=<n> FOX_AUTO=run go run ./examples/topdown
 ```
 
+The demo reads its art from `examples/topdown/assets/manifest.json`. To capture
+the packed build instead, pass `-pak dist/game.pak` — `fox_frame` inherits the
+server's environment, so add `FOX_PAK` only if you teach the tool that flag.
+
 `FOX_AUTO` drives the fox without a keyboard: `walk` only walks (a frame that
 proves the wall stops it), `run` walks and shoots (a frame that proves contact
 events destroy crates). The demo defaults to no driver at all, so a human running
@@ -215,13 +224,14 @@ camera{pos,zoom,view}
 renderer{queued,drawn,culled}
 stats{fps,fixedMs,updateMs,drawMs,presentMs,steps}
 clock{alpha,elapsed}
-world{player,crates,hits,entities,bodies,bullets,contacts,destroyed}
+world{player,crates,hits,entities,bodies,bullets,contacts,destroyed,assets,reloads}
 sprites[]{name,layer,sortY,pos,bounds,culled}
 ```
 
 Renaming any of those keys is a breaking change to the tools' output. Adding is
 not: `world.entities`, `bodies`, `bullets`, `contacts` and `destroyed` arrived in
-phase 3, and `sceneFile` on the server side ignores what it does not use.
+phase 3, `assets` and `reloads` in phase 4, and `sceneFile` on the server side
+ignores what it does not use.
 
 Two behaviours in that pipeline are deliberate:
 

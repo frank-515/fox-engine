@@ -129,6 +129,10 @@ type sceneDump struct {
 		Bullets   int `json:"bullets"`
 		Contacts  int `json:"contacts"`
 		Destroyed int `json:"destroyed"`
+		// Phase 4: what the asset pipeline is holding, and how many hot reloads
+		// it has performed. Both are 0 when the demo runs from a pak.
+		Assets  int `json:"assets"`
+		Reloads int `json:"reloads"`
 	} `json:"world"`
 	Sprites []render.SpriteInfo `json:"sprites"`
 }
@@ -163,6 +167,8 @@ func (c *capture) writeScene(ctx *engine.Ctx) error {
 	d.World.Bullets = c.world.bulletsN
 	d.World.Contacts = c.world.contacts
 	d.World.Destroyed = c.world.shots
+	d.World.Assets = c.world.as.Count()
+	d.World.Reloads = c.world.as.Reloads
 	d.Sprites = c.rd.Snapshot()
 
 	data, err := json.MarshalIndent(d, "", "  ")

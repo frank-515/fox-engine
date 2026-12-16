@@ -4,6 +4,41 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.6.0-assets] - 2026-12-16
+
+第四期：素材从「画在代码里」变成「文件 + 清单 + 容器」，并且改完文件不用重启。
+
+### Added
+- `pkg/assets`：清单解析（严格校验：版本、空场景、绝对路径、`../`、反斜杠、未知字段、字体尺寸）、
+  `Source` 抽象（目录 / pak 两种实现）、`Backend` 抽象（Ebiten 在示例侧）、场景级加载与引用计数
+  卸载、mtime 轮询热重载 + `ReloadAll` 强制重载、`Version` 计数供字体重建。20 个单测，无需窗口。
+- `pkg/pak`：`.pak` 容器 = zip + `manifest.json` + `checksums.json`（逐文件 SHA-256）。
+  写入按扩展名选压缩方式（已压缩格式 store），读取时全量校验并在缺文件/多文件/哈希不符时拒绝。
+  6 个单测，含篡改检测与路径逃逸。
+- `internal/atlasgen`：货架打包器（确定性、2px 内边距、帧不重叠），输出 `atlas.png` + 与
+  `assets.Atlas` 同构的 `atlas.json`。5 个单测。
+- `internal/pakgen`：把素材目录打进 `.pak`，打印体积比（示例：7.0MB → 1.7MB）。
+- `docs/ASSETS.md`：清单/图集/容器/加载器/热重载的完整说明与本期实测数字。
+- `docs/adr/0004-asset-pipeline.md`：为什么清单只有一层、为什么容器是 zip、为什么原地换像素、
+  为什么轮询而不是 fsnotify。
+- `make atlas` / `make pak` / `make assets` / `make run-prod`；`mcp/tasks.json` 增加 `atlas`、
+  `pak`、`shot-pak` 三个可声明任务——AI 桥不用改一行 Go 就能驱动素材管线。
+- `scene.json` 的 `world` 段再增量两个字段：`assets`、`reloads`；`fox_scene` 多打一行
+  `assets N loaded, R hot reload(s)`。
+
+### Changed
+- 示例的贴图、图集、字体全部改从 `examples/topdown/assets/manifest.json` 加载；
+  `examples/topdown/assets.go`（`go:embed` 字体）删除，程序不再自带素材。
+- 示例新增 `-assets` / `-pak` / `-no-hot` 三个参数；`-pak dist/game.pak` 走打包产物。
+- 精灵组件带上 `Src image.Rectangle`，于是箱/苔藓/子弹都从同一张图集里取帧——一次绘制调用
+  能合批的东西，不再因为拆成三张图而散开。
+- HUD 增加一行「资源 N 个 xxKB 重载 R 文件名」，改文件时不看日志也能确认热重载活着。
+
+### Fixed
+- 素材加载一度让 `pkg/assets` 直接 import `pkg/text`，被 archtest 的兄弟子系统规则拦下。
+  改成只交出 TTF 字节 + 设计尺寸，光栅化留给 `pkg/text` 的调用方——规则拦住的是一次真实的
+  分层错误，不是形式主义。
+
 ## [v0.5.0-physics] - 2026-12-16
 
 第三期：引擎有了实体、有了一致的输入、有了能挡人的物理。示例改成由这三者驱动，验收靠
