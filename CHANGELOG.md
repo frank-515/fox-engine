@@ -4,6 +4,46 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.17.1-registry] - 2026-12-16
+
+第十七期下半：**一张表 + 三道闸**。示例、截图、白名单、文档数字此前各有各的抄本；现在只有一处声明，
+其余全部查表，且"表和现实不一致"会红。验收见 `docs/ACCEPTANCE.md` 第 ㉒ 节。
+
+### Added
+- `internal/demos`：`Demo{Name,Dir,Summary,Build}`（5 条，各带 headless 构建参数）与
+  `Shot{Name,Dir,Frame,Args,Env}`（11 条，新增 `uilab-modal`、`diorama-menu`）+ `BaselinePath`。
+- `internal/captureall`：并发跑整张截图表，`-only`/`-j`/`-keep-going`；写前先删旧 `frame.png`。
+- `internal/visreg -table -dir`：一次进程比对全部基线，逐条 diff 图。
+- `internal/doccheck`：包数/行数/测试函数/工具与 provider 数/基线数，按登记句式对账（`make doccheck`）。
+- `internal/democheck`：目录、`main.go`、shot 唯一性、`FOX_*` 环境、基线存在且 480×270、孤儿基线（`make democheck`）。
+- `internal/demohost/entry.go`：`DefineCapture`/`CaptureRequest`（`Asked`/`Deterministic`/`Devices`/`Module`）、
+  `EnvString`/`EnvInt`/`EnvBool`、`Font`。
+- `internal/demohost/schematest.Check`：五份 `schema_test.go` 的共用断言。
+- 两张新基线：`uilab-modal.png`（确认对话框）、`diorama-menu.png`（3D 标题页）。
+
+### Changed
+- `cmd/fox-headless`：五路 `switch`、`startWindows`、字体常量全部删除，改调 `demos.Build`。
+- `internal/mcpserver`：demo 白名单与 `game` 参数描述都由注册表生成。
+- `Makefile`：`baseline`/`visreg` 从 30 行 shell 变成 4 行；`check` = `fmt-check vet test doccheck democheck`；
+  `fmt` 保留为写入手。
+- 五个示例 `main.go` 与 `crates/main.go` 改用 `demohost` 入口胶水；`crates` 的手写 `captureModule` 删除，
+  `sandbox.Snapshot()` 改为类型化 `cratesScene`，`Scene` 报告真实 `{480,270,3}`。
+- 文档数字修正（`doccheck` 抓出来的）：包 48→53、`internal` 8→13、行数 39.1k→39.9k、基线 3→11、
+  `MCP.md` 工具数、`HEADLESS.md` 无头工具 19→22。
+
+### 净减
+`examples/**/*.go`：7912 → 7273 行（**−639**）。
+
+### 复跑
+
+```bash
+export CGO_ENABLED=0
+make check          # fmt-check + vet + test(53 包/472 函数) + doccheck + democheck
+make visreg         # 11 张基线 129600 px 一致
+make headless-check # 107 条
+make playtest       # "the run still plays"
+```
+
 ## [v0.17.0-dedup] - 2026-12-16
 
 第十七期：**止血收束**。不加功能，只收掉两处会让 AI 与人都栽跟头的重复与空洞：示例层抄了五遍的胶水，

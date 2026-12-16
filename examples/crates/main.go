@@ -13,19 +13,15 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"image/color"
-	"image/png"
 	"log"
 	"math"
-	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
+	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/camera"
 	"github.com/frank-515/fox-engine/pkg/core"
 	"github.com/frank-515/fox-engine/pkg/debugdraw"
@@ -75,10 +71,7 @@ type sandbox struct {
 }
 
 func main() {
-	var (
-		capture = flag.String("capture", envString("FOX_CAPTURE", ""), "write frame.png + scene.json here and exit")
-		at      = flag.Int("capture-frame", envInt("FOX_CAPTURE_FRAME", 90), "frame to capture")
-	)
+	cap := demohost.DefineCapture(90)
 	flag.Parse()
 
 	cam := camera.New(viewW, viewH)
@@ -90,7 +83,7 @@ func main() {
 	dd := debugdraw.New(cam)
 	// F2 toggles the wireframe at runtime; FOX_WIRE=1 starts it on, which is how
 	// a capture shows what the solver thinks the shapes are.
-	dd.Enabled = envString("FOX_WIRE", "") == "1"
+	dd.Enabled = demohost.EnvString("FOX_WIRE", "") == "1"
 
 	s := newSandbox(rd, dd)
 
@@ -101,11 +94,13 @@ func main() {
 		WindowScale: 3,
 		// A capture has to show the same pile every time: the solver is
 		// deterministic, but only if every step is the same length.
-		Deterministic: *capture != "",
+		Deterministic: cap.Deterministic(),
 	})
 	eng.Add(s, rd, dd)
-	if *capture != "" {
-		eng.Add(&captureModule{s: s, rd: rd, dir: *capture, at: *at})
+	// Same shutter as the demos: the solver's counters only mean something once
+	// the pile has had a moment to fall.
+	if m := cap.Module(s, demohost.WithSettle(0.6)); m != nil {
+		eng.Add(m)
 	}
 
 	if err := eng.Run(); err != nil {
@@ -203,7 +198,43 @@ func (s *sandbox) addBall(pos core.Vec2, r float64, restitution float64) {
 	})
 }
 
-func (s *sandbox) Name() string  { return "sandbox" }
+func (s *sandbox) Name() string { return "sandbox" }
+
+// Size is the logical canvas, so scene.json reports a real screen instead of
+// 0x0. It is the same pair the engine is configured with.
+func (s *sandbox) Size() (int, int) { return viewW, viewH }
+
+// cratesScene is the sandbox's scene.json. The fields are a struct rather than a
+// bare map for the same reason every other demo's are: a key spelled wrong in a
+// struct tag is a compile-visible edit, while a key spelled wrong in a map is a
+// silent zero on the tool side.
+type cratesScene struct {
+	Frame    int     `json:"frame"`
+	Solver   string  `json:"solver"`
+	Bodies   int     `json:"bodies"`
+	Shapes   int     `json:"shapes"`
+	Contacts int     `json:"contacts"`
+	Islands  int     `json:"islands"`
+	Drawn    int     `json:"drawn"`
+	Crates   int     `json:"crates"`
+	Energy   float64 `json:"energy"`
+}
+
+// Snapshot is what demohost.Capture photographs alongside the frame.
+func (s *sandbox) Snapshot() (any, error) {
+	st := s.world.Stats()
+	return cratesScene{
+		Frame:    s.frame,
+		Solver:   "box2d",
+		Bodies:   st.Bodies,
+		Shapes:   st.Shapes,
+		Contacts: st.Contacts,
+		Islands:  st.Islands,
+		Drawn:    s.rd.Drawn,
+		Crates:   len(s.crates),
+		Energy:   math.Round(kinetic(s)*100) / 100,
+	}, nil
+}
 func (s *sandbox) Priority() int { return prioWorld }
 
 func (s *sandbox) Update(ctx *engine.Ctx) {
@@ -296,85 +327,6 @@ func solid() *ebiten.Image {
 	img := ebiten.NewImage(1, 1)
 	img.Fill(color.White)
 	return img
-}
-
-func envString(key, def string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		return v
-	}
-	return def
-}
-
-func envInt(key string, def int) int {
-	v := strings.TrimSpace(os.Getenv(key))
-	if v == "" {
-		return def
-	}
-	n := 0
-	for _, r := range v {
-		if r < '0' || r > '9' {
-			return def
-		}
-		n = n*10 + int(r-'0')
-	}
-	if n == 0 {
-		return def
-	}
-	return n
-}
-
-// captureModule writes one frame and the solver's counters, then exits. Same
-// contract as the two demos so a tool can drive all three.
-type captureModule struct {
-	s   *sandbox
-	rd  *render.Renderer
-	dir string
-	at  int
-}
-
-func (c *captureModule) Name() string       { return "dev.capture" }
-func (c *captureModule) Priority() int      { return prioCapture }
-func (c *captureModule) Update(*engine.Ctx) {}
-
-func (c *captureModule) Draw(ctx *engine.Ctx, dst *ebiten.Image) {
-	if dst == nil || c.s.frame < c.at || ctx.Clock.Elapsed < 0.6 {
-		return
-	}
-	if err := os.MkdirAll(c.dir, 0o755); err != nil {
-		log.Fatalf("capture: %v", err)
-	}
-	f, err := os.Create(filepath.Join(c.dir, "frame.png"))
-	if err != nil {
-		log.Fatalf("capture: %v", err)
-	}
-	if err := png.Encode(f, dst); err != nil {
-		f.Close()
-		log.Fatalf("capture: png: %v", err)
-	}
-	f.Close()
-
-	stats := c.s.world.Stats()
-	scene := map[string]any{
-		"frame":    c.s.frame,
-		"solver":   "box2d",
-		"bodies":   stats.Bodies,
-		"shapes":   stats.Shapes,
-		"contacts": stats.Contacts,
-		"islands":  stats.Islands,
-		"drawn":    c.rd.Drawn,
-		"crates":   len(c.s.crates),
-		"energy":   math.Round(kinetic(c.s)*100) / 100,
-	}
-	blob, err := json.MarshalIndent(scene, "", "  ")
-	if err != nil {
-		log.Fatalf("capture: scene: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(c.dir, "scene.json"), blob, 0o644); err != nil {
-		log.Fatalf("capture: scene: %v", err)
-	}
-
-	log.Printf("capture: wrote %s at frame %d (%d bodies settled)", c.dir, c.s.frame, stats.Bodies)
-	os.Exit(0)
 }
 
 // kinetic sums the squared speed of every crate: a settled pile reads near zero,

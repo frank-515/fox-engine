@@ -1,0 +1,234 @@
+// Package demos is the one table of the demos this repo ships.
+//
+// Before it, "which demos exist" was written down in five places: the headless
+// host's flag text and switch, the MCP server's whitelist and its tool
+// description, the Makefile's nine capture lines, the acceptance harness and the
+// parity list. Adding a demo meant editing all five, and forgetting one produced
+// a demo that "does not exist" to a tool that should have seen it.
+//
+// One table, four readers:
+//
+//   - cmd/fox-headless builds a world through Build.
+//   - cmd/fox-mcp lists and validates names through Names/Has.
+//   - internal/captureall runs the Shot list (baselines, visual regression).
+//   - internal/democheck proves the table is consistent.
+package demos
+
+import (
+	"fmt"
+
+	"github.com/frank-515/fox-engine/examples/diorama/game"
+	enchant "github.com/frank-515/fox-engine/examples/enchant/game"
+	platformer "github.com/frank-515/fox-engine/examples/platformer/game"
+	topdown "github.com/frank-515/fox-engine/examples/topdown/game"
+	uilab "github.com/frank-515/fox-engine/examples/uilab/game"
+	"github.com/frank-515/fox-engine/internal/demohost"
+	"github.com/frank-515/fox-engine/pkg/headless"
+)
+
+// FontPixel is the pixel face the UI demos lay out against. One font for every
+// demo keeps the subsets honest.
+const FontPixel = "examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf"
+
+// Start says which screen or window a UI demo opens on, so a screenshot of a
+// page that needs two clicks does not need a scripted run first.
+type Start struct {
+	Tab      int    // uilab page index (0 音频, 1 图像, 2 按键, 3 聊天)
+	Modal    bool   // uilab confirm dialog up
+	Bag      bool   // enchant bag window open
+	Settings bool   // enchant settings window open
+	Theme    string // opening skin name ("" = the demo's first preset)
+	Menu     bool   // diorama title screen
+	Exhibit  string // diorama exhibit (fox | crate | ember)
+}
+
+// Options is what a host can ask of any demo.
+type Options struct {
+	Auto      bool   // let the demo play itself
+	AssetsDir string // topdown's asset directory ("" = the demo's default)
+	HUD       bool   // topdown's readout panel
+	Start     Start
+}
+
+// Demo is one buildable world.
+type Demo struct {
+	Name    string
+	Dir     string // the window binary, for "go run"
+	Summary string
+	Build   func(Options) (headless.World, error)
+}
+
+// registry is the table. Order is the order a help line lists them.
+var registry = []Demo{
+	{
+		Name:    "platformer",
+		Dir:     "./examples/platformer",
+		Summary: "side-scroller: run, jump, one-way platforms, slopes, two levels",
+		Build: func(o Options) (headless.World, error) {
+			return demohost.New(platformer.NewWorld(platformer.WorldOptions{
+				Auto: o.Auto,
+				// A test must not inherit a save file from the developer.
+				NoSave:        true,
+				TrackSprites:  true,
+				Deterministic: true,
+			})), nil
+		},
+	},
+	{
+		Name:    "topdown",
+		Dir:     "./examples/topdown",
+		Summary: "top-down shooter: 200 crates, shooting, hitstop, pause menu",
+		Build: func(o Options) (headless.World, error) {
+			// A headless shooter must not watch the asset directory, must not open
+			// a sound card and must not draw wall-clock numbers, or frame N stops
+			// being the same picture twice.
+			w, err := topdown.NewWorld(topdown.WorldOptions{
+				AssetsDir:     o.AssetsDir,
+				HotReload:     false,
+				NoAudio:       true,
+				HUD:           o.HUD,
+				Auto:          autoMode(o.Auto),
+				TrackSprites:  true,
+				Deterministic: true,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return demohost.New(w), nil
+		},
+	},
+	{
+		Name:    "uilab",
+		Dir:     "./examples/uilab",
+		Summary: "UI lab: tabs, sliders, toggles, a dialog, a chat page with a field",
+		Build: func(o Options) (headless.World, error) {
+			w, err := uilab.NewWorld(uilab.Options{
+				FontPath:      FontPixel,
+				Deterministic: true,
+				StartTab:      o.Start.Tab,
+				StartModal:    o.Start.Modal,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return demohost.New(w), nil
+		},
+	},
+	{
+		Name:    "enchant",
+		Dir:     "./examples/enchant",
+		Summary: "enchanting table: floating windows, slots, drag and drop, skins",
+		Build: func(o Options) (headless.World, error) {
+			w, err := enchant.NewWorld(enchant.Options{
+				FontPath:      FontPixel,
+				StartBag:      o.Start.Bag,
+				StartSettings: o.Start.Settings,
+				StartTheme:    o.Start.Theme,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return demohost.New(w), nil
+		},
+	},
+	{
+		Name:    "diorama",
+		Dir:     "./examples/diorama",
+		Summary: "3D hall: rasteriser, orbit camera, a statue, a box, embers",
+		Build: func(o Options) (headless.World, error) {
+			w, err := game.NewWorld(game.Options{
+				FontPath:      FontPixel,
+				Deterministic: true,
+				StartMenu:     o.Start.Menu,
+				StartItem:     o.Start.Exhibit,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return demohost.New(w), nil
+		},
+	},
+}
+
+func autoMode(auto bool) string {
+	if auto {
+		return "run"
+	}
+	return ""
+}
+
+// All returns the table.
+func All() []Demo { return append([]Demo(nil), registry...) }
+
+// Names lists demo names in table order.
+func Names() []string {
+	out := make([]string, 0, len(registry))
+	for _, d := range registry {
+		out = append(out, d.Name)
+	}
+	return out
+}
+
+// Has reports whether a name is in the table.
+func Has(name string) bool {
+	for _, d := range registry {
+		if d.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// Build constructs a world by name. The error names the choices, because the
+// caller is usually a person who typed a flag.
+func Build(name string, o Options) (headless.World, error) {
+	for _, d := range registry {
+		if d.Name == name {
+			return d.Build(o)
+		}
+	}
+	return nil, fmt.Errorf("unknown game %q (have: %v)", name, Names())
+}
+
+// Shot is one picture a baseline run produces.
+//
+// It carries the environment and arguments because those are part of the
+// picture: a capture at frame 20 of the light skin is a different baseline from
+// frame 20 of the dark one, and "which env made this file" belongs next to the
+// file, not in a Makefile line nine targets away.
+type Shot struct {
+	Name  string   // baseline id, also the dist subdirectory
+	Dir   string   // program to run
+	Frame int      // FOX_CAPTURE_FRAME
+	Args  []string // extra argv
+	Env   []string // extra environment
+}
+
+// Deterministic is what every baseline capture shares: fixed clock, no overlay,
+// no HUD whose numbers change per run.
+var Deterministic = []string{"FOX_DET=1", "FOX_DEBUG=0", "FOX_HUD=0"}
+
+// shots is the baseline table. Adding a demo with a picture means adding a row.
+var shots = []Shot{
+	{Name: "topdown", Dir: "./examples/topdown", Frame: 70,
+		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run")},
+	{Name: "platformer", Dir: "./examples/platformer", Frame: 200, Env: []string{"FOX_AUTO=run"}},
+	{Name: "crates", Dir: "./examples/crates", Frame: 240, Env: []string{"FOX_WIRE=1"}},
+	{Name: "uilab", Dir: "./examples/uilab", Frame: 20, Env: Deterministic},
+	{Name: "uilab-chat", Dir: "./examples/uilab", Frame: 20, Args: []string{"-tab", "3"}, Env: Deterministic},
+	{Name: "uilab-modal", Dir: "./examples/uilab", Frame: 20, Args: []string{"-modal"}, Env: Deterministic},
+	{Name: "enchant", Dir: "./examples/enchant", Frame: 20, Args: []string{"-bag"}, Env: Deterministic},
+	{Name: "enchant-table", Dir: "./examples/enchant", Frame: 20, Env: Deterministic},
+	{Name: "enchant-light", Dir: "./examples/enchant", Frame: 20, Args: []string{"-bag", "-theme", "light"}, Env: Deterministic},
+	{Name: "diorama", Dir: "./examples/diorama", Frame: 20, Args: []string{"-exhibit", "crate"}, Env: Deterministic},
+	{Name: "diorama-menu", Dir: "./examples/diorama", Frame: 20, Args: []string{"-menu"}, Env: Deterministic},
+}
+
+// Shots returns the baseline table.
+func Shots() []Shot { return append([]Shot(nil), shots...) }
+
+// BaselineDir is where the committed pictures live.
+const BaselineDir = "docs/img/baselines"
+
+// BaselinePath is the committed file for a shot.
+func BaselinePath(name string) string { return BaselineDir + "/" + name + ".png" }

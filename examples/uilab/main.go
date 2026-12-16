@@ -15,64 +15,36 @@ package main
 import (
 	"flag"
 	"log"
-	"os"
-	"strconv"
-	"strings"
 
 	"github.com/frank-515/fox-engine/examples/uilab/game"
 	"github.com/frank-515/fox-engine/internal/demohost"
 )
 
-// fontPath is the same pixel font the other demos use: the layout is designed
-// against a 12px face, and a different face would change every row height.
-const fontPath = "examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf"
-
 func main() {
-	var (
-		capture = flag.String("capture", envString("FOX_CAPTURE", ""), "write frame.png + scene.json here and exit")
-		frame   = flag.Int("capture-frame", envInt("FOX_CAPTURE_FRAME", 30), "frame to capture")
-		tab     = flag.Int("tab", 0, "start on this page: 0 音频, 1 图像, 2 按键")
-		modal   = flag.Bool("modal", false, "start with the confirm dialog open")
-	)
+	cap := demohost.DefineCapture(30)
+	tab := flag.Int("tab", 0, "start on this page: 0 音频, 1 图像, 2 按键")
+	modal := flag.Bool("modal", false, "start with the confirm dialog open")
 	flag.Parse()
 
 	w, err := game.NewWorld(game.Options{
-		FontPath: fontPath,
+		FontPath: demohost.Font,
 		// A capture must be comparable: same frame number, same picture.
-		Deterministic: *capture != "" || envString("FOX_DET", "") == "1",
+		Deterministic: cap.Deterministic(),
 		// Only the window build reads the mouse and keyboard; a capture or a
 		// headless host drives the scene through its own input path.
-		Devices:    *capture == "",
+		Devices:    cap.Devices(),
 		StartTab:   *tab,
 		StartModal: *modal,
 	})
 	if err != nil {
 		log.Fatalf("uilab: %v", err)
 	}
+	if m := cap.Module(w); m != nil {
+		w.Add(m)
+	}
 	defer w.Close()
 
-	if *capture != "" {
-		w.Add(demohost.NewCapture(w, *capture, *frame))
-	}
 	if err := w.Run(); err != nil {
 		log.Fatal(err)
 	}
-}
-
-// envInt is the same for numbers: the capture tooling passes the frame through
-// the environment, the flag is for a human.
-func envInt(key string, def int) int {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			return n
-		}
-	}
-	return def
-}
-
-func envString(key, def string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		return v
-	}
-	return def
 }

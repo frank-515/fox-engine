@@ -24,6 +24,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+
+	"github.com/frank-515/fox-engine/internal/demos"
 )
 
 func main() {
@@ -35,8 +37,14 @@ func main() {
 		tol     = flag.Int("tolerance", 2, "per-channel difference that still counts as equal (0-255)")
 		maxPct  = flag.Float64("max-diff", 0.001, "fraction of differing pixels allowed (0.001 = 0.1%)")
 		quiet   = flag.Bool("quiet", false, "only print on failure")
+		table   = flag.Bool("table", false, "compare every shot in internal/demos against its baseline")
+		dir     = flag.String("dir", "dist/capture-visreg", "with -table: where the captures live")
 	)
 	flag.Parse()
+
+	if *table {
+		os.Exit(runTable(*dir, *tol, *maxPct, *quiet))
+	}
 
 	if *want == "" || *got == "" {
 		fmt.Fprintln(os.Stderr, "visreg: -want and -got are required")
@@ -80,6 +88,50 @@ func main() {
 		fmt.Printf("FAIL: %.4f%% of pixels differ, limit %.4f%%\n", res.Ratio()*100, *maxPct*100)
 		os.Exit(1)
 	}
+}
+
+// runTable compares the whole capture set. One process per shot was the old
+// shape in the Makefile; it meant nine chances to forget a line, and no single
+// place that knew how many pictures there are. The table knows.
+func runTable(dir string, tol int, maxPct float64, quiet bool) int {
+	bad := 0
+	for _, s := range demos.Shots() {
+		want := demos.BaselinePath(s.Name)
+		got := filepath.Join(dir, s.Name, "frame.png")
+		w, err := readPNG(want)
+		if err != nil {
+			fmt.Printf("FAIL %s: baseline: %v\n", s.Name, err)
+			bad++
+			continue
+		}
+		g, err := readPNG(got)
+		if err != nil {
+			fmt.Printf("FAIL %s: capture: %v\n", s.Name, err)
+			bad++
+			continue
+		}
+		res := Compare(w, g, Options{Tolerance: tol})
+		res.Baseline, res.Capture = want, got
+		if res.Different() {
+			out := filepath.Join(dir, s.Name+".diff.png")
+			if err := writeDiff(out, w, g, res); err == nil && !quiet {
+				fmt.Printf("  diff image: %s\n", out)
+			}
+		}
+		ok := res.SameShape && res.Ratio() <= maxPct
+		if !ok || !quiet {
+			fmt.Printf("%s %s: %s\n", map[bool]string{true: "ok  ", false: "FAIL"}[ok], s.Name, res.Summary())
+		}
+		if !ok {
+			bad++
+		}
+	}
+	if bad > 0 {
+		fmt.Printf("visreg: %d of %d baselines regressed\n", bad, len(demos.Shots()))
+		return 1
+	}
+	fmt.Printf("visreg: %d baselines match\n", len(demos.Shots()))
+	return 0
 }
 
 // Options tunes the comparison.

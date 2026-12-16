@@ -706,3 +706,59 @@ grep -rn "snapshotMap" examples/ | wc -l    # 0：裸 map 快照已不存在
   读 `world` 的路径没变；读 `screen` 大写键的外部脚本要改一行。
 - `uilab` 的 `frame` 在快照里自带帧号，协议信封拿不到 `FrameNumber` 时以快照的为准（`frame: 0` 才回填）。
 
+
+## ㉒ 注册表与门禁：示例一处声明，数字自动对账（`v0.17.1-registry`）
+
+㉑ 把胶水收进了一个包，但**"有几个示例、几张基线、哪些名字能托管"还散在四个地方**：`cmd/fox-headless` 的五路
+`switch`、`internal/mcpserver` 的白名单与工具描述、Makefile 的 9 段 `FOX_CAPTURE=…`、以及文档里手写的计数。
+这一期把它们全挂到一张表上，并给"表和现实不一致"这件事加了闸。
+
+| # | 验收项 | 证据 | 命令 |
+| --- | --- | --- | --- |
+| 1 | 示例注册表 | `internal/demos`：5 条 `Demo{Name,Dir,Summary,Build}`（各带 headless 构建参数）+ 11 条 `Shot{Name,Dir,Frame,Args,Env}` | `go run ./internal/democheck` |
+| 2 | 宿主查表 | `cmd/fox-headless` 的 `newWorld`/`startWindows`/字体常量全部消失，只剩 `demos.Build(name, demos.Options{…})` | `grep -c "examples/" cmd/fox-headless/main.go` → 0 |
+| 3 | MCP 查表 | 白名单 `!demos.Has(game)`；错误信息与 `game` 参数描述都由 `demos.Names()` 生成 | `grep -n "demos.Has" internal/mcpserver/tools_headless.go` |
+| 4 | Makefile 查表 | `baseline`/`visreg` 只剩 `captureall` + `visreg -table` 两行 | `make visreg` |
+| 5 | 抓帧一条命令 | `internal/captureall`：并发跑表里每条 shot，写 `dist/capture-visreg/<name>/frame.png`，先删旧图（旧图会让失败看起来像成功） | `go run ./internal/captureall -out dist/x -j 4` |
+| 6 | 比对一条命令 | `visreg -table`：11 条基线循环比对，逐条 diff 图落在同目录 | `go run ./internal/visreg -table -dir dist/x` |
+| 7 | 文档对账 | `internal/doccheck`：包数、行数、测试函数、工具/provider 数、基线数，按**登记过的句式**逐条核对 | `make doccheck` |
+| 8 | 注册表对账 | `internal/democheck`：目录存在、`main.go` 在、shot 唯一、env 必须是 `FOX_*`、基线存在且 480×270、孤儿基线报错 | `make democheck` |
+| 9 | 三条新门禁 | `make check` = `fmt-check vet test doccheck democheck`（`fmt` 从"写入式"改成"检查式"，另留 `make fmt` 修） | `make check` |
+| 10 | 净减 | `examples/**/*.go`：7912 → **7273 行**（−639），见下方"减了什么" | `find examples -name '*.go' \| xargs cat \| wc -l` |
+
+### 减了什么（同一份代码的第 N 份副本）
+
+- **五个 `main.go` 的入口胶水**：两套环境读取（`envString`/`envInt`，`crates` 里还有第三套手写数字解析）、
+  `-capture`/`-capture-frame` 注册、"问了就挂 Capture"分支、四份 `fontPath` 常量与它上面那段一样的注释 →
+  `internal/demohost/entry.go` 的 `DefineCapture`/`EnvString`/`EnvInt`/`EnvBool`/`Font`/`Module`。
+- **`examples/crates` 自己写的 `captureModule`**（60 行，裸 map 写 `scene.json`）→ `demohost.NewCapture` +
+  `sandbox.Snapshot()` 返回类型化 `cratesScene`。顺手补了 `sandbox.Size()`，`scene.json.screen` 从 `0x0` 变成
+  `{480,270,3}`。
+- **五份 `schema_test.go` 的同一段断言** → `internal/demohost/schematest.Check`，每个示例剩 5 行。
+
+### 复跑
+
+```bash
+export CGO_ENABLED=0
+make check                                  # 含 3 条新门禁
+gofmt -l pkg examples cmd internal           # 空
+go vet ./...                                 # 空
+go test ./...                                # 472 函数，53 包
+make visreg                                  # 11 张基线 129600 px 一致（新增 uilab-modal、diorama-menu）
+make headless-check                          # 107 条全过
+make playtest                                # 300 帧 "the run still plays"
+make doccheck                                # 53 包 / 472 测试 / 41 工具 / 11 基线，全部对得上
+```
+
+### 这一期被门禁抓到的真实漂移
+
+`doccheck` 第一次跑就抓到 4 处：`STATUS.md` 写着"48 个包 / 27 pkg / 8 internal / 39.1k 行 / 3 张基线"、
+`MCP.md` 写着"Thirty-eight tools"、`HEADLESS.md` 写着"暴露 19 个工具"。真值是 52 包（27/12/2/11）、
+40k 行、11 张基线、41 工具、22 个无头工具。这些数字此前每期都在错、每期都没人发现——现在错了 `make check` 就红。
+
+### 已知边界
+
+- `doccheck` 只核对**登记过的句式**（当前态描述）。`ACCEPTANCE`/`AUDIT` 里"当时 31 包 357 测试"那类历史快照
+  不参与核对，也不该被改写。
+- 表驱动后加一个示例仍需手写 `Demo.Build`（世界构造本来就只有示例自己知道）；能自动的只有名字、目录、
+  构建参数、抓帧与白名单。

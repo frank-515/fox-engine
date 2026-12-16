@@ -1,6 +1,6 @@
 # Fox Engine 现状与下一步
 
-- 版本：`v0.17.0-dedup`
+- 版本：`v0.17.1-registry`
 - 日期：2026-12-16
 - 用途：一页看懂"现在有什么、缺什么、下一步做什么"。细节在 `docs/SUBSYSTEMS.md`（API）、
   `docs/ACCEPTANCE.md`（12 项验收，逐项证据+命令）、`docs/DEPENDENCIES.md`（依赖）、
@@ -32,7 +32,7 @@
 | ECS | donburi 薄包装：延迟销毁、`Position`/`Velocity`/`Name` 三个约定组件 |
 | 素材 | 单一 `manifest.json`、按场景加载/卸载（引用计数）、fsnotify 热重载（61ms）+ 轮询退路、F5 强制重载 |
 | 打包 | `atlasgen` 图集工具、`pakgen` → `.pak`（zip + 清单 + 逐文件 SHA-256）、字体子集化（7.3 MB → 741 KB） |
-| 工程 | 视觉回归（3 张基线逐像素比对）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟 |
+| 工程 | 视觉回归（11 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移 |
 | 玩法零件 | `prefab`（代码构造 + JSON 覆盖）、`attr`（属性 + 变化事件）、`particles`（确定性池）、`feedback`（顿帧/闪白/飘字） |
 | 音频 | WAV/OGG/MP3 按魔数嗅探解码、按名播放、BGM 交叉淡变、静音、`nil` 后端可无头跑 |
 | UI | **一套 API**：`ui.Scene` + 树形 `ui.Node`（相对父节点坐标、每帧布局）。控件 11 种：面板/文字/按钮/开关/滑块/选项/列表/槽位/进度条/分隔线/精灵；浮动窗口可拖可叠可关，槽位可拖放交换，列表滚轮+拖动+惯性，提示与 toast 齐备；控件（`control.go`）与包装（`chrome.go`，`Chrome` 接口可替换）分离 |
@@ -40,7 +40,7 @@
 | UI 数据量 | **变高列表**（换行行高不一，滚动按像素，1000 行只遍历可见的 ≤12 行）、**虚拟网格**（216 格背包不是 216 个节点）、**单行输入框**（打字/退格/MaxLen/Hint）；布局助手 `Place`/`VBox`/`HBox`/`Theme.Inset`（九宫锚点，不写死坐标） |
 | **3D** | `pkg/gfx3d` 软件光栅：盒子/平面/棱台/OBJ 网格、透视相机 + 轨道、平行光 + 环境光、背面剔除、近平面裁剪、屏幕空间自适应细分、画家排序、纹理合批、billboard；**同一渲染器能画满屏场景，也能画进 UI 里 110×94 的转台**（`ui.Custom` + `OnDraw`） |
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
-| AI 开发桥 | MCP over stdio，41 个工具 / 9 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** |
+| AI 开发桥 | MCP over stdio，41 个工具 / 9 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击**；可托管的 demo 名单直接查注册表 |
 
 做不到（有意为之，不是漏做）：
 
@@ -52,8 +52,8 @@
 
 ## 二、代码地图
 
-**48 个包**（27 个 `pkg` + 8 个 `internal` + 2 个 `cmd` + 11 个示例包），约 39.1k 行 Go（含测试），
-**472 个测试函数 + 3 个基准**，`make check` 全绿。
+**53 个包**（27 个 `pkg` + 13 个 `internal` + 2 个 `cmd` + 11 个示例包），约 39.9k 行 Go（含测试），
+**472 个测试函数 + 3 个基准**，`make check`（fmt-check + vet + test + doccheck + democheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -111,7 +111,7 @@
 | 字体 | 7 316 996 B → **741 120 B / 3 919 字** | `make font` |
 | 素材目录 / `.pak` | 7.8 MB → **840 KB**；`game.pak` **324 KB**（源的 35%） | `make pak` |
 | 3D 场景 | 10 物体 / 512 三角形 / 剔除 146 / 细分 1682 / 绘制 1933 / 合批 171（480×270，第 20 帧） | `fox_headless_state` |
-| 视觉回归 | 9 张基线（`topdown`/`platformer`/`crates`/`uilab`/`uilab-chat`/`enchant` 的 bag、table、light 三态 + `diorama`）**129600 px 完全一致** | `make visreg` |
+| 视觉回归 | 11 张基线（`topdown`/`platformer`/`crates`/`uilab`/`uilab-chat`/`uilab-modal`/`enchant` 的 bag、table、light 三态 + `diorama`/`diorama-menu`）**129600 px 完全一致** | `make visreg` |
 | playtest | 300 帧 = 535 单位 / 34 发 / 6 破坏 / 13 伤害 / 209 实体 / 49.5 fps | `make playtest` |
 | 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧、UI 页第 20 帧、附魔台第 20 帧（背包开着）、陈列室第 20 帧（木箱展品）同样相同 | `make headless-check`（**107 条全过**） |
 | 无头吞吐 | `step 600` ≈ 数十毫秒（命令排空，不等 60 次 tick） | `fox_headless_step` 实测 180 帧 6.1 ms |

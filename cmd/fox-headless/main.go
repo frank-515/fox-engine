@@ -27,7 +27,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
-	"fmt"
 	"io"
 	"log"
 	"os"
@@ -35,39 +34,14 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
-	diorama "github.com/frank-515/fox-engine/examples/diorama/game"
-	enchant "github.com/frank-515/fox-engine/examples/enchant/game"
-	"github.com/frank-515/fox-engine/examples/platformer/game"
-	topdown "github.com/frank-515/fox-engine/examples/topdown/game"
-	uilab "github.com/frank-515/fox-engine/examples/uilab/game"
-	"github.com/frank-515/fox-engine/internal/demohost"
+	"github.com/frank-515/fox-engine/internal/demos"
 	"github.com/frank-515/fox-engine/pkg/headless"
 )
-
-// uilabFont is the pixel font the UI demo lays out against.
-const uilabFont = "examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf"
-
-// enchantFont is the same face; one font for every demo keeps the subsets honest.
-const enchantFont = uilabFont
-
-// startWindows says which floating windows a UI world should open at frame 0.
-type startWindows struct {
-	bag, set bool
-	theme    string
-	// menu and exhibit open the 3D demo on its title screen or on a chosen
-	// exhibit, so a parity run can pin down which picture it means.
-	menu    bool
-	exhibit string
-	// tab and modal open the UI demo on the 聊天 page or with a dialog up, so a
-	// screenshot of a page that needs two clicks does not need a scripted run.
-	tab   int
-	modal bool
-}
 
 func main() {
 	var (
 		gameName = flag.String("game", "platformer", "which world to host: platformer | topdown | uilab | enchant | diorama")
-		assetsD  = flag.String("assets", topdown.AssetsDir, "asset directory (topdown)")
+		assetsD  = flag.String("assets", "", "asset directory (topdown; empty means the demo default)")
 		hud      = flag.Bool("hud", true, "draw the shooter's readout panel (topdown only)")
 		auto     = flag.Bool("auto", false, "let the demo play itself (same as the window's FOX_AUTO=run)")
 		bag      = flag.Bool("bag", false, "open the enchant demo's bag window at frame 0")
@@ -83,9 +57,15 @@ func main() {
 	)
 	flag.Parse()
 
-	world, err := newWorld(*gameName, *auto, *assetsD, *hud, startWindows{
-		bag: *bag, set: *set, theme: *theme, menu: *menu, exhibit: *exhibit,
-		tab: *uTab, modal: *uModal,
+	world, err := demos.Build(*gameName, demos.Options{
+		Auto:      *auto,
+		AssetsDir: *assetsD,
+		HUD:       *hud,
+		Start: demos.Start{
+			Tab: *uTab, Modal: *uModal,
+			Bag: *bag, Settings: *set, Theme: *theme,
+			Menu: *menu, Exhibit: *exhibit,
+		},
 	})
 	if err != nil {
 		log.Fatalf("headless: %v", err)
@@ -120,93 +100,6 @@ func main() {
 		_ = c.Close()
 	}
 	log.Printf("headless: %s done after %s (%d commands)", *gameName, time.Since(start).Round(time.Millisecond), h.handled)
-}
-
-// newWorld builds the requested game. Adding a third demo means adding a case
-// here and nothing else: the protocol does not know what a platformer is.
-func newWorld(name string, auto bool, assetsDir string, hud bool, start startWindows) (headless.World, error) {
-	switch name {
-	case "platformer":
-		w := game.NewWorld(game.WorldOptions{
-			Auto:   auto,
-			NoSave: true, // a test must not inherit a save file from the developer
-			// "sprites" is half the reason a headless host exists.
-			TrackSprites: true,
-			// Frame N must always be the same picture, or a captured frame is
-			// not evidence of anything.
-			Deterministic: true,
-		})
-		return demohost.New(w), nil
-
-	case "topdown":
-		// A headless shooter must not watch the asset directory (a reload would
-		// make frame N depend on when the test ran), must not open a sound card,
-		// and must not draw the frame-time overlay (its numbers change every run).
-		// The HUD stays on: it is part of the picture a player sees.
-		w, err := topdown.NewWorld(topdown.WorldOptions{
-			AssetsDir:     assetsDir,
-			HotReload:     false,
-			NoAudio:       true,
-			HUD:           hud,
-			Auto:          autoModeName(auto),
-			TrackSprites:  true,
-			Deterministic: true,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return demohost.New(w), nil
-
-	case "enchant":
-		w, err := enchant.NewWorld(enchant.Options{
-			FontPath:      enchantFont,
-			StartBag:      start.bag,
-			StartSettings: start.set,
-			StartTheme:    start.theme,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return demohost.New(w), nil
-
-	case "diorama":
-		w, err := diorama.NewWorld(diorama.Options{
-			FontPath:      uilabFont,
-			Deterministic: true,
-			StartMenu:     start.menu,
-			StartItem:     start.exhibit,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return demohost.New(w), nil
-
-	case "uilab":
-		// The UI demo exists to be clicked. It loads a font and nothing else, so
-		// there is no asset directory, no hot reload and no sound to switch off —
-		// only determinism, which every headless world gets.
-		w, err := uilab.NewWorld(uilab.Options{
-			FontPath:      uilabFont,
-			Deterministic: true,
-			StartTab:      start.tab,
-			StartModal:    start.modal,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return demohost.New(w), nil
-
-	default:
-		return nil, fmt.Errorf("unknown game %q (have: platformer, topdown, uilab, enchant, diorama)", name)
-	}
-}
-
-// autoModeName maps the host's -auto flag to the demo's spelling.
-func autoModeName(auto bool) string {
-	if auto {
-		return "run"
-	}
-	return ""
 }
 
 // job is one line from stdin: either a parsed request or the reason it did not

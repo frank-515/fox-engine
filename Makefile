@@ -113,6 +113,7 @@ DIORAMA ?= ./examples/diorama
 # is always the same picture. The overlay and the HUD are off because they print
 # wall-clock numbers that change on every run.
 DET = FOX_DET=1 FOX_DEBUG=0 FOX_HUD=0
+BASELINE_DIR ?= docs/img/baselines
 
 .PHONY: run-platformer
 run-platformer: ## Run the platformer demo
@@ -163,68 +164,21 @@ playtest: ## Let the top-down demo play itself, then judge the report
 	$(GO) run ./internal/playtest -in dist/playtest/playtest.json
 
 .PHONY: baseline
-baseline: ## Refresh the visual regression baselines from fresh captures
+baseline: ## Refresh every visual baseline from fresh captures (table in internal/demos)
 	rm -rf dist/capture-visreg
-	$(DET) FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/topdown FOX_CAPTURE_FRAME=70 $(GO) run $(EXAMPLE)
-	FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/platformer FOX_CAPTURE_FRAME=200 $(GO) run $(PLATFORMER)
-	FOX_WIRE=1 FOX_CAPTURE=dist/capture-visreg/crates FOX_CAPTURE_FRAME=240 $(GO) run $(CRATES)
-	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/uilab FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB)
-	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/uilab-chat FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 3
-	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag
-	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-table FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT)
-	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-light FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag -theme light
-	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/diorama FOX_CAPTURE_FRAME=20 $(GO) run $(DIORAMA) -exhibit crate
-	mkdir -p docs/img/baselines
-	cp dist/capture-visreg/topdown/frame.png docs/img/baselines/topdown.png
-	cp dist/capture-visreg/platformer/frame.png docs/img/baselines/platformer.png
-	cp dist/capture-visreg/crates/frame.png docs/img/baselines/crates.png
-	cp dist/capture-visreg/uilab/frame.png docs/img/baselines/uilab.png
-	cp dist/capture-visreg/uilab-chat/frame.png docs/img/baselines/uilab-chat.png
-	cp dist/capture-visreg/enchant/frame.png docs/img/baselines/enchant.png
-	cp dist/capture-visreg/enchant-table/frame.png docs/img/baselines/enchant-table.png
-	cp dist/capture-visreg/enchant-light/frame.png docs/img/baselines/enchant-light.png
-	cp dist/capture-visreg/diorama/frame.png docs/img/baselines/diorama.png
-	@echo "baselines: docs/img/baselines/{topdown,platformer,crates,uilab,uilab-chat,enchant,enchant-table,enchant-light,diorama}.png"
+	$(GO) run ./internal/captureall -out dist/capture-visreg
+	mkdir -p $(BASELINE_DIR)
+	@for d in dist/capture-visreg/*/; do \
+		name=$$(basename "$$d"); \
+		cp "$$d/frame.png" "$(BASELINE_DIR)/$$name.png"; \
+		echo "baseline: $$name.png"; \
+	done
 
 .PHONY: visreg
 visreg: ## Compare fresh captures against the committed baselines
 	rm -rf dist/capture-visreg
-	$(DET) FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/topdown FOX_CAPTURE_FRAME=70 $(GO) run $(EXAMPLE)
-	FOX_AUTO=run FOX_CAPTURE=dist/capture-visreg/platformer FOX_CAPTURE_FRAME=200 $(GO) run $(PLATFORMER)
-	FOX_WIRE=1 FOX_CAPTURE=dist/capture-visreg/crates FOX_CAPTURE_FRAME=240 $(GO) run $(CRATES)
-	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/uilab FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB)
-	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/uilab-chat FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 3
-	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag
-	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-table FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT)
-	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/enchant-light FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag -theme light
-	FOX_DET=1 FOX_CAPTURE=dist/capture-visreg/diorama FOX_CAPTURE_FRAME=20 $(GO) run $(DIORAMA) -exhibit crate
-	$(GO) run ./internal/visreg -want docs/img/baselines/topdown.png \
-		-got dist/capture-visreg/topdown/frame.png \
-		-out dist/capture-visreg/topdown.diff.png
-	$(GO) run ./internal/visreg -want docs/img/baselines/platformer.png \
-		-got dist/capture-visreg/platformer/frame.png \
-		-out dist/capture-visreg/platformer.diff.png
-	$(GO) run ./internal/visreg -want docs/img/baselines/crates.png \
-		-got dist/capture-visreg/crates/frame.png \
-		-out dist/capture-visreg/crates.diff.png
-	$(GO) run ./internal/visreg -want docs/img/baselines/uilab.png \
-		-got dist/capture-visreg/uilab/frame.png \
-		-out dist/capture-visreg/uilab.diff.png
-	$(GO) run ./internal/visreg -want docs/img/baselines/uilab-chat.png \
-		-got dist/capture-visreg/uilab-chat/frame.png \
-		-out dist/capture-visreg/uilab-chat.diff.png
-	$(GO) run ./internal/visreg -want docs/img/baselines/enchant.png \
-		-got dist/capture-visreg/enchant/frame.png \
-		-out dist/capture-visreg/enchant.diff.png
-	$(GO) run ./internal/visreg -want docs/img/baselines/enchant-table.png \
-		-got dist/capture-visreg/enchant-table/frame.png \
-		-out dist/capture-visreg/enchant-table.diff.png
-	$(GO) run ./internal/visreg -want docs/img/baselines/enchant-light.png \
-		-got dist/capture-visreg/enchant-light/frame.png \
-		-out dist/capture-visreg/enchant-light.diff.png
-	$(GO) run ./internal/visreg -want docs/img/baselines/diorama.png \
-		-got dist/capture-visreg/diorama/frame.png \
-		-out dist/capture-visreg/diorama.diff.png
+	$(GO) run ./internal/captureall -out dist/capture-visreg
+	$(GO) run ./internal/visreg -table -dir dist/capture-visreg -quiet
 
 .PHONY: shot-menu
 shot-menu: ## Render a frame with the pause menu open (UI layer evidence)
@@ -291,5 +245,19 @@ lint: ## Run golangci-lint (must be installed separately)
 fmt: ## Format the tree
 	gofmt -w .
 
+.PHONY: fmt-check
+fmt-check: ## Fail if anything needs formatting (the gate; `make fmt` is the fix)
+	@out=$$(gofmt -l pkg internal cmd examples tools 2>/dev/null); \
+	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	@echo "gofmt: clean"
+
+.PHONY: doccheck
+doccheck: ## Reconcile the numbers the docs claim with the tree
+	$(GO) run ./internal/doccheck
+
+.PHONY: democheck
+democheck: ## Verify the demo registry matches the disk and the baselines
+	$(GO) run ./internal/democheck
+
 .PHONY: check
-check: fmt vet test ## Format, vet and test in one go
+check: fmt-check vet test doccheck democheck ## The full gate: format, vet, test, doc numbers, demo registry
