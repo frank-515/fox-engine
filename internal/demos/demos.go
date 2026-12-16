@@ -238,6 +238,13 @@ var shots = []Shot{
 	{Name: "settings-en", Dir: "./examples/topdown", Frame: 30,
 		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run", "FOX_SETTINGS=1",
 			"FOX_LOCALE=en", "FOX_CONFIG_DIR=dist/capture-config/settings-en")},
+	// The audio page of the same screen: the three bus faders are what R3 added to
+	// the mixer, and a row nobody can reach is a row nobody can trust. Same pinned
+	// config directory so the picture does not depend on a local settings file.
+	{Name: "settings-audio", Dir: "./examples/topdown", Frame: 30,
+		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run", "FOX_SETTINGS=1",
+			"FOX_SETTINGS_TAB=audio", "FOX_LOCALE=en",
+			"FOX_CONFIG_DIR=dist/capture-config/settings-audio")},
 	{Name: "platformer-story", Dir: "./examples/platformer", Frame: 20, Args: []string{"-story", "owl"}, Env: Deterministic},
 	{Name: "crates", Dir: "./examples/crates", Frame: 240, Env: []string{"FOX_WIRE=1"}},
 	{Name: "uilab", Dir: "./examples/uilab", Frame: 20, Env: Deterministic},

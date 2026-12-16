@@ -1047,7 +1047,7 @@ make playtest           # 300 帧 "the run still plays"
 export CGO_ENABLED=0
 make check              # 61 包 / 639 测试函数 / 48 工具 / 14 基线（doccheck 全对）
 make visreg             # 14 张基线一致（3 张 3D 已按新管线重拍）
-make headless-check     # 155 条，含 checkDiorama 的 3D 断言
+make headless-check     # 157 条，含 checkDiorama 的 3D 断言
 go test ./pkg/gfx3d -run XXX -bench . -benchtime 2s -count 2
 #   480x270  1.56–1.61 ms/帧 ；960x540  5.82–6.13 ms/帧
 make gltf               # 重新生成 examples/diorama/assets/lantern.glb
@@ -1565,4 +1565,66 @@ make headless-check                            # 含 hold pause → menu.setting
 
 ```sh
 go run ./examples/topdown     # Esc → 设置 → 语言 → English；关闭后重开 demo，界面仍是英文
+```
+
+## ㊱ R3：音频总线、ducking、流式音乐、电平表
+
+### 保证
+
+- **六条总线，音量是三层相乘**：`master / music / sfx / ui / voice / ambient`。
+  `busVolume(b) = gain[b] × master × duck[b]`，包内每一处 `SetVolume` 都从这里取，
+  所以"音乐 50% + 主音量 50% + 被台词压下 0.4"就是 0.1，而不是某处漏乘。
+  `PlayOn(bus, name)` / `PlayOnWith` 指定总线；`SetBusGain(bus, v)` 对**正在播的** voice 下一帧生效。
+- **主音量与三条推子都由设置驱动**：`settings.MusicVolume/SfxVolume/VoiceVolume`
+  （默认 0.5 / 0.8 / 1.0，`Validate` 校验 NaN 与越界，`Load` 对缺字段的老文件回填默认，
+  不至于升级后突然静音），`demohost.ApplyAudio` 把它们平方后写进三条总线。
+- **ducking 默认开**：`BusVoice` 上有活 voice → `BusMusic` 在 0.1s 内落到 **0.4**，
+  台词结束后 0.5s 内升回 1。`SetAutoDuck(false)` 可关；**调用方自己 `Duck` 过的总线不被自动规则覆盖**
+  （D-353，`Release` 交还）。
+- **流式音乐内存与曲长无关**：`OpenMusic` 只解码 0.5s（88 200 B 环）+ 一个 chunk 的余量。
+  测试用 30 秒（5.3 MB 解码量）的文件测"读到第一个 chunk 时源只被读了不到 3 个 chunk"。
+  EOF 时 reader 自己回绕，循环不依赖设备长度；`ErrStreamUnsupported` 说清拒绝原因（采样率/位深）。
+- **一帧一千次 Play 不会 panic，也不会突破预算**：48 个 slot 封顶，同级只丢（`Dropped` 增长），
+  更高优先级抢占（`Stolen` 增长）；`PriorityVoice > PriorityWeapon > PriorityEffect > PriorityUI`。
+- **F3 报每一条总线**：`demohost.AudioLines` 给出 `master/music/sfx/ui/voice/ambient`
+  各自的 dB（地板 −60，静音显示 `—`）与活跃 voice 数，master 行聚合全部。
+- **设置页有音频页**：分页行 `Pages: < Display > / < Audio >`，音频页是
+  主音量 / 音乐 / 音效 / 语音 / 静音 五行，全部即时写盘并用同一帧生效。
+  英文基线 `docs/img/baselines/settings-audio.png`（480×270）就是证据。
+
+### 不保证
+
+见 `docs/DECISIONS.md` 三十八节末尾：电平表是应用增益而非采样级 RMS、无实时 DSP（混响/低通/压缩）、
+无 3D 位置音、流式只走 BGM、duck 只由 voice 自动触发。
+
+### 复跑
+
+```sh
+cd /Users/frank515/Desktop/fox-engine
+export CGO_ENABLED=0
+
+go test ./pkg/audio -count=1 -v                # 含 bus/duck/stream/burst 四组
+go run ./internal/doccheck                     # 799 tests / 17 baselines
+make visreg                                    # 17 张基线（含 settings-en / settings-audio）
+make headless-check                            # 无头协议 157 条
+
+# 音频页与电平表的真人路径（有声音的机器上）
+go run ./examples/topdown
+#   Esc → 设置 → Pages: Audio → 拖 Music/Sfx/Voice，M 静音
+#   F1 → F3：audio 区每总线一行；按住 V（或手柄 X）听 music 掉到 40% 再回来
+```
+
+音频页基线（`settings-audio` 条目的原样命令）：
+
+```sh
+FOX_DET=1 FOX_DEBUG=0 FOX_HUD=0 FOX_AUTO=run FOX_SETTINGS=1 FOX_SETTINGS_TAB=audio \
+  FOX_LOCALE=en FOX_CONFIG_DIR=dist/capture-config/settings-audio \
+  FOX_CAPTURE=dist/capture-settings-audio FOX_CAPTURE_FRAME=30 go run ./examples/topdown
+```
+
+流式音乐的真实用法（`examples/topdown` 目前仍用整曲 `PlayMusic`，接口已可直调）：
+
+```go
+f, _ := os.Open("bgm.ogg")          // 44.1kHz；循环由 reader 负责
+sys.OpenMusic(f, audio.FormatOGG)   // Streamer 后端下内存恒为 ~88KB
 ```

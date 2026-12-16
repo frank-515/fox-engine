@@ -27,6 +27,8 @@ import (
 const (
 	sliderNameWidth  = 56
 	sliderValueWidth = 34
+	// sliderValueGap keeps the knob off the number it is reporting.
+	sliderValueGap = 6
 )
 
 // dragThreshold is the distance, in logical pixels, that separates a click from a

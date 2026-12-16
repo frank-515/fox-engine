@@ -187,9 +187,7 @@ func NewWorld(opts WorldOptions) (*World, error) {
 		g.dbg = dbg
 		dbg.AddSection(debug.Section{Title: "world", Lines: g.debugWorld})
 		dbg.AddSection(debug.Section{Title: "audio", Lines: func() []string {
-			st := g.au.Stats()
-			return []string{fmt.Sprintf("clips %d, live %d/%d, stolen %d, dropped %d",
-				st.Clips, st.SfxLive, st.Limit, st.Stolen, st.Dropped)}
+			return demohost.AudioLines(g.au)
 		}})
 		dbg.AddSection(debug.Section{Title: "assets", Lines: func() []string {
 			return []string{fmt.Sprintf("loaded %d, reloads %d", loader.Count(), loader.Reloads)}
@@ -417,6 +415,7 @@ var gameBindings = []bindingDef{
 	{"fire", actFire, []ebiten.Key{ebiten.KeySpace}},
 	{"assets.reload", actReload, []ebiten.Key{ebiten.KeyF5}},
 	{"audio.mute", actMute, []ebiten.Key{ebiten.KeyM}},
+	{"audio.voice", actVoice, []ebiten.Key{ebiten.KeyV}},
 	{"pause", actPause, []ebiten.Key{ebiten.KeyEscape}},
 }
 
@@ -427,6 +426,8 @@ func bindAll(in *input.Map) {
 		in.Bind(b.action, b.keys...)
 	}
 	in.BindButtons(actFire, ebiten.GamepadButton0)
+	// X on a pad talks, so a controller player can hear the ducking too.
+	in.BindButtons(actVoice, ebiten.GamepadButton2)
 }
 
 // inputModule just samples the map once per frame. Keeping it a module (and not a

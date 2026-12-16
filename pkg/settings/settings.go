@@ -70,9 +70,15 @@ type Settings struct {
 	Height       int     `json:"height"`
 	VSync        bool    `json:"vsync"`
 	MasterVolume float64 `json:"masterVolume"`
-	Muted        bool    `json:"muted"`
-	Theme        string  `json:"theme"`
-	Locale       string  `json:"locale"`
+	// The three bus faders, beside the master. They are separate because a
+	// player's "music is too loud" is a different complaint from "the game is too
+	// loud", and a game with one slider can only answer the second one.
+	MusicVolume float64 `json:"musicVolume"`
+	SfxVolume   float64 `json:"sfxVolume"`
+	VoiceVolume float64 `json:"voiceVolume"`
+	Muted       bool    `json:"muted"`
+	Theme       string  `json:"theme"`
+	Locale      string  `json:"locale"`
 
 	// Bindings maps an action name to the keyboard keys that produce it, written
 	// as portable names ("A", "Space", "ArrowLeft") rather than key codes: a code
@@ -96,8 +102,14 @@ func Default() Settings {
 		Height:       540,
 		VSync:        true,
 		MasterVolume: 0.8,
-		Theme:        "fox",
-		Locale:       "zh",
+		// The same two levels pkg/audio starts from (music under SFX), and a voice
+		// bus at unity: speech is the one thing nobody ever wants quieter than the
+		// explosions it is answering.
+		MusicVolume: 0.5,
+		SfxVolume:   0.8,
+		VoiceVolume: 1,
+		Theme:       "fox",
+		Locale:      "zh",
 	}
 }
 
@@ -147,6 +159,19 @@ func (s Settings) Validate() (Settings, []string) {
 	if math.IsNaN(s.MasterVolume) || s.MasterVolume < 0 || s.MasterVolume > 1 {
 		notes = append(notes, fmt.Sprintf("master volume %v is not 0..1; using 1", s.MasterVolume))
 		s.MasterVolume = 1
+	}
+	for _, f := range []struct {
+		name string
+		v    *float64
+	}{
+		{"music", &s.MusicVolume},
+		{"sfx", &s.SfxVolume},
+		{"voice", &s.VoiceVolume},
+	} {
+		if math.IsNaN(*f.v) || *f.v < 0 || *f.v > 1 {
+			notes = append(notes, fmt.Sprintf("%s volume %v is not 0..1; using 1", f.name, *f.v))
+			*f.v = 1
+		}
 	}
 	if s.Theme == "" {
 		notes = append(notes, fmt.Sprintf("empty theme; using %q", Default().Theme))
@@ -270,6 +295,25 @@ func Parse(raw []byte) (Settings, []string, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return Default(), nil, fmt.Errorf("settings: %w", err)
 	}
+	// A file written before the bus faders existed has no musicVolume and decodes
+	// as 0 — "the player muted the music". Fill from the defaults rather than
+	// shipping an upgrade that silences everyone's soundtrack.
+	var have struct {
+		MusicVolume *float64 `json:"musicVolume"`
+		SfxVolume   *float64 `json:"sfxVolume"`
+		VoiceVolume *float64 `json:"voiceVolume"`
+	}
+	_ = json.Unmarshal(raw, &have)
+	def := Default()
+	if have.MusicVolume == nil {
+		s.MusicVolume = def.MusicVolume
+	}
+	if have.SfxVolume == nil {
+		s.SfxVolume = def.SfxVolume
+	}
+	if have.VoiceVolume == nil {
+		s.VoiceVolume = def.VoiceVolume
+	}
 	s, notes := s.Validate()
 	return s, notes, nil
 }
@@ -385,7 +429,8 @@ func Save(path string, s Settings) error {
 // settings screen and for the "did a newer build add something" question a
 // support log has to answer.
 func Keys() []string {
-	keys := []string{"height", "locale", "masterVolume", "mode", "muted", "theme", "version", "vsync", "width"}
+	keys := []string{"height", "locale", "masterVolume", "mode", "musicVolume", "muted",
+		"sfxVolume", "theme", "version", "voiceVolume", "vsync", "width"}
 	sort.Strings(keys)
 	return keys
 }

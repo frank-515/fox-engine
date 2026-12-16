@@ -571,9 +571,28 @@ func checkUI() {
 	went := sprites.cmd(headless.Request{Cmd: "click", X: centerX(setting.Rect), Y: centerY(setting.Rect)})
 	walked := sprites.cmd(headless.Request{Cmd: "ui"})
 	ok("ui: a tool can walk the pause menu to the settings page by name",
-		went.OK && went.Hit == "menu.settings" && findUI(walked.UI, "settings.volume") != nil,
+		went.OK && went.Hit == "menu.settings" && findUI(walked.UI, "settings.mode") != nil,
 		fmt.Sprintf("hit=%q widgets=%d err=%s", went.Hit, walked.Count, went.Error))
 
+	// The settings screen is two pages since R3. A tool that only ever saw the
+	// display page could never reach a fader, so this check walks the page strip
+	// too: click "Pages", land on the mixer, and find the music bus by name.
+	strip := findUI(walked.UI, "settings.tab")
+	if strip == nil {
+		fail("ui: the settings page has its page strip", "no settings.tab in the tree")
+		return
+	}
+	if findUI(walked.UI, "settings.music") != nil {
+		fail("ui: the mixer is one page away, not on the display page", "settings.music is on the first page")
+		return
+	}
+	// One click is one step: an Options row picks on release, the way it does when a
+	// hand presses it, so a single click on "Pages" lands on Audio.
+	turned := sprites.cmd(headless.Request{Cmd: "click", X: centerX(strip.Rect), Y: centerY(strip.Rect)})
+	mixed := sprites.cmd(headless.Request{Cmd: "ui"})
+	ok("ui: a tool can turn the page to the audio faders by name",
+		findUI(mixed.UI, "settings.music") != nil && findUI(mixed.UI, "settings.voice") != nil,
+		fmt.Sprintf("hit=%q widgets=%d err=%s", turned.Hit, mixed.Count, mixed.Error))
 	// The platformer gained a UI layer in P20 (the dialogue box), and it starts
 	// hidden: the honest answer is "no widgets on screen", not an error and not a
 	// panel nobody can see.

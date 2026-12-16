@@ -24,28 +24,53 @@ func page(t *testing.T, path string) *Page {
 	applied := 0
 	p := NewPage(660, 420, f, settings.Default(), func(settings.Settings) { applied++ })
 	p.Path = path
+	// A page with nowhere to push builds without its 控制 button (a button that
+	// does nothing is worse than none). These tests want the whole screen, so give
+	// it a sink and rebuild — the same three-step the host does.
+	p.Push = func(Layer) {}
+	p.build(660, 420, f)
 	return p
 }
 
+// The screen is two pages of six rows since R3: ten rows on one page did not fit
+// a 480×270 canvas, and the rows that fell off were the ones a player needs most.
+// So "every row exists" is now "every row exists on its page".
 func TestPageHasEveryRow(t *testing.T) {
 	p := page(t, "")
-	for _, name := range []string{
-		"settings.window", "settings.mode", "settings.size", "settings.vsync",
-		"settings.volume", "settings.muted", "settings.theme", "settings.locale",
-		"settings.reset", "settings.close", "settings.status", "settings.keys",
-	} {
+	display := []string{
+		"settings.tab", "settings.window", "settings.mode", "settings.size",
+		"settings.vsync", "settings.theme", "settings.locale",
+		"settings.reset", "settings.controls", "settings.close",
+		"settings.status", "settings.keys",
+	}
+	for _, name := range display {
 		if p.Scene.Find(name) == nil {
-			t.Fatalf("the screen is missing %s", name)
+			t.Fatalf("the display page is missing %s", name)
 		}
+	}
+
+	p.ShowTab(1)
+	audio := []string{
+		"settings.tab", "settings.volume", "settings.music", "settings.sfx",
+		"settings.voice", "settings.muted", "settings.status",
+	}
+	for _, name := range audio {
+		if p.Scene.Find(name) == nil {
+			t.Fatalf("the audio page is missing %s", name)
+		}
+	}
+	// And the pages really are separate: the display rows are gone on the audio page.
+	if p.Scene.Find("settings.mode") != nil {
+		t.Fatal("the audio page still holds the window mode row")
 	}
 }
 
 func TestPageIsFinishableWithTabOnly(t *testing.T) {
 	p := page(t, "")
-	p.Scene.FocusOn("settings.mode")
+	p.Scene.FocusOn("settings.tab")
 	want := []string{
-		"settings.size", "settings.vsync", "settings.volume", "settings.muted",
-		"settings.theme", "settings.locale", "settings.reset", "settings.close",
+		"settings.mode", "settings.size", "settings.vsync", "settings.theme",
+		"settings.locale", "settings.reset", "settings.controls", "settings.close",
 	}
 	for i, name := range want {
 		p.Scene.Update(ui.Input{Tab: 1})
@@ -55,8 +80,23 @@ func TestPageIsFinishableWithTabOnly(t *testing.T) {
 	}
 	// And it wraps, so a player who overshoots does not have to go back.
 	p.Scene.Update(ui.Input{Tab: 1})
-	if got := p.Scene.Focused().Name; got != "settings.mode" {
+	if got := p.Scene.Focused().Name; got != "settings.tab" {
 		t.Fatalf("Tab past the last control landed on %s", got)
+	}
+
+	// The same is true of the audio page: the tab strip is first there too, and
+	// every fader is reachable with Tab alone.
+	p.ShowTab(1)
+	p.Scene.FocusOn("settings.tab")
+	want = []string{
+		"settings.volume", "settings.music", "settings.sfx", "settings.voice",
+		"settings.muted", "settings.reset", "settings.controls", "settings.close",
+	}
+	for i, name := range want {
+		p.Scene.Update(ui.Input{Tab: 1})
+		if got := p.Scene.Focused().Name; got != name {
+			t.Fatalf("audio page: Tab %d landed on %s, want %s", i+1, got, name)
+		}
 	}
 }
 
@@ -83,6 +123,18 @@ func TestPageChangesApplyImmediately(t *testing.T) {
 		t.Fatal("the vsync toggle did not reach apply")
 	}
 
+	// The faders live on the audio page; switching pages and moving one has to
+	// reach apply just the same.
+	p.ShowTab(1)
+	p.Scene.FocusOn("settings.music")
+	p.Scene.Update(ui.Input{KeyLeft: true})
+	if p.S.MusicVolume >= settings.Default().MusicVolume {
+		t.Fatalf("the music slider did not step down: %v", p.S.MusicVolume)
+	}
+	if applied.MusicVolume != p.S.MusicVolume {
+		t.Fatalf("apply has music %v, the row has %v", applied.MusicVolume, p.S.MusicVolume)
+	}
+
 	p.Scene.FocusOn("settings.volume")
 	p.Scene.Update(ui.Input{KeyLeft: true})
 	if p.S.MasterVolume >= 0.8 {
@@ -98,6 +150,7 @@ func TestPageSavesOnEveryChange(t *testing.T) {
 	path := dir + "/settings.json"
 	p := page(t, path)
 
+	p.ShowTab(1)
 	p.Scene.FocusOn("settings.muted")
 	p.Scene.Update(ui.Input{Activate: true})
 	if _, err := os.Stat(path); err != nil {
@@ -159,33 +212,61 @@ func TestPageClosesAndRepaintsInANewTheme(t *testing.T) {
 }
 
 func TestPageRowGeometryStaysInsideTheWindow(t *testing.T) {
-	p := page(t, "")
-	win := p.Scene.Find("settings.window")
-	if win == nil {
-		t.Fatal("no window")
-	}
-	bottom := 0
-	for _, name := range []string{"settings.mode", "settings.size", "settings.vsync",
-		"settings.volume", "settings.muted", "settings.theme", "settings.locale",
-		"settings.reset", "settings.close", "settings.keys"} {
-		n := p.Scene.Find(name)
-		r := p.Scene.Abs(n)
-		if r.Max.Y > win.Rect.Dy()+win.Rect.Min.Y {
-			// The window's own rect is relative to the canvas here, and Abs is
-			// absolute; compare in absolute terms by adding the window origin once.
+	for _, tab := range []int{0, 1} {
+		p := page(t, "")
+		p.ShowTab(tab)
+		win := p.Scene.Find("settings.window")
+		if win == nil {
+			t.Fatal("no window")
+		}
+		names := []string{"settings.tab", "settings.reset", "settings.close", "settings.status", "settings.keys"}
+		if tab == 0 {
+			names = append(names, "settings.mode", "settings.size", "settings.vsync",
+				"settings.theme", "settings.locale")
+		} else {
+			names = append(names, "settings.volume", "settings.music", "settings.sfx",
+				"settings.voice", "settings.muted")
+		}
+		bottom := 0
+		for _, name := range names {
+			n := p.Scene.Find(name)
+			r := p.Scene.Abs(n)
 			if r.Max.Y > win.Rect.Max.Y {
-				t.Fatalf("%s at %v falls out of the window %v", name, r, win.Rect)
+				t.Fatalf("page %d: %s at %v falls out of the window %v", tab, name, r, win.Rect)
+			}
+			if r.Min.X < 0 || r.Max.X > 660 {
+				t.Fatalf("page %d: %s at %v is outside the canvas", tab, name, r)
+			}
+			if r.Max.Y > bottom {
+				bottom = r.Max.Y
 			}
 		}
-		if r.Min.X < 0 || r.Max.X > 660 {
-			t.Fatalf("%s at %v is outside the canvas", name, r)
-		}
-		if r.Max.Y > bottom {
-			bottom = r.Max.Y
+		if bottom > 420 {
+			t.Fatalf("page %d: the rows end at %d, below a 420px canvas", tab, bottom)
 		}
 	}
-	if bottom > 420 {
-		t.Fatalf("the rows end at %d, below a 420px canvas", bottom)
+}
+
+// The page must also survive the canvas it is actually used on: a 480×270 shooter,
+// which is half the width the first layout was designed for.
+func TestPageFitsAShooterCanvas(t *testing.T) {
+	f, err := text.LoadFile(filepath.Join("..", "..", Font), 13)
+	if err != nil {
+		t.Fatalf("font: %v", err)
+	}
+	for _, tab := range []int{0, 1} {
+		p := NewPage(480, 270, f, settings.Default(), nil)
+		p.Push = func(Layer) {}
+		p.build(480, 270, f)
+		p.ShowTab(tab)
+		win := p.Scene.Find("settings.window")
+		for _, name := range []string{"settings.tab", "settings.reset", "settings.controls",
+			"settings.close", "settings.status"} {
+			r := p.Scene.Abs(p.Scene.Find(name))
+			if r.Max.X > win.Rect.Max.X || r.Max.Y > win.Rect.Max.Y {
+				t.Fatalf("page %d on 480×270: %s at %v leaves the window %v", tab, name, r, win.Rect)
+			}
+		}
 	}
 }
 

@@ -109,6 +109,10 @@ const (
 	actFire   input.Action = "fire"
 	actReload input.Action = "assets.reload"
 	actMute   input.Action = "audio.mute"
+	// actVoice is a stand-in for a character line: the demo has no recorded voice
+	// track, so V plays the break clip on the voice bus. It exists because ducking
+	// is otherwise unobservable — the music has to be seen to drop.
+	actVoice input.Action = "audio.voice"
 	// Pause is an action, not a hard-coded key: it shows up in the rebinding page
 	// like every other control, and a headless harness can press it by name
 	// (`press pause`) instead of synthesising an OS keystroke.
@@ -245,6 +249,8 @@ type game struct {
 	// "audio/hit.wav" knows which name the mixer should replace.
 	clipPaths map[string]string
 	audioWarn bool
+	// voiceT is the seconds left before the held voice key may re-fire.
+	voiceT float64
 
 	// noAudio keeps a capture, a CI run or a headless host silent without
 	// changing the code path: the mixer is built with a nil backend, so every
@@ -721,6 +727,16 @@ func (g *game) updateFeel(c *engine.Ctx) {
 
 	if g.in.JustPressed(actMute) {
 		log.Printf("audio: muted %v", g.au.ToggleMute())
+	}
+
+	// A held key keeps the voice bus busy, which is what makes the music stay down:
+	// one-shot lines would let it spring back before anyone could hear the dip.
+	// Re-firing every 0.4s is the cheapest way to be "still talking" without a
+	// ten-second clip the repo does not have.
+	g.voiceT = max(0, g.voiceT-1.0/60)
+	if g.in.Pressed(actVoice) && g.voiceT <= 0 {
+		g.voiceT = 0.4
+		g.au.PlayOnWith(audio.BusVoice, clipBreak, audio.PriorityVoice)
 	}
 }
 

@@ -57,12 +57,18 @@ func UnbindAudio(au *audio.System) {
 // file stays the slider's own 0..1, so the number a player set is the number the
 // file says.
 func ApplyAudio(s settings.Settings) {
-	vol := s.MasterVolume * s.MasterVolume
+	sq := func(v float64) float64 { return v * v }
 	audioMu.Lock()
 	targets := append([]*audio.System(nil), audioTargets...)
 	audioMu.Unlock()
 	for _, au := range targets {
-		au.SetMaster(vol)
+		au.SetMaster(sq(s.MasterVolume))
+		// The three faders are squared for the same reason the master is, and they
+		// are separate faders because "the music is too loud" is a complaint a
+		// master slider cannot answer without also quieting the gunfire.
+		au.SetBusGain(audio.BusMusic, sq(s.MusicVolume))
+		au.SetBusGain(audio.BusSFX, sq(s.SfxVolume))
+		au.SetBusGain(audio.BusVoice, sq(s.VoiceVolume))
 		au.Mute(s.Muted)
 	}
 }

@@ -66,6 +66,10 @@ const (
 	PriorityEffect
 	// PriorityWeapon is the shot the player just fired.
 	PriorityWeapon
+	// PriorityVoice is a spoken line. It outranks a shot: a line that the voice
+	// budget stole away mid-sentence, with the music ducked for it, is worse than
+	// a clipped gunshot — and it is the one sound the player is meant to follow.
+	PriorityVoice
 )
 
 func (p Priority) String() string {
@@ -74,6 +78,8 @@ func (p Priority) String() string {
 		return "weapon"
 	case PriorityEffect:
 		return "effect"
+	case PriorityVoice:
+		return "voice"
 	default:
 		return "ui"
 	}
@@ -84,10 +90,11 @@ func (p Priority) String() string {
 const (
 	defaultRamp = 0.25
 	defaultSfx  = 0.8
-	// defaultLimit is how many one-shots may sound at once. Sixteen is above
-	// "one weapon and a few hits" and far below the point where a mixer starts
-	// clipping or a laptop fan starts.
-	defaultLimit      = 16
+	// defaultLimit is how many one-shots may sound at once. Forty-eight is the
+	// number the plan asked for: above a boss fight's worth of impacts and still
+	// under the point where a laptop mixer starts clicking. It is a policy, not a
+	// measurement — SetLimit overrides it for a test or a quiet menu scene.
+	defaultLimit      = 48
 	defaultMusic      = 0.5
 	masterRampSeconds = 0.18
 )
@@ -110,8 +117,14 @@ type System struct {
 	volume float64
 	muted  bool
 
-	sfxVol   float64
-	musicVol float64
+	// gain is the fader per bus. Master is not a fader here: busVolume multiplies
+	// by the smoothed master, which is the value a mute and the settings slider
+	// meet on. A bus is still worth it as a number a settings row can move.
+	gain [busCount]float64
+	// duck is one multiplier per bus, moved by Duck and by the voice-over-music
+	// rule. Ducking composes with the fader instead of overwriting it.
+	duck     [busCount]ducker
+	autoDuck bool
 
 	// music is the one looping track. mv is its own volume, ramped towards mt.
 	music     Voice
@@ -134,16 +147,26 @@ type System struct {
 
 // New returns a system. A nil backend makes it silent but fully functional.
 func New(be Backend) *System {
-	return &System{
+	s := &System{
 		be:           be,
 		clips:        make(map[string]*PCM),
 		master:       1,
 		masterTarget: 1,
 		volume:       1,
-		sfxVol:       defaultSfx,
 		limit:        defaultLimit,
-		musicVol:     defaultMusic,
+		autoDuck:     true,
 	}
+	// Every bus starts at unity except the two with a default level: music a
+	// little under SFX, so the first shot is not buried under the first loop. The
+	// numbers are the ones P5 shipped with, kept so an existing game sounds the
+	// same the day the bus ladder arrives.
+	for b := BusMaster; b < busCount; b++ {
+		s.gain[b] = 1
+		s.duck[b] = newDucker()
+	}
+	s.gain[BusSFX] = defaultSfx
+	s.gain[BusMusic] = defaultMusic
+	return s
 }
 
 // Load registers a clip under a name. Loading the same name twice replaces it,
@@ -183,6 +206,7 @@ func (s *System) Names() []string {
 // sfxSlot is one live one-shot plus the two facts a steal decision needs.
 type sfxSlot struct {
 	v   Voice
+	bus Bus
 	pri Priority
 	seq int
 }
@@ -192,7 +216,14 @@ type sfxSlot struct {
 //
 // The default priority is Effect, not Weapon, because most Play calls are hits
 // and footsteps and a shotgun should not be outranked by its own shell casings.
-func (s *System) Play(name string) error { return s.PlayWith(name, PriorityEffect) }
+func (s *System) Play(name string) error { return s.PlayOnWith(BusSFX, name, PriorityEffect) }
+
+// PlayOn fires a one-shot on a bus. A click goes to BusUI, a line of dialogue to
+// BusVoice, a shell casing to BusSFX — and the ducking rule needs to know which,
+// because "someone is talking" is not the same question as "something is loud".
+func (s *System) PlayOn(bus Bus, name string) error {
+	return s.PlayOnWith(bus, name, PriorityEffect)
+}
 
 // PlayWith fires a one-shot at a stated priority.
 //
@@ -202,6 +233,17 @@ func (s *System) Play(name string) error { return s.PlayWith(name, PriorityEffec
 // steals: a burst of ten hits should end as "the first ten", not as ten voices
 // each cut off after one frame.
 func (s *System) PlayWith(name string, pri Priority) error {
+	return s.PlayOnWith(BusSFX, name, pri)
+}
+
+// PlayOnWith is PlayOn with a stated priority. An unknown bus is treated as SFX:
+// a hand edited settings file must not silence the game.
+func (s *System) PlayOnWith(bus Bus, name string, pri Priority) error {
+	if !bus.Valid() || bus == BusMaster || bus == BusMusic {
+		// The master is a fader, not a source, and music is a single looping voice
+		// with its own API; both would otherwise create a one-shot nobody can stop.
+		bus = BusSFX
+	}
 	pcm, ok := s.clips[name]
 	if !ok {
 		return ErrNoClip(name)
@@ -227,11 +269,11 @@ func (s *System) PlayWith(name string, pri Priority) error {
 		return err
 	}
 	v.SetLooping(false)
-	v.SetVolume(s.sfxVol * s.master)
+	v.SetVolume(s.busVolume(bus))
 	v.Play()
 	s.plays++
 	s.seq++
-	s.sfx = append(s.sfx, sfxSlot{v: v, pri: pri, seq: s.seq})
+	s.sfx = append(s.sfx, sfxSlot{v: v, bus: bus, pri: pri, seq: s.seq})
 	return nil
 }
 
@@ -275,7 +317,7 @@ func (s *System) PlayMusic(name string, fadeSeconds float64) error {
 	}
 	if s.musicName == name && s.music != nil {
 		// Same track: just make sure it is audible and playing.
-		s.mt = s.musicVol
+		s.mt = 1
 		s.mrate = rateFor(s.mv, s.mt, fadeSeconds)
 		if !s.music.IsPlaying() {
 			s.music.Play()
@@ -293,8 +335,10 @@ func (s *System) PlayMusic(name string, fadeSeconds float64) error {
 	}
 	v.SetLooping(true)
 	s.music, s.musicName = v, name
+	// mv is the track's own fade, 0..1; the bus fader is applied on top in Update,
+	// so moving the music slider while a track fades in still ends at the slider.
 	s.mv = 0
-	s.mt = s.musicVol
+	s.mt = 1
 	s.mrate = rateFor(s.mv, s.mt, fadeSeconds)
 	v.SetVolume(0)
 	v.Play()
@@ -315,17 +359,17 @@ func (s *System) MusicName() string { return s.musicName }
 
 // SetSfxVolume and SetMusicVolume take effect immediately on new sounds and on
 // the ramps of running ones.
-func (s *System) SetSfxVolume(v float64) { s.sfxVol = clamp01(v) }
-func (s *System) SetMusicVolume(v float64) {
-	s.musicVol = clamp01(v)
-	if s.music != nil && !s.muted {
-		s.mt = s.musicVol
-	}
-}
+func (s *System) SetSfxVolume(v float64) { s.SetBusGain(BusSFX, v) }
 
-// SfxVolume and MusicVolume report the levels.
-func (s *System) SfxVolume() float64   { return s.sfxVol }
-func (s *System) MusicVolume() float64 { return s.musicVol }
+// SetMusicVolume is the music bus. It does not restart a fade in progress: the
+// fade is the track's own envelope, the slider is the fader under it.
+func (s *System) SetMusicVolume(v float64) { s.SetBusGain(BusMusic, v) }
+
+// SfxVolume and MusicVolume report the faders. They are the bus gains, and they
+// read back what was set even while a duck is pulling the music down — a settings
+// slider must show the player's number, not the mixer's.
+func (s *System) SfxVolume() float64   { return s.BusGain(BusSFX) }
+func (s *System) MusicVolume() float64 { return s.BusGain(BusMusic) }
 
 // Mute silences everything by ramping the master volume, so the change is not a
 // click. Unmuting ramps back to the player's own volume, not to 1: a player who
@@ -378,11 +422,28 @@ func (s *System) Update(dt float64) {
 		s.master = approach(s.master, s.masterTarget, s.masterRate*dt)
 	}
 
+	// The voice-over-music rule: a live BusVoice voice ducks music, and music
+	// comes back half a second after the line ends. Written as a target so a
+	// caller's own Duck on the music bus still wins while it is pointing lower.
+	if s.autoDuck && !s.duck[BusMusic].manual {
+		d := &s.duck[BusMusic]
+		if s.liveOn(BusVoice) > 0 {
+			if d.target != autoDuckGain {
+				s.duckTo(BusMusic, autoDuckGain, autoDuckAttack, autoDuckRelease)
+			}
+		} else if d.target != 1 {
+			s.unduckTo(BusMusic, autoDuckRelease)
+		}
+	}
+	for b := BusMaster; b < busCount; b++ {
+		s.duck[b].step(dt)
+	}
+
 	if s.music != nil {
 		if s.mv != s.mt {
 			s.mv = approach(s.mv, s.mt, s.mrate*dt)
 		}
-		s.music.SetVolume(s.mv * s.master)
+		s.music.SetVolume(s.mv * s.busVolume(BusMusic))
 		if s.mv <= 0 && s.mt == 0 {
 			s.music.Stop()
 			closeVoice(s.music)
@@ -398,7 +459,7 @@ func (s *System) Update(dt float64) {
 			closeVoice(slot.v)
 			continue
 		}
-		slot.v.SetVolume(s.sfxVol * s.master)
+		slot.v.SetVolume(s.busVolume(slot.bus))
 		kept = append(kept, slot)
 	}
 	// Clear the tail so the dropped voices are not kept alive by the slice.
@@ -441,7 +502,8 @@ type Stats struct {
 	Stolen    int // voices cut short to make room for a more important one
 	Dropped   int // plays refused because the budget was full of equals
 	Music     string
-	MusicVol  float64
+	MusicVol  float64 // applied music level (fade × fader × master × duck)
+	MusicGain float64 // the music fader on its own
 	Master    float64
 	Muted     bool
 	Plays     int
@@ -457,7 +519,8 @@ func (s *System) Stats() Stats {
 		Stolen:    s.stolen,
 		Dropped:   s.dropped,
 		Music:     s.musicName,
-		MusicVol:  s.mv,
+		MusicVol:  s.mv * s.busVolume(BusMusic),
+		MusicGain: s.gain[BusMusic],
 		Master:    s.master,
 		Muted:     s.muted,
 		Plays:     s.plays,

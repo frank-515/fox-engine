@@ -42,14 +42,22 @@ func TestMenuIsClickableByANameWalkingTool(t *testing.T) {
 	}
 
 	// The settings page is now on top: the tree has to have changed with it, and
-	// the game has to still be paused behind it.
-	slider := false
+	// the game has to still be paused behind it. The page opens on its display tab,
+	// so the witness is the window and the first row rather than a slider — the
+	// faders live one tab to the right.
+	up := false
 	for _, n := range w.UINodes() {
-		if n.Kind == "slider" {
-			slider = true
+		if n.Name == "settings.tab" {
+			up = true
 		}
 	}
-	if !slider {
+	hasMode := false
+	for _, n := range w.UINodes() {
+		if n.Name == "settings.mode" {
+			hasMode = true
+		}
+	}
+	if !up || !hasMode {
 		t.Fatalf("clicking 设置 did not put the settings page up: %v", names(w.UINodes()))
 	}
 	if !w.menu.Paused() {

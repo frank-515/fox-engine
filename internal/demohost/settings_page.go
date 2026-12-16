@@ -16,6 +16,7 @@ package demohost
 import (
 	"fmt"
 	"image"
+	"os"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -57,6 +58,10 @@ type Page struct {
 	note    string
 	saveErr error
 	closeen bool
+	// tab is the settings page being shown: 0 display, 1 audio. Two pages of six
+	// rows fit a 480×270 canvas; ten rows of one page did not, and the language
+	// row ended up outside the frame.
+	tab int
 }
 
 // Sizes a settings row offers. 960×540 is the engine's own canvas doubled; the
@@ -72,8 +77,24 @@ var sizeOptions = []image.Point{
 // only knows the window). nil means "window settings only".
 func NewPage(w, h int, font *foxtext.Font, s settings.Settings, apply func(settings.Settings)) *Page {
 	p := &Page{S: s, apply: apply}
+	// FOX_SETTINGS_TAB=audio opens the mixer page directly. It exists for the one
+	// caller that cannot press a tab: a capture, which has no input and needs a
+	// picture of the page the audio work lives on.
+	if os.Getenv("FOX_SETTINGS_TAB") == "audio" {
+		p.tab = 1
+	}
 	p.build(w, h, font)
 	return p
+}
+
+// ShowTab selects a page (0 display, 1 audio) and rebuilds. It is what a host or a
+// test uses to land on the mixer without synthesising a click on the tab strip.
+func (p *Page) ShowTab(tab int) {
+	if tab < 0 || tab > 1 || tab == p.tab {
+		return
+	}
+	p.tab = tab
+	p.build(p.w, p.h, p.font)
 }
 
 // Closed reports whether the screen asked to go away. The host drops its pointer
@@ -113,13 +134,10 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 	p.Scene = sc
 
 	const margin, labelW = 24, 96
-	// Seven rows, one button strip and one status line have to fit the window they
-	// are given, and the window is whatever the demo runs at: 480x270 in the
-	// shooter, 660x420 in the launcher. A fixed 30+6 pitch was laid out for the
-	// second and pushed 主题, the language row and both buttons past the bottom edge
-	// of the first — the page looked cut off, and the language row (the whole point
-	// of R2) could not be reached at all. The pitch now follows the height.
-	const rows, top, bottom = 7, 26, 62
+	// Six rows per page: a tab strip plus five settings. Ten rows on one page was
+	// laid out for a 660×420 launcher and cut the theme, the language row and both
+	// buttons off a 480×270 shooter; two pages of six fit either.
+	const rows, top, bottom = 6, 26, 62
 	win := &ui.Node{
 		Kind: ui.Window, Name: "settings.window",
 		Rect: image.Rect(margin, margin-8, w-margin, h-16),
@@ -139,8 +157,8 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 	cw := win.Rect.Dx() - left - 16
 	y := top
 	// One row's pitch: the height left after the title, the buttons and the status
-	// line, split seven ways, clamped so that a 480-wide page still has legible
-	// rows and a 660-wide one does not grow a gap nobody asked for.
+	// line, split six ways, clamped so that a 480-wide page still has legible rows
+	// and a 660-wide one does not grow a gap nobody asked for.
 	pitch := (win.Rect.Dy() - top - bottom) / rows
 	if pitch > 36 {
 		pitch = 36
@@ -148,9 +166,9 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 	if pitch < 18 {
 		pitch = 18
 	}
-	rowH, gap := pitch-6, 6
+	rowH := pitch - 6
 	if rowH < 15 {
-		rowH, gap = 15, pitch-15
+		rowH = 15 // a 15px control is the smallest one a mouse can still hit
 	}
 
 	row := func(name, label string) *ui.Node {
@@ -159,100 +177,131 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 		win.Add(l)
 		c := &ui.Node{Rect: image.Rect(x+labelW, y, x+cw, y+rowH)}
 		win.Add(c)
-		y += rowH + gap
+		y += pitch
 		return c
 	}
 
-	// Window mode.
-	mode := row("settings.mode", i18n.T("settings.mode"))
-	mode.Kind, mode.Name = ui.Options, "settings.mode"
-	mode.Items = []string{
-		i18n.T("settings.mode.window"), i18n.T("settings.mode.borderless"), i18n.T("settings.mode.fullscreen"),
-	}
-	mode.Index = modeIndex(p.S.Mode)
-	mode.Changed = func(n *ui.Node) {
-		p.S.Mode = settings.Modes()[n.Index]
-		p.commit()
-	}
-
-	// Resolution. The current size is spliced into the list when it is not one of
-	// the offered ones, so the row never lies about a hand-edited 1000×700.
-	size := row("settings.size", i18n.T("settings.size"))
-	size.Kind, size.Name = ui.Options, "settings.size"
-	size.Items, size.Index = sizeItems(p.S.Width, p.S.Height)
-	size.Changed = func(n *ui.Node) {
-		pt := sizeOptions[0]
-		if i, ok := parseSize(size.Items[n.Index]); ok {
-			pt = i
+	// The tab strip. It is an Options row and not two buttons because a tab is a
+	// choice among pages, which is exactly what an Options control is; keyboard,
+	// gamepad and a click on either side all mean the same thing here.
+	// A labelled row, not a bare strip: "< Audio >" on its own reads as a mystery,
+	// and the arrows only make sense once the row says what is being paged.
+	tab := row("settings.tab", i18n.T("settings.tab"))
+	tab.Kind, tab.Name = ui.Options, "settings.tab"
+	tab.Items = []string{i18n.T("settings.tab.display"), i18n.T("settings.tab.audio")}
+	tab.Index = p.tab
+	tab.Changed = func(n *ui.Node) {
+		if n.Index == p.tab {
+			return
 		}
-		p.S.Width, p.S.Height = pt.X, pt.Y
-		p.commit()
-	}
-
-	// VSync.
-	vs := row("settings.vsync", i18n.T("settings.vsync"))
-	vs.Kind, vs.Name = ui.Toggle, "settings.vsync"
-	vs.On = p.S.VSync
-	vs.Changed = func(n *ui.Node) {
-		p.S.VSync = n.On
-		p.commit()
-	}
-
-	// Volume, 0..100 with a 5% step: a slider that moves 1% per arrow is nine
-	// presses to cross a room, and nobody hears 1%.
-	vol := row("settings.volume", i18n.T("settings.volume"))
-	vol.Kind, vol.Name = ui.Slider, "settings.volume"
-	vol.Value = p.S.MasterVolume
-	vol.StepSize = 0.05
-	vol.Format = func(v float64) string { return fmt.Sprintf("%.0f%%", v*100) }
-	vol.Changed = func(n *ui.Node) {
-		p.S.MasterVolume = n.Value
-		p.commit()
-	}
-
-	// Mute.
-	mute := row("settings.muted", i18n.T("settings.muted"))
-	mute.Kind, mute.Name = ui.Toggle, "settings.muted"
-	mute.On = p.S.Muted
-	mute.Changed = func(n *ui.Node) {
-		p.S.Muted = n.On
-		p.commit()
-	}
-
-	// Theme. Switching rebuilds this page in the new skin, which is the visible
-	// proof that the value is real and not a string nobody reads.
-	th := row("settings.theme", i18n.T("settings.theme"))
-	th.Kind, th.Name = ui.Options, "settings.theme"
-	th.Items = []string{
-		i18n.T("settings.theme.dark"), i18n.T("settings.theme.light"), i18n.T("settings.theme.ember"),
-	}
-	th.Index = themeIndex(p.S.Theme)
-	th.Changed = func(n *ui.Node) {
-		p.S.Theme = themeNames[n.Index]
-		p.commit()
-		// Rebuild in the new skin. The old nodes are dropped with the old scene, so
-		// the host has to keep using p.Scene rather than caching a node pointer.
+		p.tab = n.Index
 		p.build(w, h, font)
 	}
 
-	// Language. This row is the feature: changing it switches every string on every
-	// page through i18n, rebuilds this screen in the new language, and writes the
-	// choice to disk, all before the next frame is drawn.
-	loc := row("settings.locale", i18n.T("settings.locale"))
-	loc.Kind, loc.Name = ui.Options, "settings.locale"
-	codes := i18n.Langs()
-	for _, code := range codes {
-		// Each language names itself: a player who cannot read the current language
-		// still has to be able to find their own.
-		loc.Items = append(loc.Items, i18n.NativeName(code))
-		if code == p.S.Locale {
-			loc.Index = len(loc.Items) - 1
+	// slider is the two sliders on the audio page: one value, 5% steps, a percent
+	// on the screen. It writes straight into the settings struct it was given.
+	slider := func(name, label string, v *float64) *ui.Node {
+		n := row(name, label)
+		n.Kind, n.Name = ui.Slider, name
+		n.Value = *v
+		n.StepSize = 0.05
+		n.Format = func(x float64) string { return fmt.Sprintf("%.0f%%", x*100) }
+		n.Changed = func(c *ui.Node) {
+			*v = c.Value
+			p.commit()
 		}
+		return n
 	}
-	loc.Changed = func(n *ui.Node) {
-		p.S.Locale = codes[n.Index]
-		p.commit()
-		p.build(w, h, font)
+
+	switch p.tab {
+	case 0:
+		// Window mode.
+		mode := row("settings.mode", i18n.T("settings.mode"))
+		mode.Kind, mode.Name = ui.Options, "settings.mode"
+		mode.Items = []string{
+			i18n.T("settings.mode.window"), i18n.T("settings.mode.borderless"), i18n.T("settings.mode.fullscreen"),
+		}
+		mode.Index = modeIndex(p.S.Mode)
+		mode.Changed = func(n *ui.Node) {
+			p.S.Mode = settings.Modes()[n.Index]
+			p.commit()
+		}
+
+		// Resolution. The current size is spliced into the list when it is not one of
+		// the offered ones, so the row never lies about a hand-edited 1000×700.
+		size := row("settings.size", i18n.T("settings.size"))
+		size.Kind, size.Name = ui.Options, "settings.size"
+		size.Items, size.Index = sizeItems(p.S.Width, p.S.Height)
+		size.Changed = func(n *ui.Node) {
+			pt := sizeOptions[0]
+			if i, ok := parseSize(size.Items[n.Index]); ok {
+				pt = i
+			}
+			p.S.Width, p.S.Height = pt.X, pt.Y
+			p.commit()
+		}
+
+		// VSync.
+		vs := row("settings.vsync", i18n.T("settings.vsync"))
+		vs.Kind, vs.Name = ui.Toggle, "settings.vsync"
+		vs.On = p.S.VSync
+		vs.Changed = func(n *ui.Node) {
+			p.S.VSync = n.On
+			p.commit()
+		}
+
+		// Theme. Switching rebuilds this page in the new skin, which is the visible
+		// proof that the value is real and not a string nobody reads.
+		th := row("settings.theme", i18n.T("settings.theme"))
+		th.Kind, th.Name = ui.Options, "settings.theme"
+		th.Items = []string{
+			i18n.T("settings.theme.dark"), i18n.T("settings.theme.light"), i18n.T("settings.theme.ember"),
+		}
+		th.Index = themeIndex(p.S.Theme)
+		th.Changed = func(n *ui.Node) {
+			p.S.Theme = themeNames[n.Index]
+			p.commit()
+			// Rebuild in the new skin. The old nodes are dropped with the old scene, so
+			// the host has to keep using p.Scene rather than caching a node pointer.
+			p.build(w, h, font)
+		}
+
+		// Language. This row is the feature: changing it switches every string on every
+		// page through i18n, rebuilds this screen in the new language, and writes the
+		// choice to disk, all before the next frame is drawn.
+		loc := row("settings.locale", i18n.T("settings.locale"))
+		loc.Kind, loc.Name = ui.Options, "settings.locale"
+		codes := i18n.Langs()
+		for _, code := range codes {
+			// Each language names itself: a player who cannot read the current language
+			// still has to be able to find their own.
+			loc.Items = append(loc.Items, i18n.NativeName(code))
+			if code == p.S.Locale {
+				loc.Index = len(loc.Items) - 1
+			}
+		}
+		loc.Changed = func(n *ui.Node) {
+			p.S.Locale = codes[n.Index]
+			p.commit()
+			p.build(w, h, font)
+		}
+
+	case 1:
+		// Master, then the three buses it multiplies. In that order because that is
+		// the order they combine, and a player reading down the page is reading the
+		// signal path.
+		slider("settings.volume", i18n.T("settings.volume"), &p.S.MasterVolume)
+		slider("settings.music", i18n.T("settings.music"), &p.S.MusicVolume)
+		slider("settings.sfx", i18n.T("settings.sfx"), &p.S.SfxVolume)
+		slider("settings.voice", i18n.T("settings.voice"), &p.S.VoiceVolume)
+
+		mute := row("settings.muted", i18n.T("settings.muted"))
+		mute.Kind, mute.Name = ui.Toggle, "settings.muted"
+		mute.On = p.S.Muted
+		mute.Changed = func(n *ui.Node) {
+			p.S.Muted = n.On
+			p.commit()
+		}
 	}
 
 	// Buttons. Widths adapt to the canvas: the settings page is used on 480-wide
@@ -299,7 +348,7 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 		p.closeen = true
 		return true
 	}
-	sc.FocusOn("settings.mode")
+	sc.FocusOn("settings.tab")
 	sc.SetFocusRing(true)
 }
 

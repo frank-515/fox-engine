@@ -121,3 +121,78 @@ func (v *ebitenVoice) IsPlaying() bool {
 	}
 	return v.p.IsPlaying()
 }
+
+// NewStreamReader hands the device a stream it decodes as it plays.
+//
+// Ebiten's player pulls from an io.Reader on its own audio thread, so a ten
+// minute track costs one player and one reader instead of a decoded buffer. The
+// reader pkg/audio hands over is the ring buffer: it blocks for a moment when it
+// runs dry and rewinds itself at the end, which is why looping is the reader's
+// job here and not the device's.
+func (b *ebitenAudio) NewStreamReader(r io.Reader) (fxa.Voice, error) {
+	if r == nil {
+		return nil, fmt.Errorf("audio: empty stream")
+	}
+	return &ebitenStream{ctx: b.ctx, r: r, vol: 1}, nil
+}
+
+// ebitenStream is a player over a reader this package does not own. It has one
+// extra duty the clip voice does not: closing it closes the stream behind it, or
+// the decoder goroutine outlives the track that started it.
+type ebitenStream struct {
+	ctx    *ebaudio.Context
+	r      io.Reader
+	p      *ebaudio.Player
+	vol    float64
+	opened bool
+}
+
+// SetLooping is a no-op: the stream reader loops by rewinding its own source, and
+// an InfiniteLoop over a live reader would need a byte length nobody knows.
+func (v *ebitenStream) SetLooping(bool) {}
+
+func (v *ebitenStream) SetVolume(x float64) {
+	v.vol = x
+	if v.p != nil {
+		v.p.SetVolume(x)
+	}
+}
+
+func (v *ebitenStream) Play() {
+	if !v.opened {
+		p, err := v.ctx.NewPlayer(v.r)
+		if err != nil {
+			return // no device: the game goes quiet, it does not crash
+		}
+		p.SetVolume(v.vol)
+		v.p, v.opened = p, true
+	}
+	v.p.Play()
+}
+
+func (v *ebitenStream) Stop() {
+	if v.p == nil {
+		return
+	}
+	v.p.Pause()
+}
+
+func (v *ebitenStream) IsPlaying() bool {
+	if v.p == nil {
+		return false
+	}
+	return v.p.IsPlaying()
+}
+
+func (v *ebitenStream) Close() error {
+	var err error
+	if v.p != nil {
+		err = v.p.Close()
+		v.p = nil
+	}
+	if c, ok := v.r.(io.Closer); ok {
+		_ = c.Close()
+	}
+	v.opened = false
+	return err
+}

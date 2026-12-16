@@ -264,7 +264,10 @@ func (s *Scene) sliderTrack(n *Node) (lo, hi float32) {
 	if n.Text != "" {
 		lo += sliderNameWidth
 	}
-	hi = float32(n.abs.Max.X) - sliderValueWidth
+	// The value is printed flush right, so the track has to stop short of it: at
+	// 100% the knob sits at the track's end, and without this gap the knob would be
+	// drawn on top of the first digit of "100%".
+	hi = float32(n.abs.Max.X) - sliderValueWidth - sliderValueGap
 	if hi <= lo {
 		hi = float32(n.abs.Max.X)
 	}
