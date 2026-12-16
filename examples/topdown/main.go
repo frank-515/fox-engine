@@ -44,11 +44,12 @@ func main() {
 		HotMode:   *hotMode,
 		// FOX_NO_AUDIO keeps a capture or a CI run silent without changing the
 		// code path; FOX_HUD=0 hides the panel a vision model would rather not see.
-		NoAudio: demohost.EnvBool("FOX_NO_AUDIO", false),
-		Menu:    demohost.EnvBool("FOX_MENU", false),
-		HUD:     demohost.EnvString("FOX_HUD", "1") != "0",
-		Debug:   demohost.EnvBool("FOX_DEBUG", true),
-		Auto:    demohost.EnvString("FOX_AUTO", ""),
+		NoAudio:  demohost.EnvBool("FOX_NO_AUDIO", false),
+		Menu:     demohost.EnvBool("FOX_MENU", false),
+		Settings: demohost.EnvBool("FOX_SETTINGS", false),
+		HUD:      demohost.EnvString("FOX_HUD", "1") != "0",
+		Debug:    demohost.EnvBool("FOX_DEBUG", true),
+		Auto:     demohost.EnvString("FOX_AUTO", ""),
 		// FOX_DET=1 makes a captured frame reproducible; it is off by default
 		// because a hitstop capture is more useful when it follows real time.
 		Deterministic: cap.Deterministic(),

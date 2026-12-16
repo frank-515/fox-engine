@@ -15,6 +15,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/i18n"
 	"github.com/frank-515/fox-engine/pkg/save"
 	"github.com/frank-515/fox-engine/pkg/settings"
 	foxtext "github.com/frank-515/fox-engine/pkg/text"
@@ -103,7 +104,7 @@ func (p *SavePage) build(w, h int, font *foxtext.Font, th ui.Theme) {
 	p.Scene = sc
 
 	const margin, rowH, gap = 12, 40, 4
-	win := &ui.Node{Kind: ui.Window, Name: "save.window", Text: "存档",
+	win := &ui.Node{Kind: ui.Window, Name: "save.window", Text: i18n.T("save.title"),
 		Rect:  image.Rect(margin, margin, w-margin, h-margin),
 		Press: func(*ui.Node) { p.closeen = true },
 	}
@@ -116,9 +117,9 @@ func (p *SavePage) build(w, h int, font *foxtext.Font, th ui.Theme) {
 
 	for _, sl := range p.slots {
 		idx := sl.Index
-		name := fmt.Sprintf("槽位 %d", idx)
+		name := i18n.T("save.slot", idx)
 		if idx == save.Auto {
-			name = "自动存档"
+			name = i18n.T("save.auto")
 		}
 		row := &ui.Node{Kind: ui.Panel, Name: fmt.Sprintf("save.row.%d", idx),
 			Rect: image.Rect(left, y, left+cw, y+rowH)}
@@ -147,10 +148,10 @@ func (p *SavePage) build(w, h int, font *foxtext.Font, th ui.Theme) {
 			}
 			p.btns[idx][kind] = b
 		}
-		add("delete", "删除", func() { p.delete(idx) })
-		add("load", "读取", func() { p.load(idx) })
+		add("delete", i18n.T("save.button.delete"), func() { p.delete(idx) })
+		add("load", i18n.T("save.button.load"), func() { p.load(idx) })
 		if idx != save.Auto {
-			add("write", "保存", func() { p.write(idx) })
+			add("write", i18n.T("save.button.write"), func() { p.write(idx) })
 		}
 		y += rowH + gap
 	}
@@ -160,7 +161,7 @@ func (p *SavePage) build(w, h int, font *foxtext.Font, th ui.Theme) {
 	win.Add(p.status)
 	win.Add(&ui.Node{Kind: ui.Label, Name: "save.keys",
 		Rect: image.Rect(left, y+22, left+cw, y+42),
-		Text: "方向键 换行 · Tab 换控件 · Enter 确认 · Esc 关闭"})
+		Text: i18n.T("save.keys")})
 
 	sc.OnCancel = func() bool {
 		p.closeen = true
@@ -175,9 +176,9 @@ func (p *SavePage) build(w, h int, font *foxtext.Font, th ui.Theme) {
 func (p *SavePage) refresh() {
 	p.slots = p.Store.List()
 	for _, sl := range p.slots {
-		name := fmt.Sprintf("槽位 %d", sl.Index)
+		name := i18n.T("save.slot", sl.Index)
 		if sl.Index == save.Auto {
-			name = "自动存档"
+			name = i18n.T("save.auto")
 		}
 		if l, ok := p.labels[sl.Index]; ok {
 			l.Text = slotLine(name, sl)
@@ -196,12 +197,12 @@ func (p *SavePage) refresh() {
 
 func (p *SavePage) write(i int) {
 	if p.hooks.Capture == nil {
-		p.note = "这个示例没有存档内容"
+		p.note = i18n.T("save.note.noContent")
 		return
 	}
 	v, err := p.hooks.Capture()
 	if err != nil {
-		p.note = "存档失败：" + err.Error()
+		p.note = i18n.T("save.note.writeFailed", err.Error())
 		return
 	}
 	m := save.Meta{When: time.Now()}
@@ -212,38 +213,38 @@ func (p *SavePage) write(i int) {
 		m.Play = p.hooks.Play()
 	}
 	if err := p.Store.Save(i, m, v); err != nil {
-		p.note = "存档失败：" + err.Error()
+		p.note = i18n.T("save.note.writeFailed", err.Error())
 		return
 	}
-	p.note = fmt.Sprintf("已保存到槽位 %d", i)
+	p.note = i18n.T("save.note.wrote", i)
 	p.report(p.note)
 }
 
 func (p *SavePage) load(i int) {
 	if p.hooks.New == nil || p.hooks.Restore == nil {
-		p.note = "这个示例不能读档"
+		p.note = i18n.T("save.note.noLoad")
 		return
 	}
 	dst := p.hooks.New()
 	if _, err := p.Store.Load(i, dst); err != nil {
-		p.note = "读档失败：" + err.Error()
+		p.note = i18n.T("save.note.loadFailed", err.Error())
 		return
 	}
 	if err := p.hooks.Restore(dst); err != nil {
-		p.note = "读档失败：" + err.Error()
+		p.note = i18n.T("save.note.loadFailed", err.Error())
 		return
 	}
-	p.note = fmt.Sprintf("已读取槽位 %d", i)
+	p.note = i18n.T("save.note.loaded", i)
 	p.report(p.note)
 	p.closeen = true
 }
 
 func (p *SavePage) delete(i int) {
 	if err := p.Store.Delete(i); err != nil {
-		p.note = "删除失败：" + err.Error()
+		p.note = i18n.T("save.note.deleteFailed", err.Error())
 		return
 	}
-	p.note = fmt.Sprintf("已删除槽位 %d", i)
+	p.note = i18n.T("save.note.deleted", i)
 	p.report(p.note)
 }
 
@@ -255,7 +256,7 @@ func (p *SavePage) report(msg string) {
 
 func (p *SavePage) statusLine() string {
 	if p.note == "" {
-		return "自动存档在检查点写，槽位 1–3 归你"
+		return i18n.T("save.hint.auto")
 	}
 	return p.note
 }
@@ -263,7 +264,7 @@ func (p *SavePage) statusLine() string {
 // slotLine is what a row says: the slot's name, then either its contents or "空".
 func slotLine(name string, sl save.SlotInfo) string {
 	if !sl.Exists {
-		return name + " · 空"
+		return name + " · " + i18n.T("save.empty")
 	}
 	when := sl.Meta.When.Local().Format("01-02 15:04")
 	line := name + " · " + when
@@ -271,7 +272,7 @@ func slotLine(name string, sl save.SlotInfo) string {
 		line += " · " + sl.Meta.Scene
 	}
 	if sl.Meta.Play > 0 {
-		line += fmt.Sprintf(" · %d 分钟", int(sl.Meta.Play/60))
+		line += " · " + i18n.T("save.minutes", int(sl.Meta.Play/60))
 	}
 	return line
 }

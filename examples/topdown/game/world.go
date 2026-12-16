@@ -54,6 +54,9 @@ type WorldOptions struct {
 	NoAudio bool
 	// Menu opens the pause menu at frame zero, for a screenshot of the UI layer.
 	Menu bool
+	// Settings opens the pause menu and the settings page at frame zero, for a
+	// baseline of the settings screen in either language.
+	Settings bool
 	// HUD draws the Chinese readout panel. The zero value of the options means
 	// "no panel": guessing true here would override a caller that asked for a
 	// clean frame, which is exactly what a vision model wants.
@@ -151,7 +154,7 @@ func NewWorld(opts WorldOptions) (*World, error) {
 		NoQuitKey: true,
 	})
 	g.eng = eng
-	menu := newMenuModule(g, opts.Menu)
+	menu := newMenuModule(g, opts.Menu, opts.Settings)
 	g.pause = menu.Pause
 	// Esc arrives through the game's own bindable action, so it can be rebound and
 	// so `press pause` works headlessly; everything else the pause screen reads is

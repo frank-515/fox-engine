@@ -23,12 +23,12 @@ func TestMenuIsClickableByANameWalkingTool(t *testing.T) {
 	var target [4]float64
 	found := false
 	for _, n := range nodes {
-		if n.Name == "menu.设置" {
+		if n.Name == "menu.settings" {
 			target, found = n.Rect, true
 		}
 	}
 	if !found {
-		t.Fatalf("no menu.设置 row in %d nodes", len(nodes))
+		t.Fatalf("no menu.settings row in %d nodes", len(nodes))
 	}
 	// headless.UINode.Rect is x, y, width, height — not two corners.
 	cx := target[0] + target[2]/2
@@ -37,7 +37,7 @@ func TestMenuIsClickableByANameWalkingTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("click: %v", err)
 	}
-	if hit != "menu.设置" {
+	if hit != "menu.settings" {
 		t.Fatalf("a click at the centre of 设置 hit %q", hit)
 	}
 

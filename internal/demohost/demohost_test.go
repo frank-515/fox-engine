@@ -191,8 +191,11 @@ func TestResetClearsThePointer(t *testing.T) {
 	if err := h.Reset(); err != nil {
 		t.Fatal(err)
 	}
-	if h.pointer != (image.Point{}) {
-		t.Fatalf("pointer after reset = %v, want the origin", h.pointer)
+	// No pointer is (-1,-1) and not the origin: (0,0) is a real corner a menu can
+	// put a button in, so "the pointer is at the top left" must not be the same
+	// value as "there is no pointer" — a menu would light up a row nobody hovered.
+	if h.pointer != image.Pt(-1, -1) {
+		t.Fatalf("pointer after reset = %v, want (-1,-1) for no pointer", h.pointer)
 	}
 	if g.resets != 1 {
 		t.Fatalf("demo resets = %d, want 1", g.resets)

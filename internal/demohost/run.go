@@ -44,6 +44,11 @@ func Run(w Runnable) error {
 		// A capture is a tool call; it stays quiet.
 		ebiten.SetWindowVisible(false)
 	}
+	// Settings load once per process, for every demo, and this is the one place
+	// they are guaranteed to be read: the window, the volume and the language the
+	// player chose last time. Without this line a demo ignored the settings file
+	// entirely and a language picked in one demo was lost in the next.
+	ApplySettings(LoadSettings())
 	return crash.Guard(w.Name(), "", func() any {
 		scene, err := w.Snapshot()
 		if err != nil {

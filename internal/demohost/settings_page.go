@@ -20,6 +20,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/i18n"
 	"github.com/frank-515/fox-engine/pkg/input"
 	"github.com/frank-515/fox-engine/pkg/settings"
 	foxtext "github.com/frank-515/fox-engine/pkg/text"
@@ -111,11 +112,18 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 	}
 	p.Scene = sc
 
-	const margin, rowH, labelW, gap = 24, 30, 96, 6
+	const margin, labelW = 24, 96
+	// Seven rows, one button strip and one status line have to fit the window they
+	// are given, and the window is whatever the demo runs at: 480x270 in the
+	// shooter, 660x420 in the launcher. A fixed 30+6 pitch was laid out for the
+	// second and pushed 主题, the language row and both buttons past the bottom edge
+	// of the first — the page looked cut off, and the language row (the whole point
+	// of R2) could not be reached at all. The pitch now follows the height.
+	const rows, top, bottom = 7, 26, 62
 	win := &ui.Node{
 		Kind: ui.Window, Name: "settings.window",
 		Rect: image.Rect(margin, margin-8, w-margin, h-16),
-		Text: "设置",
+		Text: i18n.T("settings.title"),
 		// A window closes through its own hook: the ✕ in the title bar and the Esc
 		// key both go through closeWindow, so the page learns about it the same way
 		// from either one. Without this, Esc hid the frame and left the page object
@@ -129,7 +137,21 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 	const left = 16
 	x := left
 	cw := win.Rect.Dx() - left - 16
-	y := 46
+	y := top
+	// One row's pitch: the height left after the title, the buttons and the status
+	// line, split seven ways, clamped so that a 480-wide page still has legible
+	// rows and a 660-wide one does not grow a gap nobody asked for.
+	pitch := (win.Rect.Dy() - top - bottom) / rows
+	if pitch > 36 {
+		pitch = 36
+	}
+	if pitch < 18 {
+		pitch = 18
+	}
+	rowH, gap := pitch-6, 6
+	if rowH < 15 {
+		rowH, gap = 15, pitch-15
+	}
 
 	row := func(name, label string) *ui.Node {
 		l := &ui.Node{Kind: ui.Label, Name: name + ".label",
@@ -142,9 +164,11 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 	}
 
 	// Window mode.
-	mode := row("settings.mode", "窗口模式")
+	mode := row("settings.mode", i18n.T("settings.mode"))
 	mode.Kind, mode.Name = ui.Options, "settings.mode"
-	mode.Items = []string{"窗口", "无边框", "全屏"}
+	mode.Items = []string{
+		i18n.T("settings.mode.window"), i18n.T("settings.mode.borderless"), i18n.T("settings.mode.fullscreen"),
+	}
 	mode.Index = modeIndex(p.S.Mode)
 	mode.Changed = func(n *ui.Node) {
 		p.S.Mode = settings.Modes()[n.Index]
@@ -153,7 +177,7 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 
 	// Resolution. The current size is spliced into the list when it is not one of
 	// the offered ones, so the row never lies about a hand-edited 1000×700.
-	size := row("settings.size", "分辨率")
+	size := row("settings.size", i18n.T("settings.size"))
 	size.Kind, size.Name = ui.Options, "settings.size"
 	size.Items, size.Index = sizeItems(p.S.Width, p.S.Height)
 	size.Changed = func(n *ui.Node) {
@@ -166,7 +190,7 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 	}
 
 	// VSync.
-	vs := row("settings.vsync", "垂直同步")
+	vs := row("settings.vsync", i18n.T("settings.vsync"))
 	vs.Kind, vs.Name = ui.Toggle, "settings.vsync"
 	vs.On = p.S.VSync
 	vs.Changed = func(n *ui.Node) {
@@ -176,7 +200,7 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 
 	// Volume, 0..100 with a 5% step: a slider that moves 1% per arrow is nine
 	// presses to cross a room, and nobody hears 1%.
-	vol := row("settings.volume", "音量")
+	vol := row("settings.volume", i18n.T("settings.volume"))
 	vol.Kind, vol.Name = ui.Slider, "settings.volume"
 	vol.Value = p.S.MasterVolume
 	vol.StepSize = 0.05
@@ -187,7 +211,7 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 	}
 
 	// Mute.
-	mute := row("settings.muted", "静音")
+	mute := row("settings.muted", i18n.T("settings.muted"))
 	mute.Kind, mute.Name = ui.Toggle, "settings.muted"
 	mute.On = p.S.Muted
 	mute.Changed = func(n *ui.Node) {
@@ -197,9 +221,11 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 
 	// Theme. Switching rebuilds this page in the new skin, which is the visible
 	// proof that the value is real and not a string nobody reads.
-	th := row("settings.theme", "主题")
+	th := row("settings.theme", i18n.T("settings.theme"))
 	th.Kind, th.Name = ui.Options, "settings.theme"
-	th.Items = []string{"深色", "浅色", "余烬"}
+	th.Items = []string{
+		i18n.T("settings.theme.dark"), i18n.T("settings.theme.light"), i18n.T("settings.theme.ember"),
+	}
 	th.Index = themeIndex(p.S.Theme)
 	th.Changed = func(n *ui.Node) {
 		p.S.Theme = themeNames[n.Index]
@@ -209,18 +235,24 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 		p.build(w, h, font)
 	}
 
-	// Language. Stored and shown; nothing in the engine localises text yet, and the
-	// label says so instead of pretending.
-	loc := row("settings.locale", "语言")
+	// Language. This row is the feature: changing it switches every string on every
+	// page through i18n, rebuilds this screen in the new language, and writes the
+	// choice to disk, all before the next frame is drawn.
+	loc := row("settings.locale", i18n.T("settings.locale"))
 	loc.Kind, loc.Name = ui.Options, "settings.locale"
-	loc.Items = []string{"中文", "English"}
-	loc.Index = 0
-	if p.S.Locale == "en" {
-		loc.Index = 1
+	codes := i18n.Langs()
+	for _, code := range codes {
+		// Each language names itself: a player who cannot read the current language
+		// still has to be able to find their own.
+		loc.Items = append(loc.Items, i18n.NativeName(code))
+		if code == p.S.Locale {
+			loc.Index = len(loc.Items) - 1
+		}
 	}
 	loc.Changed = func(n *ui.Node) {
-		p.S.Locale = []string{"zh", "en"}[n.Index]
+		p.S.Locale = codes[n.Index]
 		p.commit()
+		p.build(w, h, font)
 	}
 
 	// Buttons. Widths adapt to the canvas: the settings page is used on 480-wide
@@ -236,29 +268,32 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 		win.Add(ui.NewButton(name, label, image.Rect(bx, by, bx+bw, by+28), func(*ui.Node) { act() }))
 		bx += bw + bgap
 	}
-	button("settings.reset", "恢复默认", func() {
+	button("settings.reset", i18n.T("settings.reset"), func() {
 		p.S = settings.Default()
 		p.applyAndSave()
 		p.build(w, h, font)
 	})
 	if p.Push != nil {
-		button("settings.controls", "控制", func() {
+		button("settings.controls", i18n.T("settings.controls"), func() {
 			p.Push(NewControlsPage(p.w, p.h, p.font, p.theme,
 				input.DefaultTable().With(p.S.Bindings), p.bindControls))
 		})
 	}
-	button("settings.close", "关闭", func() { p.closeen = true })
+	button("settings.close", i18n.T("settings.close"), func() { p.closeen = true })
 
 	p.status = &ui.Node{Kind: ui.Label, Name: "settings.status",
-		Rect: image.Rect(x, by+38, x+cw, by+58), Text: p.statusLine()}
+		Rect: image.Rect(x, by+34, x+cw, by+52), Text: p.statusLine()}
 	win.Add(p.status)
 
 	// Keys, written on the screen. A settings page that only works if you already
 	// know Tab is a settings page for the person who wrote it; this line is the
-	// cheapest manual there is.
-	win.Add(&ui.Node{Kind: ui.Label, Name: "settings.keys",
-		Rect: image.Rect(x, by+58, x+cw, by+78),
-		Text: "方向键 换行 · Tab 换控件 · 左右 调整 · Enter 确认 · Esc 关闭"})
+	// cheapest manual there is. It is the first thing to go when the window is too
+	// short to hold it without covering the status line — the keys still work.
+	if h >= 360 {
+		win.Add(&ui.Node{Kind: ui.Label, Name: "settings.keys",
+			Rect: image.Rect(x, by+52, x+cw, by+72),
+			Text: i18n.T("settings.keys")})
+	}
 
 	sc.OnCancel = func() bool {
 		p.closeen = true
@@ -322,13 +357,15 @@ func (p *Page) applyAndSave() {
 func (p *Page) statusLine() string {
 	switch {
 	case p.saveErr != nil:
-		return "保存失败：" + p.saveErr.Error()
+		return i18n.T("settings.status.failed", p.saveErr.Error())
 	case p.Path == "":
-		return "已生效（不落盘）"
+		return i18n.T("settings.status.applied")
 	case p.note != "":
-		return "已保存 · " + p.Path + " · " + p.note
+		// The note is one short word ("applied", "muted"); the path is not, and on a
+		// 480-wide page it ran off the edge of the window and covered the frame.
+		return i18n.T("settings.status.note", p.note)
 	default:
-		return "已保存 · " + p.Path
+		return i18n.T("settings.status.saved")
 	}
 }
 

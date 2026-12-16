@@ -320,6 +320,12 @@ func parseLegacy(raw []byte) (Settings, []string, error) {
 // directory, not next to the binary — a game in /Applications cannot write beside
 // itself, and a settings file belongs to the person, not to the install.
 func DefaultPath() (string, error) {
+	// FOX_CONFIG_DIR moves the whole file, for a capture and for a tool: a baseline
+	// that depends on whether this machine happens to have a settings file is not a
+	// baseline. It is also what makes "run the demo as a new player" a one-liner.
+	if dir := strings.TrimSpace(os.Getenv("FOX_CONFIG_DIR")); dir != "" {
+		return filepath.Join(dir, "settings.json"), nil
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err

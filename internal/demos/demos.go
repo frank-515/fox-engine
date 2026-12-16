@@ -229,6 +229,15 @@ var shots = []Shot{
 		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run", "FOX_MENU=1")},
 	// The story baseline: the dialogue box with a whole line typed out, which is the
 	// one surface every screenshot before P20 was missing.
+	// The settings screen in English. R2's whole point is that this row changes
+	// what the player reads, so the baseline is a picture of text that is not
+	// Chinese: FOX_LOCALE forces the language and leaves the settings file alone.
+	// FOX_CONFIG_DIR pins the settings file inside dist: a baseline must not depend
+	// on whether the person running it happens to have one at ~/Library, and the
+	// status line says which file the settings went to.
+	{Name: "settings-en", Dir: "./examples/topdown", Frame: 30,
+		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run", "FOX_SETTINGS=1",
+			"FOX_LOCALE=en", "FOX_CONFIG_DIR=dist/capture-config/settings-en")},
 	{Name: "platformer-story", Dir: "./examples/platformer", Frame: 20, Args: []string{"-story", "owl"}, Env: Deterministic},
 	{Name: "crates", Dir: "./examples/crates", Frame: 240, Env: []string{"FOX_WIRE=1"}},
 	{Name: "uilab", Dir: "./examples/uilab", Frame: 20, Env: Deterministic},

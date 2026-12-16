@@ -20,6 +20,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/i18n"
 	foxtext "github.com/frank-515/fox-engine/pkg/text"
 	"github.com/frank-515/fox-engine/pkg/ui"
 )
@@ -76,12 +77,16 @@ type Pause struct {
 	layers []Layer
 	open   bool
 	w, h   int
+	// lang is the language the current scene was built in. A switch happens on the
+	// settings page (a layer), so the menu picks it up the next frame it is the
+	// visible thing — rebuilding under an open page would throw that page away.
+	lang string
 }
 
 // NewPause builds the screen for a w×h logical canvas. It does not need the
 // engine: a test can build one and drive it with hand-written input.
 func NewPause(w, h int, opts PauseOptions) *Pause {
-	p := &Pause{opts: opts, w: w, h: h}
+	p := &Pause{opts: opts, w: w, h: h, lang: i18n.Lang()}
 	p.build()
 	return p
 }
@@ -103,29 +108,32 @@ func (p *Pause) build() {
 	}
 	p.scene = sc
 
-	rows := []ui.MenuRow{{Label: "继续", OnPress: p.Close}}
+	// Name is English and Label is translated, deliberately: every assertion, every
+	// focus target and every tool that walks this menu says "menu.settings", and a
+	// language switch must not rename the widget under them.
+	rows := []ui.MenuRow{{Name: "continue", Label: i18n.T("pause.continue"), OnPress: p.Close}}
 	if p.opts.Settings != nil {
-		rows = append(rows, ui.MenuRow{Label: "设置", OnPress: p.openSettings})
+		rows = append(rows, ui.MenuRow{Name: "settings", Label: i18n.T("pause.settings"), OnPress: p.openSettings})
 	}
 	if p.opts.Save != nil {
-		rows = append(rows, ui.MenuRow{Label: "存读档", OnPress: p.openSave})
+		rows = append(rows, ui.MenuRow{Name: "save", Label: i18n.T("pause.save"), OnPress: p.openSave})
 	}
 	if p.opts.Quit != nil {
-		rows = append(rows, ui.MenuRow{Label: "退出", OnPress: p.askQuit})
+		rows = append(rows, ui.MenuRow{Name: "quit", Label: i18n.T("pause.quit"), OnPress: p.askQuit})
 	}
-	p.menu = ui.NewMenu(sc, "暂停", rows)
+	p.menu = ui.NewMenu(sc, i18n.T("pause.title"), rows)
 
 	// The confirmation is a panel of its own, not a second menu: ui.Menu names its
 	// rows after their labels, and two menus on one scene would give the scene two
-	// nodes called "menu.继续".
+	// nodes called "menu.continue".
 	box := image.Rect(p.w/2-110, p.h/2-40, p.w/2+110, p.h/2+40)
 	p.confirm = &ui.Node{Kind: ui.Panel, Name: "pause.confirm", Rect: box,
-		Text: "退出游戏？", Hidden: true}
+		Text: i18n.T("pause.confirm.title"), Hidden: true}
 	p.confirm.Add(&ui.Node{Kind: ui.Label, Name: "pause.confirm.text",
-		Rect: image.Rect(12, 26, box.Dx()-12, 44), Text: "未保存的进度会丢掉。"})
-	p.confirm.Add(ui.NewButton("pause.confirm.cancel", "取消",
+		Rect: image.Rect(12, 26, box.Dx()-12, 44), Text: i18n.T("pause.confirm.body")})
+	p.confirm.Add(ui.NewButton("pause.confirm.cancel", i18n.T("pause.confirm.cancel"),
 		image.Rect(12, box.Dy()-32, 100, box.Dy()-12), func(*ui.Node) { p.cancelQuit() }))
-	p.confirm.Add(ui.NewButton("pause.confirm.yes", "退出",
+	p.confirm.Add(ui.NewButton("pause.confirm.yes", i18n.T("pause.confirm.yes"),
 		image.Rect(box.Dx()-100, box.Dy()-32, box.Dx()-12, box.Dy()-12), func(*ui.Node) {
 			if p.opts.Quit != nil {
 				p.opts.Quit()
@@ -197,6 +205,10 @@ func (p *Pause) Toggle() bool {
 	return p.open
 }
 
+// OpenSettings opens the settings page with nobody to press anything: what a
+// capture and a tool call need, and the same screen the 设置 row opens.
+func (p *Pause) OpenSettings() { p.openSettings() }
+
 func (p *Pause) openSettings() {
 	if p.opts.Settings == nil {
 		return
@@ -267,7 +279,7 @@ func (p *Pause) askQuit() {
 func (p *Pause) cancelQuit() {
 	p.confirm.Hidden = true
 	p.scene.SetModal(p.menu.Panel())
-	p.scene.FocusOn("menu.继续")
+	p.scene.FocusOn("menu.continue")
 }
 
 // Update reads one frame of intent.
@@ -276,13 +288,27 @@ func (p *Pause) cancelQuit() {
 // it, or the same press that opens the menu would also cancel it — the bug that
 // makes a pause screen flash for one frame.
 func (p *Pause) Update(c *engine.Ctx) {
+	// The player changed the language while a page was open: take it as soon as the
+	// menu is the thing on screen again. Labels are the only thing that is rebuilt;
+	// which row is focused is remembered by name, so the switch does not move it.
+	if lang := i18n.Lang(); lang != p.lang {
+		p.lang = lang
+		if len(p.layers) == 0 {
+			was := p.open
+			p.build()
+			if was {
+				p.menu.Show()
+				p.scene.FocusOn("menu.continue")
+			}
+		}
+	}
 	if l := p.top(); l != nil {
 		l.Update(c)
 		if l.Closed() {
 			p.layers = p.layers[:len(p.layers)-1]
 			if p.top() == nil {
 				p.menu.Show()
-				p.scene.FocusOn("menu.继续")
+				p.scene.FocusOn("menu.continue")
 			}
 		}
 		return
@@ -314,7 +340,7 @@ func (p *Pause) Update(c *engine.Ctx) {
 			p.layers = p.layers[:len(p.layers)-1]
 			if len(p.layers) == 0 {
 				p.menu.Show()
-				p.scene.FocusOn("menu.继续")
+				p.scene.FocusOn("menu.continue")
 			}
 		default:
 			p.Close()

@@ -58,15 +58,15 @@ func TestPauseQuitAsksBeforeItQuits(t *testing.T) {
 	p := newTestPause(t, PauseOptions{Quit: func() { quits++ }})
 	p.Open()
 
-	if !p.scene.FocusOn("menu.退出") {
-		t.Fatal("no 退出 row")
+	if !p.scene.FocusOn("menu.quit") {
+		t.Fatal("no quit row")
 	}
 	p.scene.Activate()
 	if quits != 0 {
-		t.Fatal("退出 quit on the first press: no confirmation")
+		t.Fatal("quit on the first press: no confirmation")
 	}
 	if p.confirm.Hidden {
-		t.Fatal("退出 did not raise the confirmation panel")
+		t.Fatal("quit did not raise the confirmation panel")
 	}
 	// Cancel is the default focus, so one Escape backs out without quitting.
 	p.opts.Input = frame(ui.Input{Cancel: true})
@@ -75,7 +75,7 @@ func TestPauseQuitAsksBeforeItQuits(t *testing.T) {
 		t.Fatalf("cancel: hidden=%v quits=%d paused=%v", p.confirm.Hidden, quits, p.Paused())
 	}
 	// The second press, on 退出 this time, is the real one.
-	if !p.scene.FocusOn("menu.退出") {
+	if !p.scene.FocusOn("menu.quit") {
 		t.Fatal("lost the 退出 row")
 	}
 	p.scene.Activate()
@@ -100,8 +100,8 @@ func TestPauseLayerStackReturnsToTheMenu(t *testing.T) {
 	layer := &fakeLayer{}
 	p := newTestPause(t, PauseOptions{Quit: func() {}, Settings: func() Layer { return layer }})
 	p.Open()
-	if !p.scene.FocusOn("menu.设置") {
-		t.Fatal("no 设置 row")
+	if !p.scene.FocusOn("menu.settings") {
+		t.Fatal("no settings row")
 	}
 	p.scene.Activate()
 	if p.Layer() == nil {
@@ -128,10 +128,10 @@ func TestPauseLayerStackReturnsToTheMenu(t *testing.T) {
 func TestPauseRowsFollowTheHooks(t *testing.T) {
 	bare := newTestPause(t, PauseOptions{})
 	bare.Open()
-	if bare.scene.Find("menu.退出") != nil {
+	if bare.scene.Find("menu.quit") != nil {
 		t.Fatal("a pause screen with no Quit offered an exit row")
 	}
-	if bare.scene.Find("menu.设置") != nil || bare.scene.Find("menu.存读档") != nil {
+	if bare.scene.Find("menu.settings") != nil || bare.scene.Find("menu.save") != nil {
 		t.Fatal("rows appeared without their hooks")
 	}
 	full := newTestPause(t, PauseOptions{
@@ -140,7 +140,7 @@ func TestPauseRowsFollowTheHooks(t *testing.T) {
 		Save:     func() Layer { return &fakeLayer{} },
 	})
 	full.Open()
-	for _, name := range []string{"menu.继续", "menu.设置", "menu.存读档", "menu.退出"} {
+	for _, name := range []string{"menu.continue", "menu.settings", "menu.save", "menu.quit"} {
 		if full.scene.Find(name) == nil {
 			t.Fatalf("missing row %q", name)
 		}

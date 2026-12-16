@@ -18,23 +18,25 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
 	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/i18n"
 	"github.com/frank-515/fox-engine/pkg/input"
 	foxtext "github.com/frank-515/fox-engine/pkg/text"
 	"github.com/frank-515/fox-engine/pkg/ui"
 )
 
-// actionLabels is what a player reads. A row with no label is a row nobody can
-// rebind on purpose, so an action added to the table without a label shows its own
-// name instead of vanishing.
-var actionLabels = map[string]string{
-	"move.left":  "左移",
-	"move.right": "右移",
-	"move.up":    "上",
-	"move.down":  "下",
-	"jump":       "跳跃",
-	"attack":     "攻击",
-	"interact":   "交互",
-	"inventory":  "背包",
+// actionLabel is what a player reads: a translated line whose key is derived from
+// the action name ("move.left" → "action.move.left"). Nothing is listed here, so an
+// action added to the table shows up in this page on the same commit — the gate then
+// refuses the build until both tables name it, which is exactly the reminder a new
+// action needs.
+func actionLabel(action string) string {
+	key := "action." + action
+	if text := i18n.T(key); text != key {
+		return text
+	}
+	// No translation: show the name rather than a blank cell. i18ncheck makes this
+	// branch unreachable in a shipped build.
+	return action
 }
 
 // ControlsPage is the screen.
@@ -115,7 +117,7 @@ func (p *ControlsPage) Bind(action, key string) error {
 
 	switch {
 	case moved != "":
-		p.notes = fmt.Sprintf("%s 从「%s」移过来了", key, labelOf(moved))
+		p.notes = i18n.T("controls.moved", key, labelOf(moved))
 	default:
 		p.notes = actionLabel(action) + " → " + key
 	}
@@ -134,7 +136,7 @@ func (p *ControlsPage) build(w, h int, font *foxtext.Font, th ui.Theme) {
 	p.Scene = sc
 
 	const margin, rowH, labelW = 12, 24, 56
-	win := &ui.Node{Kind: ui.Window, Name: "controls.window", Text: "控制",
+	win := &ui.Node{Kind: ui.Window, Name: "controls.window", Text: i18n.T("controls.title"),
 		Rect:  image.Rect(margin, margin, w-margin, h-margin),
 		Press: func(*ui.Node) { p.closeen = true }}
 	sc.Add(win)
@@ -150,10 +152,10 @@ func (p *ControlsPage) build(w, h int, font *foxtext.Font, th ui.Theme) {
 			Rect: image.Rect(left+labelW, y+3, left+cw-64, y+rowH-3), Text: p.keyLine(a)}
 		win.Add(l)
 		p.labels[a] = l
-		win.Add(ui.NewButton("controls."+a+".edit", "改键",
+		win.Add(ui.NewButton("controls."+a+".edit", i18n.T("controls.edit"),
 			image.Rect(left+cw-58, y, left+cw, y+rowH-2), func(*ui.Node) {
 				p.capturing = a
-				p.notes = "按一个键…（Esc 取消）"
+				p.notes = i18n.T("controls.listening")
 				p.refresh()
 			}))
 		y += rowH
@@ -166,7 +168,7 @@ func (p *ControlsPage) build(w, h int, font *foxtext.Font, th ui.Theme) {
 	sc.OnCancel = func() bool {
 		if p.capturing != "" {
 			p.capturing = ""
-			p.notes = "已取消"
+			p.notes = i18n.T("controls.cancelled")
 			p.refresh()
 			return true
 		}
@@ -214,20 +216,13 @@ func (p *ControlsPage) refresh() {
 func (p *ControlsPage) keyLine(action string) string {
 	keys := p.bindings[action]
 	if len(keys) == 0 {
-		return "（未绑定）"
+		return i18n.T("controls.unbound")
 	}
 	out := keys[0]
 	for _, k := range keys[1:] {
 		out += " / " + k
 	}
 	return out
-}
-
-func actionLabel(a string) string {
-	if l, ok := actionLabels[a]; ok {
-		return l
-	}
-	return a
 }
 
 func labelOf(a string) string { return actionLabel(a) }

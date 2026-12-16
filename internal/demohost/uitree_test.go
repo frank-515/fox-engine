@@ -29,7 +29,7 @@ func TestUITreeShowsThePauseMenuWithRects(t *testing.T) {
 	if r := panel.Rect; r[0] < 0 || r[1] < 0 || r[0]+r[2] > 480 || r[1]+r[3] > 270 {
 		t.Fatalf("panel rect %v is off the canvas", r)
 	}
-	row, ok := byName["menu.继续"]
+	row, ok := byName["menu.continue"]
 	if !ok {
 		t.Fatalf("no rows in %v", names(nodes))
 	}

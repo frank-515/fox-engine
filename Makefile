@@ -272,5 +272,9 @@ doccheck: ## Reconcile the numbers the docs claim with the tree
 democheck: ## Verify the demo registry matches the disk and the baselines
 	$(GO) run ./internal/democheck
 
+.PHONY: i18ncheck
+i18ncheck: ## Every translated key is used, and zh and en have the same keys
+	$(GO) run ./internal/i18ncheck
+
 .PHONY: check
-check: fmt-check vet arch test doccheck democheck ## The full gate: format, vet, layering, test, doc numbers, demo registry
+check: fmt-check vet arch test doccheck democheck i18ncheck ## The full gate: format, vet, layering, test, doc numbers, demo registry, translations

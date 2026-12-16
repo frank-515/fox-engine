@@ -1495,7 +1495,7 @@ go run ./cmd/fox menu     # F10 设置 · F11 全屏 · Tab/方向键能走完
 - **菜单对工具可见**：`scene.json` 里有 `world.uiNodes`（名/类型/文本/绝对矩形/焦点），
   一个工具可以按名字算出"设置"这一行的中心点。
 - **暂停键本身是一个动作**：两个真游戏都有 `pause`（默认 `Esc`）并出现在重绑页；无头侧
-  `hold pause` 一帧就能打开菜单，然后按名字 `click menu.设置` 走进设置页、看见 `settings.volume`。
+  `hold pause` 一帧就能打开菜单，然后按名字 `click menu.settings` 走进设置页、看见 `settings.volume`。
   这条端到端断言就是"AI 操作器"的最小证明：全程没有一个像素坐标是猜的。
 
 ### 复跑
@@ -1512,4 +1512,57 @@ go test ./pkg/audio ./pkg/settings ./pkg/input ./pkg/save -count=1
 make check && make visreg && make headless-check
 go run ./examples/platformer        # Esc 暂停 · 设置 → 控制 改键 · 存读档
 go run ./cmd/fox menu              # F10 设置（含"控制"）
+```
+
+## ㉟ R2：本地化（语言真的能切，缺一条就构建失败）
+
+### 保证
+
+- **两张表、65 个 key、键集完全相等**：`pkg/i18n/assets/i18n/zh.json` 与 `en.json`。分组：
+  `action.*`(8)、`controls.*`(6)、`fox.menu.*`(2)、`pause.*`(9)、`save.*`(17)、`settings.*`(23)。
+- **界面 chrome 里没有中文字面量**：`internal/demohost/*.go`、`cmd/fox/menu.go` 的非测试代码中文串计数为 0
+  （`pkg/ui` 只在注释与测试里出现中文）。每个字符串都走 `i18n.T`。
+- **切语言即时生效**：设置页"语言"行给出 `中文` / `English`（各语言自称），选中即 `SetLang` →
+  写盘 → 整页按新语言重建；暂停菜单在下一次 `Update` 发现语言变化时重建，焦点仍停在"继续"。
+- **磁盘里的语言启动就生效**：`demohost.Run` 统一 `ApplySettings(LoadSettings())`，所有 demo 一处保证。
+  `FOX_LOCALE=en` 可在构造之前强制一种语言（截图与工具用，不碰玩家文件）。
+- **数字按 locale 走**：`i18n.N(12345)` 在 en 下是 `12,345`，在 zh 下是 `12345`；
+  `i18n.T("save.minutes", 90)` 在 en 下是 `90 min`。
+- **未知语言回退 zh 且不 panic**：`SetLang("xx-YY")`、`SetLang("")` 都落到 zh；
+  `en-US` / `en_GB` / `EN` 都落到 `en`（`language.Match` 之后取 `tag.Base()`）。
+- **门禁 `i18ncheck` 三个方向都拦**：代码里用的 key 必须都在 zh 表里、zh 与 en 键集必须相等、
+  en 表里不能有没人用的孤儿 key。挂在 `make check`，当前输出 `65 keys in 2 languages, 65 call sites — all match`。
+- **控件名不随语言变**：`menu.continue / menu.settings / menu.save / menu.quit`、
+  `settings.mode / settings.size / settings.locale / …` 在两种语言下是同一串名字，焦点与无头脚本不受影响。
+- **480×270 下设置页完整可见**：7 行 + 重置/控制/关闭 + 状态行全部在窗口内（D-347）；
+  英文基线 `docs/img/baselines/settings-en.png` 就是证据，中文同版可复跑。
+
+### 不保证
+
+见 `docs/DECISIONS.md` 三十七节末尾：RTL、复数语法、运行时热更文本、demo 内容与选单摘要不翻译、
+控制页只列默认表动作（R4 处理，D-349）。
+
+### 复跑
+
+```sh
+cd /Users/frank515/Desktop/fox-engine
+export CGO_ENABLED=0
+
+go test ./pkg/i18n -count=1 -v                 # 7 个测试：切语言、区域码、回退、键集、未翻译、数字
+go run ./internal/i18ncheck                    # 65 keys / 2 languages / 65 call sites
+make check                                     # 全门禁（含 doccheck / democheck / i18ncheck）
+
+# 英文设置页（这就是 settings-en 基线）
+FOX_DET=1 FOX_DEBUG=0 FOX_HUD=0 FOX_AUTO=run FOX_SETTINGS=1 FOX_LOCALE=en \
+  FOX_CAPTURE=dist/capture-settings-en FOX_CAPTURE_FRAME=30 go run ./examples/topdown
+# 中文同版：去掉 FOX_LOCALE=en 再跑一次，两张图只差文字
+
+make visreg                                    # 16 张基线逐像素比对
+make headless-check                            # 含 hold pause → menu.settings → settings.volume
+```
+
+切语言的真实路径：
+
+```sh
+go run ./examples/topdown     # Esc → 设置 → 语言 → English；关闭后重开 demo，界面仍是英文
 ```

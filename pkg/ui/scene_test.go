@@ -305,9 +305,11 @@ func TestFindReachesIntoWindows(t *testing.T) {
 func TestMenuIsScriptable(t *testing.T) {
 	s := testScene()
 	pressed := ""
+	// Name is what a script and a capture address a row by, and it is not the label:
+	// these rows are Chinese and the assertions below say "menu.quit" either way.
 	m := NewMenu(s, "暂停", []MenuRow{
-		{Label: "继续", OnPress: func() { pressed = "继续" }},
-		{Label: "退出", OnPress: func() { pressed = "退出" }},
+		{Label: "继续", Name: "continue", OnPress: func() { pressed = "继续" }},
+		{Label: "退出", Name: "quit", OnPress: func() { pressed = "退出" }},
 	})
 	if m.Visible() {
 		t.Fatal("a new menu should start hidden")
@@ -316,7 +318,7 @@ func TestMenuIsScriptable(t *testing.T) {
 	if s.Modal() != m.Panel() {
 		t.Fatal("a shown menu must be modal")
 	}
-	if !s.FocusOn("menu.退出") {
+	if !s.FocusOn("menu.quit") {
 		t.Fatal("menu rows are not findable by name")
 	}
 	m.Move(1)

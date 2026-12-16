@@ -21,15 +21,20 @@ type menuModule struct {
 	g *game
 }
 
-func newMenuModule(g *game, autoOpen bool) *menuModule {
+func newMenuModule(g *game, autoOpen, autoSettings bool) *menuModule {
 	m := &menuModule{g: g}
 	// The shooter has no save file (a run is a run), so no 存读档 row; everything
 	// else is the shared screen.
 	m.Pause = demohost.NewPauseFor(g.engine(), viewW, viewH, nil, nil, g.applyBindings)
 	// FOX_MENU=1: a capture wants the menu on screen at frame 0, with nobody there
 	// to press Esc.
-	if autoOpen {
+	if autoOpen || autoSettings {
 		m.Open()
+	}
+	// FOX_SETTINGS=1 goes one layer deeper: the menu plus the settings page, which
+	// is the picture an English baseline needs (FOX_LOCALE=en picks the language).
+	if autoSettings && m.Pause != nil {
+		m.Pause.OpenSettings()
 	}
 	return m
 }

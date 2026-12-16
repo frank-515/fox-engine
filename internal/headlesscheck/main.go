@@ -563,7 +563,7 @@ func checkUI() {
 	// about the frame the menu opens on.
 	sprites.cmd(headless.Request{Cmd: "hold", Action: "pause", N: 1})
 	opened := sprites.cmd(headless.Request{Cmd: "ui"})
-	setting := findUI(opened.UI, "menu.设置")
+	setting := findUI(opened.UI, "menu.settings")
 	if setting == nil {
 		fail("ui: the pause action opens the menu", fmt.Sprintf("count=%d err=%s", opened.Count, opened.Error))
 		return
@@ -571,7 +571,7 @@ func checkUI() {
 	went := sprites.cmd(headless.Request{Cmd: "click", X: centerX(setting.Rect), Y: centerY(setting.Rect)})
 	walked := sprites.cmd(headless.Request{Cmd: "ui"})
 	ok("ui: a tool can walk the pause menu to the settings page by name",
-		went.OK && went.Hit == "menu.设置" && findUI(walked.UI, "settings.volume") != nil,
+		went.OK && went.Hit == "menu.settings" && findUI(walked.UI, "settings.volume") != nil,
 		fmt.Sprintf("hit=%q widgets=%d err=%s", went.Hit, walked.Count, went.Error))
 
 	// The platformer gained a UI layer in P20 (the dialogue box), and it starts

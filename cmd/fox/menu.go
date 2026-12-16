@@ -24,6 +24,7 @@ import (
 
 	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/internal/demos"
+	"github.com/frank-515/fox-engine/pkg/i18n"
 	"github.com/frank-515/fox-engine/pkg/text"
 	"github.com/frank-515/fox-engine/pkg/ui"
 )
@@ -164,7 +165,7 @@ func (g *menuGame) Draw(screen *ebiten.Image) {
 	}
 	vector.DrawFilledRect(screen, 0, 0, menuW, menuH, t.Panel, false)
 	g.big.Draw(screen, "FOX ENGINE", 26, 34, t.Accent)
-	g.big.Draw(screen, "选一个 demo", 26, 58, t.Text)
+	g.big.Draw(screen, i18n.T("fox.menu.title"), 26, 58, t.Text)
 
 	for i, d := range g.model.rows {
 		r := rowRect(i)
@@ -184,7 +185,7 @@ func (g *menuGame) Draw(screen *ebiten.Image) {
 		g.small.Draw(screen, d.Name, float64(r.Min.X+12), float64(r.Min.Y+14), t.Accent)
 		g.small.Draw(screen, d.Summary, float64(r.Min.X+150), float64(r.Min.Y+14), t.TextDim)
 	}
-	g.small.Draw(screen, "上下键 选择 · Enter 进入 · 1-5 直选 · F10 设置 · F11 全屏 · Esc 退出", 26, menuH-28, t.TextDim)
+	g.small.Draw(screen, i18n.T("fox.menu.keys"), 26, menuH-28, t.TextDim)
 }
 
 func (g *menuGame) Layout(_, _ int) (int, int) { return menuW, menuH }

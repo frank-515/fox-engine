@@ -21,6 +21,12 @@ type Menu struct {
 type MenuRow struct {
 	// Label is what the player reads.
 	Label string
+	// Name is the stable suffix of this row's widget name ("menu."+Name). A menu
+	// that can be switched to another language must not be named after its text:
+	// focused names, headless assertions and the player's muscle memory all point
+	// at "menu.continue", and a translated label would rename it. Empty falls back
+	// to Label, which is what a one-language demo wants.
+	Name string
 	// OnPress runs when the row is clicked or confirmed. Nil is allowed: a row
 	// with no action is a heading or a disabled-looking entry.
 	OnPress func()
@@ -95,7 +101,11 @@ func NewMenu(sc *Scene, title string, rows []MenuRow) *Menu {
 	}
 	for i, r := range rows {
 		idx, row := i, r
-		btn := NewButton("menu."+row.Label, row.Label, image.Rect(th.Pad, cy, w-th.Pad, cy+rowH), func(*Node) {
+		name := row.Name
+		if name == "" {
+			name = row.Label
+		}
+		btn := NewButton("menu."+name, row.Label, image.Rect(th.Pad, cy, w-th.Pad, cy+rowH), func(*Node) {
 			m.st.selectAt(idx)
 			m.refresh()
 			if row.OnPress != nil {

@@ -7,6 +7,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/i18n"
 	"github.com/frank-515/fox-engine/pkg/settings"
 	foxtext "github.com/frank-515/fox-engine/pkg/text"
 )
@@ -30,8 +31,24 @@ func LoadSettings() settings.Settings {
 	for _, n := range notes {
 		fmt.Fprintf(os.Stderr, "settings: %s\n", n)
 	}
+	// A tool or a capture may force the language: FOX_LOCALE=en is what makes an
+	// English screenshot reproducible without touching the player's file.
+	if loc := EnvString("FOX_LOCALE", ""); loc != "" {
+		s.Locale = loc
+	}
 	current = s
 	return s
+}
+
+// The language has to be right before anything is built: a demo constructs its
+// pause menu (and a page its rows) in NewWorld, which runs before Run reads the
+// settings file. So a forced language from the environment is applied at package
+// init — the file itself is still read in Run, and a language change there
+// rebuilds the menu it already built.
+func init() {
+	if loc := EnvString("FOX_LOCALE", ""); loc != "" {
+		i18n.SetLang(loc)
+	}
 }
 
 // ApplySettings puts the window part of the settings on the current window.
@@ -41,6 +58,10 @@ func LoadSettings() settings.Settings {
 // kind of thing that would make frame 200 differ between two runs.
 func ApplySettings(s settings.Settings) {
 	current = s
+	// The language is one of the settings and takes effect on the same frame the row
+	// moves: every string on every page is read through i18n.T, so this single line
+	// is the whole "language actually works" feature.
+	i18n.SetLang(s.Locale)
 	if captureMode() {
 		return
 	}
@@ -58,6 +79,13 @@ func Live() settings.Settings { return current }
 // OpenSettings is the settings screen every demo opens from its pause menu: live
 // values, applied through ApplyAudio, and written to the player's file.
 func OpenSettings(w, h int, font *foxtext.Font, push func(Layer), onBindings func(map[string][]string)) *Page {
+	// NewPauseFor has no font to hand down, and a page built with a nil font
+	// panicked on the first text node the moment anything drew it — pressing 设置
+	// in the shooter crashed the game. The shared body font is the same one the
+	// pause menu uses, so the page looks like it belongs to it.
+	if font == nil {
+		font = sharedFont()
+	}
 	p := NewPage(w, h, font, Live(), nil)
 	p.Path = SettingsPath()
 	p.Push = push
