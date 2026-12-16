@@ -1,0 +1,353 @@
+package audio
+
+import (
+	"errors"
+	"fmt"
+)
+
+// Voice is one playable instance of a clip. The backend owns the real object;
+// this package only ever calls these five methods.
+type Voice interface {
+	Play()
+	Stop()
+	SetVolume(v float64) // 0..1, already multiplied by the master volume
+	SetLooping(loop bool)
+	IsPlaying() bool
+}
+
+// Backend creates voices. One method is enough: decoding, fading and mixing
+// decisions all happen in this package.
+type Backend interface {
+	NewVoice(pcm *PCM) (Voice, error)
+}
+
+// ErrNoClip is returned when a name was never loaded. It is an error and not a
+// silent no-op: a missing "shot.wav" should show up the first time a bullet is
+// fired, not as a mysteriously quiet game.
+type ErrNoClip string
+
+func (e ErrNoClip) Error() string { return "audio: no clip named " + string(e) }
+
+// ErrNoBackend means the system was created without a device. Everything else
+// keeps working; Play returns this so a headless test or a capture run can tell
+// the difference between "muted" and "no sound card".
+var ErrNoBackend = errors.New("audio: no backend")
+
+// Defaults. A quarter-second ramp is long enough to avoid a click and short
+// enough that a mute key feels instant.
+const (
+	defaultRamp       = 0.25
+	defaultSfx        = 0.8
+	defaultMusic      = 0.5
+	masterRampSeconds = 0.18
+)
+
+// System is the mixer: clips, volumes, the music track and the ramps.
+//
+// The zero value is not usable; call New. A System with a nil backend is legal
+// and silent, which is what makes a headless run (capture, CI) share the same
+// code path as a player's run.
+type System struct {
+	be    Backend
+	clips map[string]*PCM
+
+	master       float64 // smoothed, applied to every voice
+	masterTarget float64
+	masterRate   float64 // units per second while ramping
+	muted        bool
+
+	sfxVol   float64
+	musicVol float64
+
+	// music is the one looping track. mv is its own volume, ramped towards mt.
+	music     Voice
+	musicName string
+	mv, mt    float64
+	mrate     float64
+
+	// live one-shots, so a master change reaches them too
+	sfxVoices []Voice
+
+	plays   int // how many Play calls produced a voice
+	mutedBy int // how many times Mute was called with true
+}
+
+// New returns a system. A nil backend makes it silent but fully functional.
+func New(be Backend) *System {
+	return &System{
+		be:           be,
+		clips:        make(map[string]*PCM),
+		master:       1,
+		masterTarget: 1,
+		sfxVol:       defaultSfx,
+		musicVol:     defaultMusic,
+	}
+}
+
+// Load registers a clip under a name. Loading the same name twice replaces it,
+// which is what a hot reload of a wav should do.
+func (s *System) Load(name string, pcm *PCM) {
+	if name == "" || pcm == nil || len(pcm.Data) == 0 {
+		return
+	}
+	s.clips[name] = pcm
+}
+
+// LoadWAV decodes and registers in one call.
+func (s *System) LoadWAV(name string, data []byte) error {
+	pcm, err := DecodeWAV(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	s.Load(name, pcm)
+	return nil
+}
+
+// Has reports whether a clip is loaded.
+func (s *System) Has(name string) bool {
+	_, ok := s.clips[name]
+	return ok
+}
+
+// Names lists the loaded clips in no particular order (a debug overlay sorts).
+func (s *System) Names() []string {
+	out := make([]string, 0, len(s.clips))
+	for n := range s.clips {
+		out = append(out, n)
+	}
+	return out
+}
+
+// Play fires a one-shot. Errors are returned rather than logged so the caller
+// decides whether a missing sound is fatal (it usually is not).
+func (s *System) Play(name string) error {
+	pcm, ok := s.clips[name]
+	if !ok {
+		return ErrNoClip(name)
+	}
+	if s.be == nil {
+		return ErrNoBackend
+	}
+	v, err := s.be.NewVoice(pcm)
+	if err != nil {
+		return err
+	}
+	v.SetLooping(false)
+	v.SetVolume(s.sfxVol * s.master)
+	v.Play()
+	s.plays++
+	s.pruneSfx()
+	s.sfxVoices = append(s.sfxVoices, v)
+	return nil
+}
+
+// PlayMusic starts (or switches) the loop, fading from silence over fadeSeconds.
+// A fade of 0 means instant.
+func (s *System) PlayMusic(name string, fadeSeconds float64) error {
+	pcm, ok := s.clips[name]
+	if !ok {
+		return ErrNoClip(name)
+	}
+	if s.be == nil {
+		return ErrNoBackend
+	}
+	if s.musicName == name && s.music != nil {
+		// Same track: just make sure it is audible and playing.
+		s.mt = s.musicVol
+		s.mrate = rateFor(s.mv, s.mt, fadeSeconds)
+		if !s.music.IsPlaying() {
+			s.music.Play()
+		}
+		return nil
+	}
+	if s.music != nil {
+		s.music.Stop()
+		s.music = nil
+	}
+	v, err := s.be.NewVoice(pcm)
+	if err != nil {
+		return err
+	}
+	v.SetLooping(true)
+	s.music, s.musicName = v, name
+	s.mv = 0
+	s.mt = s.musicVol
+	s.mrate = rateFor(s.mv, s.mt, fadeSeconds)
+	v.SetVolume(0)
+	v.Play()
+	return nil
+}
+
+// StopMusic fades the loop out and stops it when it reaches silence.
+func (s *System) StopMusic(fadeSeconds float64) {
+	if s.music == nil {
+		return
+	}
+	s.mt = 0
+	s.mrate = rateFor(s.mv, s.mt, fadeSeconds)
+}
+
+// MusicName is the current (or fading-out) track, empty when silent.
+func (s *System) MusicName() string { return s.musicName }
+
+// SetSfxVolume and SetMusicVolume take effect immediately on new sounds and on
+// the ramps of running ones.
+func (s *System) SetSfxVolume(v float64) { s.sfxVol = clamp01(v) }
+func (s *System) SetMusicVolume(v float64) {
+	s.musicVol = clamp01(v)
+	if s.music != nil && !s.muted {
+		s.mt = s.musicVol
+	}
+}
+
+// SfxVolume and MusicVolume report the levels.
+func (s *System) SfxVolume() float64   { return s.sfxVol }
+func (s *System) MusicVolume() float64 { return s.musicVol }
+
+// Mute silences everything by ramping the master volume, so the change is not a
+// click. Unmuting ramps back to the previous level.
+func (s *System) Mute(on bool) {
+	s.muted = on
+	if on {
+		s.masterTarget = 0
+		s.mutedBy++
+	} else {
+		s.masterTarget = 1
+	}
+	s.masterRate = 1 / masterRampSeconds
+}
+
+// ToggleMute flips the state and returns the new one.
+func (s *System) ToggleMute() bool {
+	s.Mute(!s.muted)
+	return s.muted
+}
+
+// Muted reports the state.
+func (s *System) Muted() bool { return s.muted }
+
+// Master is the smoothed master volume actually applied to voices.
+func (s *System) Master() float64 { return s.master }
+
+// Update advances the ramps and applies volumes. Call it once per frame with the
+// real (unscaled) delta: a paused game should still finish its fade.
+func (s *System) Update(dt float64) {
+	if dt <= 0 {
+		return
+	}
+	if s.master != s.masterTarget {
+		s.master = approach(s.master, s.masterTarget, s.masterRate*dt)
+	}
+
+	if s.music != nil {
+		if s.mv != s.mt {
+			s.mv = approach(s.mv, s.mt, s.mrate*dt)
+		}
+		s.music.SetVolume(s.mv * s.master)
+		if s.mv <= 0 && s.mt == 0 {
+			s.music.Stop()
+			s.music = nil
+			s.musicName = ""
+		}
+	}
+
+	// One-shots follow the master volume; finished ones are dropped.
+	kept := s.sfxVoices[:0]
+	for _, v := range s.sfxVoices {
+		if !v.IsPlaying() {
+			continue
+		}
+		v.SetVolume(s.sfxVol * s.master)
+		kept = append(kept, v)
+	}
+	s.sfxVoices = kept
+}
+
+// StopAll silences everything at once, for a scene change or shutdown.
+func (s *System) StopAll() {
+	if s.music != nil {
+		s.music.Stop()
+		s.music, s.musicName = nil, ""
+		s.mv, s.mt = 0, 0
+	}
+	for _, v := range s.sfxVoices {
+		v.Stop()
+	}
+	s.sfxVoices = nil
+}
+
+// Stats is what a debug overlay prints: it answers "is the mixer alive?" without
+// needing to hear anything.
+type Stats struct {
+	Clips     int
+	SfxLive   int
+	Music     string
+	MusicVol  float64
+	Master    float64
+	Muted     bool
+	Plays     int
+	NoBackend bool
+}
+
+// Stats snapshots the mixer.
+func (s *System) Stats() Stats {
+	return Stats{
+		Clips:     len(s.clips),
+		SfxLive:   len(s.sfxVoices),
+		Music:     s.musicName,
+		MusicVol:  s.mv,
+		Master:    s.master,
+		Muted:     s.muted,
+		Plays:     s.plays,
+		NoBackend: s.be == nil,
+	}
+}
+
+// pruneSfx drops finished voices before appending, so the slice does not grow
+// without bound in a long fight.
+func (s *System) pruneSfx() {
+	kept := s.sfxVoices[:0]
+	for _, v := range s.sfxVoices {
+		if v.IsPlaying() {
+			kept = append(kept, v)
+		}
+	}
+	s.sfxVoices = kept
+}
+
+// approach moves v towards target by at most step.
+func approach(v, target, step float64) float64 {
+	if step <= 0 {
+		return target
+	}
+	if v < target {
+		if v+step > target {
+			return target
+		}
+		return v + step
+	}
+	if v-step < target {
+		return target
+	}
+	return v - step
+}
+
+// rateFor turns "cover this distance in N seconds" into units per second.
+//
+// It must be distance-aware: a fade from full to silence and a fade from silence
+// to full cover different distances, and using "1 per second" for both would
+// make a quiet track fade in faster than a loud one. A zero duration means
+// instant, which is expressed as an absurd rate rather than a branch in Update.
+func rateFor(from, to, seconds float64) float64 {
+	if seconds <= 0 {
+		return 1e9
+	}
+	d := to - from
+	if d < 0 {
+		d = -d
+	}
+	if d == 0 {
+		return 1e9
+	}
+	return d / seconds
+}

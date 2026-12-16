@@ -1,0 +1,12 @@
+{
+  "crate": {
+    "numbers": { "hp": 2 },
+    "tags": { "sprite": "crate" }
+  },
+  "fox": {
+    "numbers": { "hp": 5, "speed": 110 }
+  },
+  "bullet": {
+    "numbers": { "damage": 1, "speed": 240, "life": 1.6 }
+  }
+}

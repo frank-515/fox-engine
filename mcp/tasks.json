@@ -4,44 +4,83 @@
     {
       "name": "shot",
       "description": "Render one frame of the demo into dist/capture/ (frame.png + scene.json).",
-      "command": ["make", "shot"],
+      "command": [
+        "make",
+        "shot"
+      ],
       "timeoutSeconds": 120
     },
     {
       "name": "check",
       "description": "Format, vet and test the tree in one go. Run it before declaring work done.",
-      "command": ["make", "check"],
+      "command": [
+        "make",
+        "check"
+      ],
       "timeoutSeconds": 300
     },
     {
       "name": "atlas",
       "description": "Re-pack the sprite sheet from assets/images/actors (writes the png and the frame table).",
-      "command": ["make", "atlas"],
+      "command": [
+        "make",
+        "atlas"
+      ],
       "timeoutSeconds": 120
     },
     {
       "name": "pak",
       "description": "Pack examples/topdown/assets into dist/game.pak and report its size.",
-      "command": ["make", "pak"],
+      "command": [
+        "make",
+        "pak"
+      ],
       "timeoutSeconds": 180
     },
     {
       "name": "shot-pak",
       "description": "Render one frame from the packed build, proving the pak path still loads.",
-      "command": ["make", "shot-pak"],
+      "command": [
+        "make",
+        "shot-pak"
+      ],
       "timeoutSeconds": 180
     },
     {
       "name": "bench-render",
       "description": "Benchmark the sprite queue with the race detector off, 3 seconds.",
-      "command": ["go", "test", "-run", "^$", "-bench", ".", "-benchmem", "-benchtime", "3s", "./pkg/render"],
+      "command": [
+        "go",
+        "test",
+        "-run",
+        "^$",
+        "-bench",
+        ".",
+        "-benchmem",
+        "-benchtime",
+        "3s",
+        "./pkg/render"
+      ],
       "timeoutSeconds": 180
     },
     {
       "name": "lint",
       "description": "golangci-lint over the tree, including the depguard layering rules.",
-      "command": ["golangci-lint", "run", "./..."],
+      "command": [
+        "golangci-lint",
+        "run",
+        "./..."
+      ],
       "timeoutSeconds": 300
+    },
+    {
+      "name": "shot-fx",
+      "description": "Render a frame in the middle of an impact: sparks, damage number, hitstop, flash. HUD panel off so a vision model sees the game.",
+      "command": [
+        "make",
+        "shot-fx"
+      ],
+      "timeoutSeconds": 120
     }
   ]
 }

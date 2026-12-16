@@ -72,6 +72,11 @@ shot-pak: pak ## Render a frame from the packed build into dist/capture-pak/
 	rm -rf dist/capture-pak
 	FOX_PAK=dist/game.pak FOX_CAPTURE=dist/capture-pak FOX_CAPTURE_FRAME=70 FOX_AUTO=run $(GO) run $(EXAMPLE)
 
+.PHONY: shot-fx
+shot-fx: ## Render a frame mid-impact (sparks + damage number + hitstop), HUD panel off
+	rm -rf dist/capture-fx
+	FOX_HUD=0 FOX_CAPTURE_ON=impact FOX_CAPTURE=dist/capture-fx FOX_CAPTURE_FRAME=60 FOX_AUTO=run $(GO) run $(EXAMPLE)
+
 .PHONY: shot-wall
 shot-wall: ## Render a frame where the fox is stopped by a crate (walk only)
 	rm -rf dist/capture-wall

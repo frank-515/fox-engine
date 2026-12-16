@@ -163,3 +163,49 @@ pos := prev + (cur - prev) * alpha
 120Hz 屏上渲染次数是步进的两倍，不插值就会看到同一画面被画两次再跳一下。示例里只有玩家需要
 插值（子弹移动快、体积小，看不出抖动），最后 `math.Round` 到整像素，否则像素画在纹素之间滑动
 会闪。
+
+---
+
+## 五、属性、粒子、反馈与音频（玩法层）
+
+这一层的完整说明在 [GAMEPLAY.md](GAMEPLAY.md)，这里只留每个包"是什么/不是什么"的速查。
+
+### `pkg/attr`：属性集
+
+```go
+set := attr.New(map[attr.Name]float64{"hp": 2})
+set.Subscribe(func(ch attr.Change) { /* ch.Name, ch.Old, ch.New */ })
+set.Add("hp", -1)
+```
+
+- **是**：稀疏的具名数字 + 变化回调。缺失读 0，同值不触发，emit 前复制订阅表。
+- **不是**：组件系统、不是公式系统、不做派生属性（`maxHp` 到 `hp` 的钳制由调用方 `Clamp`）。
+
+### `pkg/particles`：粒子池
+
+- **是**：固定容量的粒子数组，`Burst(Emitter)` 生成一批，`Update(dt)` 一个循环走完，
+  `Particles()` 给渲染用。drag 用 `Exp(-k*dt)`，所以 30fps 和 144fps 轨迹一致。
+- **不是**：不是精灵动画系统、不做碰撞（可选的世界边界反弹只是防飞出屏幕）、不排序。
+
+### `pkg/feedback`：三个零件
+
+| 类型 | API | 谁负责生效 |
+| --- | --- | --- |
+| `Hitstop` | `Trigger(d)` / `Update(realDt) float64` | 调用方把返回值写进 `Clock.TimeScale` |
+| `Flash` | `Trigger(d)` / `Update(dt)` / `Amount() 0..1` | 调用方在实体上叠白 |
+| `Numbers` | `Add(pos, text, color)` / `Update(dt)` / `Items()` | 调用方按相机投影画字 |
+
+- **是**：纯状态机 + 计时。**不是**：不认识相机、不认识精灵、不画任何东西。
+
+### `pkg/audio`：解码 + 混音
+
+```go
+sys := audio.New(backend)   // backend 可为 nil：静音但满功能
+sys.LoadWAV("hit", data)
+sys.Play("hit")
+sys.PlayMusic("bgm", 2.5)   // 淡入 2.5s；换曲交叉淡变
+sys.Update(dt)
+```
+
+- **是**：WAV 解码、按名取剪辑、sfx/music 两条音量、静音、淡变、`Stats()`。
+- **不是**：不认识 Ebiten（后端接口由使用方实现），不做 3D 衰减、不做音轨分组、不流式播放。

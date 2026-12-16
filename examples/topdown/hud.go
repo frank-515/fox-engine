@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"log"
+	"os"
 	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -36,6 +37,29 @@ var (
 	colAccent = color.RGBA{R: 255, G: 168, B: 76, A: 255}
 )
 
+// muteWord, musicWord and stopWord turn mixer state into one word each: the HUD
+// line has room for three facts, not three sentences.
+func muteWord(muted bool) string {
+	if muted {
+		return "静音"
+	}
+	return "开"
+}
+
+func musicWord(name string) string {
+	if name == "" {
+		return "无"
+	}
+	return name
+}
+
+func stopWord(active bool) string {
+	if active {
+		return "顿"
+	}
+	return "-"
+}
+
 // hud draws the Chinese readout in screen space, above the sprites and below
 // the developer overlay. It exists to prove three things at once: the pixel font
 // renders real Chinese, the renderer reports what it did, and the camera exposes
@@ -47,10 +71,15 @@ type hud struct {
 	as   *assets.Loader
 	font *text.Font
 	ver  uint64 // asset version the current face was built from
+
+	// panel can be switched off with FOX_HUD=0. A capture then shows the game
+	// instead of the game plus a panel over the middle of the screen, which
+	// matters when the picture is meant for a vision model.
+	panel bool
 }
 
 func newHUD(cam *camera.Camera, rd *render.Renderer, g *game, as *assets.Loader) *hud {
-	return &hud{cam: cam, rd: rd, game: g, as: as}
+	return &hud{cam: cam, rd: rd, game: g, as: as, panel: os.Getenv("FOX_HUD") != "0"}
 }
 
 func (h *hud) Name() string  { return "game.hud" }
@@ -96,6 +125,14 @@ func (h *hud) Draw(c *engine.Ctx, dst *ebiten.Image) {
 		return
 	}
 
+	h.drawNumbers(dst)
+	if !h.panel {
+		return
+	}
+
+	// One Stats() call feeds the audio line; it is a snapshot, not a live view.
+	st := h.game.au.Stats()
+
 	const (
 		padX = 5.0
 		padY = 4.0
@@ -108,10 +145,14 @@ func (h *hud) Draw(c *engine.Ctx, dst *ebiten.Image) {
 		{fmt.Sprintf("实体 %d   碰撞体 %d   子弹 %d   接触 %d",
 			h.game.world.Len(), h.game.space.Len(), h.game.bulletsN, h.game.contacts), colText},
 		{fmt.Sprintf("箱 %d   击碎 %d   撞墙 %d   输入 %s",
-			h.game.cratesN, h.game.shots, h.game.hits, h.game.in.Device()), colText},
+			h.game.cratesN, h.game.broken, h.game.wallHits, h.game.in.Device()), colText},
 		{fmt.Sprintf("资源 %d 个 %.0fKB   重载 %d   %s",
 			h.as.Count(), float64(h.as.Bytes())/1024, h.as.Reloads, shortChange(h.game.lastPoll)), colText},
-		{"WASD 移动 / 空格射击 / F5 重载素材 / F1 帧面板 / F2 线框", colAccent},
+		{fmt.Sprintf("粒子 %d   飘字 %d   击倒 %d", h.game.fx.Len(), h.game.nums.Len(), h.game.deaths), colText},
+		{fmt.Sprintf("音频 %s   音乐 %s %d%%   顿帧 %s",
+			muteWord(st.Muted), musicWord(st.Music), int(st.MusicVol*100),
+			stopWord(h.game.hitstop.Active())), colText},
+		{"WASD 移动 / 空格射击 / M 静音 / F5 重载素材 / F1 帧面板 / F2 线框", colAccent},
 	}
 
 	// Size the panel to the text instead of guessing a width: a longer reading
@@ -133,5 +174,22 @@ func (h *hud) Draw(c *engine.Ctx, dst *ebiten.Image) {
 	for _, l := range lines {
 		h.font.Draw(dst, l.s, x+padX, ty, l.clr)
 		ty += h.font.LineSpacing
+	}
+}
+
+// drawNumbers paints the floating damage labels in screen space. The labels live
+// in world coordinates, so the camera projects them: a number above a crate stays
+// above that crate while the camera moves, and a shake shakes them too.
+func (h *hud) drawNumbers(dst *ebiten.Image) {
+	for _, n := range h.game.nums.Items() {
+		a := n.Alpha()
+		if a <= 0 {
+			continue
+		}
+		p := h.cam.WorldToScreen(n.Pos)
+		c := n.Color
+		c.A = uint8(float64(c.A) * a)
+		w, _ := h.font.Measure(n.Text)
+		h.font.Draw(dst, n.Text, p.X-w/2, p.Y, c)
 	}
 }

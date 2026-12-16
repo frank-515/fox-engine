@@ -2,11 +2,13 @@
 
 A small, modular 2D game engine for Go, built on [Ebitengine](https://ebitengine.org).
 
-> Status: **phase 2 — render & camera** (`v0.2.0-render`), plus the **MCP bridge**
-> (`v0.3.0-mcp`) that lets an AI read the code, build it and look at a rendered
-> frame. Physics, assets and gameplay are still ahead. See [PLAN.md](PLAN.md).
+> Status: **phase 5 — gameplay & impact** (`v0.7.0-gameplay`): prefabs, attributes,
+> particles, hitstop/flash/damage numbers, WAV audio. Before that: render, the
+> **MCP bridge** (`v0.3.0` / `v0.4.0`) that lets an AI read the code, build it and
+> look at a rendered frame, physics (`v0.5.0`) and the asset pipeline (`v0.6.x`).
+> Isometric and free cameras are still ahead. See [PLAN.md](PLAN.md).
 
-![Phase 2 demo: depth-sorted sprites, camera, Chinese HUD, wireframe layer](docs/img/phase2-render.png)
+![Phase 5 demo: a crate flashing white as a bullet lands, sparks and a damage number](docs/img/phase5-fx.png)
 
 ## What this is
 
@@ -39,14 +41,15 @@ make shot    # renders one frame to dist/capture/ and exits
 make atlas   # re-packs examples/topdown/assets/images/actors into one sheet
 make pak     # packs the asset directory into dist/game.pak
 make shot-pak # renders a frame from the packed build (dist/capture-pak/)
+make shot-fx  # renders the first frame with a live hitstop, sparks and a number
 make run-prod # runs the demo straight out of dist/game.pak
 make mcp     # serves the MCP bridge on stdio, for an AI assistant
 make check   # format, vet, test
 make lint    # needs golangci-lint installed
 ```
 
-`WASD` / arrows move the fox, `Space` fires, `F5` force-reloads every asset,
-`F1` toggles the frame panel, `F2` toggles the wireframe layer, `Esc` quits.
+`WASD` / arrows move the fox, `Space` fires, `M` mutes, `F5` force-reloads every
+asset, `F1` toggles the frame panel, `F2` toggles the wireframe layer, `Esc` quits.
 Walk into a wall to feel the shake. Edit any png under
 `examples/topdown/assets/` while it runs and the sprite changes within a quarter
 second — that is [docs/ASSETS.md](docs/ASSETS.md).
@@ -73,16 +76,21 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | Physics: six layers + Sensor channel, axis-separated sliding, `Enter/Stay/Exit` contacts, 1.16 ms/step at 1300 bodies | done ([ADR-0003](docs/adr/0003-ecs-and-physics.md)) |
 | Assets: `manifest.json`, scene load/unload with refcounts, hot reload by mtime polling | done, [docs/ASSETS.md](docs/ASSETS.md) |
 | Atlas packer (`internal/atlasgen`) and `.pak` container with SHA-256 checksums (`pkg/pak`) | done |
-| UI and audio | phase 5 onward |
+| Prefabs: code builder + JSON number overrides, reloadable at runtime | done, [docs/GAMEPLAY.md](docs/GAMEPLAY.md) |
+| Attributes: named numbers with change subscriptions (death is an event, not an `if`) | done |
+| Particles: deterministic pool, framerate-independent drag, drops oldest when full | done |
+| Impact: hitstop, white flash, camera shake, floating damage numbers | done ([ADR-0005](docs/adr/0005-gameplay-feedback.md)) |
+| Audio: WAV decode, named clips, BGM cross-fade, mute, `nil` backend for headless runs | done |
+| UI (ebitenui) and box2d physics adapter | next phases |
 
 ## Design in one screen
 
 - **ECS** via [donburi](https://github.com/yohamta/donburi), wrapped in `pkg/ecs`
   only as far as deferred destruction and three agreed components — the renderer
   still does not depend on it (ADR-0002, ADR-0003)
-- **Physics** is an AABB space with six layers, not a rigid-body engine; box2d is
-  meant to slot in behind the same `Space` methods once the port is chosen
-  (ADR-0003)
+- **Physics** is an AABB space with six layers, not a rigid-body engine; box2d
+  (`oliverbestmann/box2d-go`, pure Go, chosen) is meant to slot in behind the same
+  `Space` methods (ADR-0003)
 - **Three-phase loop**: `Update` / `FixedUpdate` (fixed 60 Hz) / `Render` (with alpha interpolation), see [ADR-0001](docs/adr/0001-three-phase-loop.md)
 - **Modular**: every subsystem implements `Init` / `Update` / `FixedUpdate` / `Draw` as needed and registers itself
 - **Layered dependencies**, enforced twice: `internal/archtest` (`go test`) and `.golangci.yml` (depguard)
@@ -95,9 +103,10 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | --- | --- |
 | [PLAN.md](PLAN.md) | Roadmap, architecture, milestones, dependency list |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Every locked-in decision and why |
-| [docs/adr/](docs/adr/) | Architecture decision records: [three-phase loop](docs/adr/0001-three-phase-loop.md), [draw queue](docs/adr/0002-immediate-mode-draw-queue.md), [ECS and physics](docs/adr/0003-ecs-and-physics.md) |
+| [docs/adr/](docs/adr/) | Architecture decision records: [three-phase loop](docs/adr/0001-three-phase-loop.md), [draw queue](docs/adr/0002-immediate-mode-draw-queue.md), [ECS and physics](docs/adr/0003-ecs-and-physics.md), [assets](docs/adr/0004-asset-pipeline.md), [gameplay and impact](docs/adr/0005-gameplay-feedback.md) |
 | [docs/SUBSYSTEMS.md](docs/SUBSYSTEMS.md) | ECS, input and physics: APIs, layers, contact rules, measured numbers |
 | [docs/ASSETS.md](docs/ASSETS.md) | Manifest, atlas, `.pak`, loader and hot reload |
+| [docs/GAMEPLAY.md](docs/GAMEPLAY.md) | Prefabs, attributes, particles, feedback, audio: APIs and measured numbers |
 | [docs/MCP.md](docs/MCP.md) | The MCP bridge: tools, security model, capture contract |
 
 ## Requirements

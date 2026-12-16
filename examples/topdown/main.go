@@ -81,6 +81,7 @@ func main() {
 	in.Bind(actFire, ebiten.KeySpace)
 	in.BindButtons(actFire, ebiten.GamepadButton0)
 	in.Bind(actReload, ebiten.KeyF5)
+	in.Bind(actMute, ebiten.KeyM)
 
 	world := newGame(cam, rd, dd, in, loader)
 	// A pak is immutable, so polling it would only burn four stats per quarter

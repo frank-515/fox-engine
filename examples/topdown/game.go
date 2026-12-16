@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -14,13 +15,18 @@ import (
 	"github.com/yohamta/donburi"
 
 	"github.com/frank515/fox-engine/pkg/assets"
+	"github.com/frank515/fox-engine/pkg/attr"
+	"github.com/frank515/fox-engine/pkg/audio"
 	"github.com/frank515/fox-engine/pkg/camera"
 	"github.com/frank515/fox-engine/pkg/core"
 	"github.com/frank515/fox-engine/pkg/debugdraw"
 	"github.com/frank515/fox-engine/pkg/ecs"
 	"github.com/frank515/fox-engine/pkg/engine"
+	"github.com/frank515/fox-engine/pkg/feedback"
 	"github.com/frank515/fox-engine/pkg/input"
+	"github.com/frank515/fox-engine/pkg/particles"
 	"github.com/frank515/fox-engine/pkg/physics"
+	"github.com/frank515/fox-engine/pkg/prefab"
 	"github.com/frank515/fox-engine/pkg/render"
 )
 
@@ -45,6 +51,14 @@ const (
 	// costs one stat per asset, which is invisible next to a frame, and it reacts
 	// faster than a human can alt-tab back after saving a png.
 	pollInterval = 0.25
+
+	// Feel. These four numbers are the whole tuning surface of the impact: freeze
+	// the world for a moment, flash the victim white, shake a little, and let the
+	// sparks carry the direction. Short on purpose — a 50ms stop is felt, a 150ms
+	// stop feels like a stutter.
+	hitFlashSeconds   = 0.09
+	hitFreezeSeconds  = 0.05
+	killFreezeSeconds = 0.09
 )
 
 // Asset paths live in one place: they are the manifest's keys, and a typo here is
@@ -55,6 +69,29 @@ const (
 	assetAtlas = "atlas/actors.json"
 	assetFont  = "fonts/fusion-pixel-12px.ttf"
 	assetScene = "level"
+
+	assetShot    = "audio/shot.wav"
+	assetHit     = "audio/hit.wav"
+	assetBreak   = "audio/break.wav"
+	assetBGM     = "audio/bgm.wav"
+	assetPrefabs = "prefabs.json"
+)
+
+// Clip names are the game's vocabulary; the paths above are the manifest's. The
+// map matters because a hot reload reports a path and the mixer wants a name.
+const (
+	clipShot  = "shot"
+	clipHit   = "hit"
+	clipBreak = "break"
+	clipBGM   = "bgm"
+)
+
+// prefabNames are the templates the spawn code asks for. The JSON override file
+// may only touch numbers and tags these declare, so a typo fails at load.
+const (
+	pfCrate  = "crate"
+	pfFox    = "fox"
+	pfBullet = "bullet"
 )
 
 // Actions are names, not keys: the same gameplay code runs on a keyboard, a pad
@@ -66,6 +103,7 @@ const (
 	actRight  input.Action = "move.right"
 	actFire   input.Action = "fire"
 	actReload input.Action = "assets.reload"
+	actMute   input.Action = "audio.mute"
 )
 
 var (
@@ -83,6 +121,21 @@ type HitWall struct{ Side string }
 // HitCrate is published when a bullet destroys a crate, so the HUD and the scene
 // dump can prove the contact loop actually ran.
 type HitCrate struct{ Name string }
+
+// Died is published when an attribute set reports hit points at or below zero.
+// It carries the entry because the listener's job is to remove it, and looking
+// the entity up again by name would be a second source of truth.
+//
+// The path matters: the attribute system does not know what death means, and the
+// spawn code does not know how to remove anything. Each side does its one job.
+type Died struct {
+	Kind  string
+	Entry *donburi.Entry
+}
+
+// damageColor is the floating number tint: hot, so it reads against the dark
+// ground and the brown crates alike.
+var colDamage = color.RGBA{R: 255, G: 236, B: 190, A: 255}
 
 // Sprite is the demo's view of an image. The engine renderer knows nothing about
 // it: components live in the game, which is what keeps the ECS generic.
@@ -105,7 +158,14 @@ type Prev struct{ core.Vec2 }
 type Player struct{}
 type Bullet struct{ Life float64 }
 
+// Vitals is the entity's attribute set. A pointer, because attr.Set owns maps and
+// a subscriber list: copying it into the ECS storage would silently give every
+// copy its own subscribers.
+type Vitals struct{ Set *attr.Set }
+
 var (
+	CTVitals = donburi.NewComponentType[Vitals]()
+	CTFlash  = donburi.NewComponentType[feedback.Flash]()
 	CTSprite = donburi.NewComponentType[Sprite]()
 	CTBody   = donburi.NewComponentType[Collider]()
 	CTPrev   = donburi.NewComponentType[Prev]()
@@ -142,15 +202,40 @@ type game struct {
 	pollAcc   float64
 	lastPoll  string // last asset change, for the HUD
 
-	facing   core.Vec2 // last non-zero movement direction, for shooting
-	alpha    float64   // render interpolation factor, set in Update
-	hits     int
-	lastHit  string
-	cratesN  int // live crates, kept as a counter so the HUD needs no walk
-	bulletsN int
-	shots    int // crates destroyed by bullets
-	contacts int // pairs reported by the last physics step
-	seeded   bool
+	// Phase 5: feel. The particle system and the floating numbers are plain
+	// values; the hitstop is a timer that writes the clock's time scale.
+	fx       *particles.System
+	nums     *feedback.Numbers
+	hitstop  feedback.Hitstop
+	au       *audio.System
+	prefabs  *prefab.Registry
+	baseDefs []prefab.Def // code-built templates, before the JSON overrides
+
+	// bus is the engine's event bus, kept so the attribute subscriber can publish
+	// without threading a Ctx through a callback that is not part of the frame.
+	bus *core.Bus
+
+	// clipPaths maps an asset path to its clip name, so a hot reload that reports
+	// "audio/hit.wav" knows which name the mixer should replace.
+	clipPaths map[string]string
+	audioWarn bool
+	deaths    int
+
+	// white is a 1x1 texture used for everything the game draws that is not art:
+	// particle squares and the white flash over a hurt crate. One texture means
+	// they all batch together with nothing else.
+	white *ebiten.Image
+
+	facing      core.Vec2 // last non-zero movement direction, for shooting
+	alpha       float64   // render interpolation factor, set in Update
+	lastHit     string
+	cratesN     int     // live crates, kept as a counter so the HUD needs no walk
+	wallHits    int     // player-vs-wall contacts
+	broken      int     // crates whose hp reached zero
+	damageDealt float64 // total damage dealt, so "hp 2 means two hits" is measurable
+	bulletsN    int
+	contacts    int // pairs reported by the last physics step
+	seeded      bool
 
 	// auto drives the fox without a hand on the keyboard when FOX_AUTO is set.
 	// Headless captures need motion, and a scripted driver is one line of truth
@@ -177,6 +262,7 @@ func (g *game) Priority() int { return 10 }
 
 func (g *game) Init(c *engine.Ctx) error {
 	var err error
+	g.bus = c.Events
 	if g.foxImg, err = texture(g.as, assetFox); err != nil {
 		return err
 	}
@@ -189,6 +275,16 @@ func (g *game) Init(c *engine.Ctx) error {
 
 	g.world = ecs.New()
 	g.space = physics.NewSpace()
+
+	// A 1x1 white image: tinting it gives every solid colour the game needs.
+	g.white = ebiten.NewImage(1, 1)
+	g.white.Fill(color.White)
+
+	g.fx = particles.New(11)
+	g.fx.SetWorld(340, 1.2) // sparks fall and slow; tuned by eye at 480x270
+	g.nums = feedback.NewNumbers()
+	g.setupPrefabs()
+	g.setupAudio()
 
 	// A fixed seed keeps the demo reproducible: same 200 crates, same order.
 	rng := rand.New(rand.NewSource(7))
@@ -221,14 +317,16 @@ func (g *game) Init(c *engine.Ctx) error {
 	g.cam.Snap(g.playerPos().Add(core.V(foxSize/2, foxSize/2)))
 
 	core.Subscribe(c.Events, func(e HitWall) {
-		g.hits++
+		g.wallHits++
 		g.lastHit = e.Side
 		// A hit is the textbook use for a shake: short, small, and decaying.
 		g.cam.Shake(3.5, 0.16)
 	})
+	core.Subscribe(c.Events, func(e Died) {
+		g.onDied(e)
+	})
 	core.Subscribe(c.Events, func(e HitCrate) {
-		g.cratesN--
-		g.shots++
+		g.broken++
 	})
 
 	g.seeded = true
@@ -336,6 +434,7 @@ func (g *game) Update(c *engine.Ctx) {
 	g.alpha = c.Clock.Alpha
 	g.cam.Target = g.drawPos().Add(core.V(foxSize/2, foxSize/2))
 	g.cam.Update(c.Clock.DeltaTime)
+	g.updateFeel(c)
 
 	if !g.hotReload {
 		return
@@ -369,13 +468,40 @@ func (g *game) applyChange(ch assets.Change) {
 	}
 	g.lastPoll = ch.String()
 	log.Printf("assets: reloaded %s", ch.Path)
+	switch {
 	// A new frame table means the game's cached rects are stale. Textures need no
 	// work at all: their pixels were replaced in place.
-	if ch.Kind == assets.KindAtlas || ch.Path == assetAtlas {
+	case ch.Kind == assets.KindAtlas || ch.Path == assetAtlas:
 		if err := g.refreshFrames(); err != nil {
 			log.Printf("assets: %v", err)
 		}
+	// A wav cannot be re-decoded into a playing voice, so the mixer gets a new
+	// clip under the same name; music already playing keeps its old buffer until
+	// it is restarted.
+	case ch.Kind == assets.KindAudio:
+		g.reloadClip(ch.Path)
+	// Game data is plain JSON, so a reload is a rebuild of the prefab registry.
+	case ch.Path == assetPrefabs:
+		g.rebuildPrefabs()
 	}
+}
+
+// reloadClip re-decodes one wav into the mixer.
+func (g *game) reloadClip(path string) {
+	name, ok := g.clipPaths[path]
+	if !ok {
+		return
+	}
+	data, err := g.as.Audio(path)
+	if err != nil {
+		log.Printf("audio: %v", err)
+		return
+	}
+	if err := g.au.LoadWAV(name, data); err != nil {
+		log.Printf("audio: %s: %v", path, err)
+		return
+	}
+	log.Printf("audio: clip %q reloaded (%d bytes)", name, len(data))
 }
 
 // Draw fills the queue: ground first (direct vector drawing), then decals on
@@ -409,7 +535,188 @@ func (g *game) Draw(c *engine.Ctx, dst *ebiten.Image) {
 		})
 	}, ecs.CTPosition, CTSprite)
 
+	g.drawFlashes()
+	g.drawParticles()
 	g.drawWires(fp)
+}
+
+// drawParticles turns the particle pool into queued sprites. They go through the
+// renderer instead of drawing directly for three reasons: they sort with
+// everything else, they are culled like everything else, and they cost one
+// texture (the 1x1 white) no matter how many of them there are.
+func (g *game) drawParticles() {
+	for _, p := range g.fx.Particles() {
+		a := p.Alpha()
+		if a <= 0 {
+			continue
+		}
+		var cs ebiten.ColorScale
+		// Ebiten's colour scale is float32; the alpha also carries the fade.
+		cs.Scale(
+			float32(p.Color.R)/255,
+			float32(p.Color.G)/255,
+			float32(p.Color.B)/255,
+			float32(a*float64(p.Color.A)/255),
+		)
+		g.rd.Push(render.Sprite{
+			Name:  "spark",
+			Image: g.white,
+			Pos:   p.Pos,
+			Scale: core.V(p.Size, p.Size),
+			Color: cs,
+			Layer: 1, // above entities: a spark in front of a crate, never behind
+			SortY: p.Pos.Y,
+		})
+	}
+}
+
+// drawFlashes paints a white quad over anything mid-flash. A tint would be
+// cheaper, but "hit" reads as a brightness change, and Ebiten's colour scale can
+// only darken what is already drawn.
+func (g *game) drawFlashes() {
+	ecs.Each(g.world.World, func(e *donburi.Entry) {
+		amt := donburi.Get[feedback.Flash](e, CTFlash).Amount()
+		if amt <= 0 {
+			return
+		}
+		sp := donburi.Get[Sprite](e, CTSprite)
+		w, h := crateSize, crateSize
+		if !sp.Src.Empty() {
+			w, h = float64(sp.Src.Dx()), float64(sp.Src.Dy())
+		}
+		var cs ebiten.ColorScale
+		cs.Scale(1, 1, 1, float32(amt*0.75))
+		g.rd.Push(render.Sprite{
+			Name:  "flash",
+			Image: g.white,
+			Pos:   ecs.Pos(e),
+			Scale: core.V(w, h),
+			Color: cs,
+			Layer: 1,
+			SortY: ecs.Pos(e).Y + 1,
+		})
+	}, ecs.CTPosition, CTSprite, CTFlash)
+}
+
+// updateFeel advances everything that makes a hit readable. It runs on real
+// time, not scaled time: a hitstop freezes the world, and the sparks freezing
+// with it would hide the very thing the freeze is meant to emphasise.
+func (g *game) updateFeel(c *engine.Ctx) {
+	raw := c.Clock.RawDeltaTime
+	g.fx.Update(raw)
+	g.nums.Update(raw)
+	g.au.Update(raw)
+
+	ecs.Each(g.world.World, func(e *donburi.Entry) {
+		donburi.Get[feedback.Flash](e, CTFlash).Update(raw)
+	}, CTFlash)
+
+	// The clock reads this before its next Tick, so the freeze starts on the next
+	// frame — 16ms late, which nobody can see, and much simpler than reaching into
+	// the clock mid-frame.
+	c.Clock.TimeScale = g.hitstop.Update(raw)
+
+	if g.in.JustPressed(actMute) {
+		log.Printf("audio: muted %v", g.au.ToggleMute())
+	}
+}
+
+// setupPrefabs builds the code templates once. The JSON file then overrides
+// numbers on top; if it is missing or wrong the code values stand.
+func (g *game) setupPrefabs() {
+	g.baseDefs = []prefab.Def{
+		prefab.New(pfCrate).Num("hp", 2).Tag("sprite", "crate").Build(),
+		prefab.New(pfFox).Num("hp", 5).Num("speed", foxSpeed).Tag("sprite", "fox").Build(),
+		prefab.New(pfBullet).
+			Num("damage", 1).Num("speed", bulletSpeed).Num("life", bulletLife).
+			Tag("sprite", "bullet").Build(),
+	}
+	g.rebuildPrefabs()
+}
+
+// rebuildPrefabs re-applies the JSON on top of a fresh copy of the code
+// templates. Rebuilding instead of patching in place is what makes a hot reload
+// idempotent: the second reload sees the same base as the first.
+func (g *game) rebuildPrefabs() {
+	r := prefab.NewRegistry()
+	for _, d := range g.baseDefs {
+		if err := r.Define(d); err != nil {
+			log.Printf("prefab: %v", err)
+		}
+	}
+	data, err := g.as.Data(assetPrefabs)
+	switch {
+	case err != nil:
+		log.Printf("prefab: %v (using the code values)", err)
+	case r.Override(data) != nil:
+		log.Printf("prefab: %v (using the code values)", r.Override(data))
+	default:
+		log.Printf("prefab: %d templates from code + %s", r.Len(), assetPrefabs)
+	}
+	g.prefabs = r
+}
+
+// prefabNum reads a number with a fallback, so gameplay never divides by a
+// missing template.
+func (g *game) prefabNum(template, key string, def float64) float64 {
+	if g.prefabs == nil {
+		return def
+	}
+	d, ok := g.prefabs.Get(template)
+	if !ok {
+		return def
+	}
+	if v := d.Num(key); v != 0 {
+		return v
+	}
+	return def
+}
+
+// setupAudio creates the mixer, loads the clips from the asset loader and starts
+// the loop. FOX_NO_AUDIO keeps a capture or a CI run silent without changing the
+// code path.
+func (g *game) setupAudio() {
+	var be audio.Backend
+	if os.Getenv("FOX_NO_AUDIO") == "" {
+		be = newEbitenAudio()
+	}
+	g.au = audio.New(be)
+	g.clipPaths = map[string]string{
+		clipShot:  assetShot,
+		clipHit:   assetHit,
+		clipBreak: assetBreak,
+		clipBGM:   assetBGM,
+	}
+	for name, path := range g.clipPaths {
+		data, err := g.as.Audio(path)
+		if err != nil {
+			log.Printf("audio: %v", err)
+			continue
+		}
+		if err := g.au.LoadWAV(name, data); err != nil {
+			log.Printf("audio: %s: %v", path, err)
+		}
+	}
+	g.au.SetSfxVolume(0.7)
+	g.au.SetMusicVolume(0.45)
+	if err := g.au.PlayMusic(clipBGM, 2.5); err != nil {
+		log.Printf("audio: music: %v", err)
+	}
+	st := g.au.Stats()
+	log.Printf("audio: %d clips, music %q, backend %v", st.Clips, st.Music, !st.NoBackend)
+}
+
+// play fires a one-shot. A missing clip is logged once: a game that forgot a wav
+// should not spam a log line 60 times a second.
+func (g *game) play(name string) {
+	err := g.au.Play(name)
+	if err == nil || errors.Is(err, audio.ErrNoBackend) {
+		return
+	}
+	if !g.audioWarn {
+		g.audioWarn = true
+		log.Printf("audio: %v", err)
+	}
 }
 
 // ---- spawning ---------------------------------------------------------
@@ -422,7 +729,7 @@ func (g *game) spawnCrate(p core.Vec2) *donburi.Entry {
 		// "either side's mask may match", so one direction is enough.
 		Mask: physics.Bit(physics.Player) | physics.Bit(physics.Bullet),
 	})
-	e := g.world.Spawn(ecs.CTPosition, ecs.CTName, CTSprite, CTBody)
+	e := g.world.Spawn(ecs.CTPosition, ecs.CTName, CTSprite, CTBody, CTVitals, CTFlash)
 	ecs.SetPos(e, p)
 	donburi.Get[ecs.Name](e, ecs.CTName).Value = "crate"
 	donburi.Get[Collider](e, CTBody).ID = id
@@ -430,6 +737,19 @@ func (g *game) spawnCrate(p core.Vec2) *donburi.Entry {
 	sp.Image = g.sheet
 	sp.Src = g.crateSrc
 	sp.Feet = crateSize
+
+	// Hit points come from the prefab, which the JSON file may have changed. The
+	// subscription is the whole point of attr: when hp reaches zero the entity
+	// publishes Died and never checks again.
+	hp := g.prefabNum(pfCrate, "hp", 1)
+	set := attr.New(map[attr.Name]float64{"hp": hp})
+	donburi.Get[Vitals](e, CTVitals).Set = set
+	entry := e
+	set.Subscribe(func(ch attr.Change) {
+		if ch.Name == "hp" && ch.New <= 0 {
+			core.Publish(g.bus, Died{Kind: pfCrate, Entry: entry})
+		}
+	})
 	g.space.Body(id).Data = e
 	g.cratesN++
 	return e
@@ -574,18 +894,89 @@ func (g *game) handleContacts(c *engine.Ctx, contacts []physics.Contact) {
 	}
 }
 
-// hit destroys the crate and the bullet that struck it.
-func (g *game) hit(bullet, crate *physics.Body, c *engine.Ctx) {
+// hit applies damage and always consumes the bullet. Destruction is not decided
+// here: the crate's attribute set reports hp<=0, and the Died listener below does
+// the removing. Splitting it that way is what makes "hp ran out" reusable for a
+// door, a boss or a crate without touching this function.
+func (g *game) hit(bullet, crate *physics.Body, _ *engine.Ctx) {
 	be, _ := bullet.Data.(*donburi.Entry)
 	ce, _ := crate.Data.(*donburi.Entry)
+	if ce != nil {
+		g.damage(ce, g.prefabNum(pfBullet, "damage", 1))
+	}
 	if be != nil {
 		g.despawn(be)
 	}
-	if ce != nil {
-		name := ecs.NameOf(ce)
-		g.despawn(ce)
-		core.Publish(c.Events, HitCrate{Name: name})
+}
+
+// damage subtracts hit points and fires the whole feedback kit at the victim.
+func (g *game) damage(e *donburi.Entry, amount float64) {
+	if amount <= 0 || !e.HasComponent(CTVitals) {
+		return
 	}
+	v := donburi.Get[Vitals](e, CTVitals)
+	v.Set.Add("hp", -amount) // subscribers (including death) run right here
+	g.damageDealt += amount
+
+	pos := g.spriteCentre(e)
+	g.fx.Burst(particles.Emitter{
+		Count:  7,
+		Pos:    pos,
+		Speed:  [2]float64{30, 95},
+		Angle:  [2]float64{-math.Pi, math.Pi},
+		Life:   [2]float64{0.12, 0.3},
+		Size:   [2]float64{1, 2},
+		Colors: []color.RGBA{{R: 255, G: 226, B: 150, A: 255}, {R: 255, G: 160, B: 90, A: 255}},
+	})
+	g.nums.Add(pos.Add(core.V(0, -7)), fmt.Sprintf("-%g", amount), colDamage)
+	if e.HasComponent(CTFlash) {
+		donburi.Get[feedback.Flash](e, CTFlash).Trigger(hitFlashSeconds)
+	}
+	g.hitstop.Trigger(hitFreezeSeconds)
+	g.cam.Shake(2.0, 0.10)
+	g.play(clipHit)
+}
+
+// onDied is the other half of the split: the attribute system said zero, this
+// removes the thing and makes the removal feel like something.
+func (g *game) onDied(e Died) {
+	if e.Entry == nil || !e.Entry.Valid() {
+		return
+	}
+	pos := g.spriteCentre(e.Entry)
+
+	g.fx.Burst(particles.Emitter{
+		Count:  22,
+		Pos:    pos,
+		Speed:  [2]float64{40, 170},
+		Angle:  [2]float64{-math.Pi, math.Pi},
+		Life:   [2]float64{0.2, 0.55},
+		Size:   [2]float64{1, 3},
+		Colors: []color.RGBA{{R: 255, G: 210, B: 130, A: 255}, {R: 226, G: 126, B: 58, A: 255}, {R: 150, G: 74, B: 30, A: 255}},
+	})
+	g.play(clipBreak)
+	g.hitstop.Trigger(killFreezeSeconds)
+	g.cam.Shake(4.0, 0.22)
+	g.despawn(e.Entry)
+	g.deaths++
+
+	if e.Kind == pfCrate {
+		if g.cratesN > 0 {
+			g.cratesN--
+		}
+		core.Publish(g.bus, HitCrate{Name: ecs.NameOf(e.Entry)})
+	}
+}
+
+// spriteCentre is the middle of the sprite's frame, which is where a burst and a
+// damage number belong.
+func (g *game) spriteCentre(e *donburi.Entry) core.Vec2 {
+	p := ecs.Pos(e)
+	w, h := crateSize, crateSize
+	if sp := donburi.Get[Sprite](e, CTSprite); !sp.Src.Empty() {
+		w, h = float64(sp.Src.Dx()), float64(sp.Src.Dy())
+	}
+	return p.Add(core.V(w/2, h/2))
 }
 
 // despawn removes an entity and its body. The entity removal is deferred by the

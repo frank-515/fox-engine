@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"log"
 	"os"
@@ -26,7 +27,11 @@ import (
 type capture struct {
 	dir   string
 	at    int
+	on    string
 	frame int
+
+	// overdue stops the "wait for the right frame" loop from hanging forever.
+	overdue bool
 
 	rd    *render.Renderer
 	cam   *camera.Camera
@@ -46,7 +51,14 @@ func newCapture(rd *render.Renderer, cam *camera.Camera, g *game) *capture {
 	// The snapshot is what makes scene.json worth reading, and it costs one
 	// allocation per frame, so it is enabled only here.
 	rd.TrackLastFrame = true
-	return &capture{dir: dir, at: at, rd: rd, cam: cam, world: g}
+	return &capture{
+		dir:   dir,
+		at:    at,
+		on:    os.Getenv("FOX_CAPTURE_ON"),
+		rd:    rd,
+		cam:   cam,
+		world: g,
+	}
 }
 
 func (c *capture) Name() string  { return "dev.capture" }
@@ -64,6 +76,9 @@ func (c *capture) Draw(ctx *engine.Ctx, dst *ebiten.Image) {
 	if dst == nil || c.frame < c.at || ctx.Clock.Elapsed < settleSeconds {
 		return
 	}
+	if !c.want() {
+		return
+	}
 	if err := os.MkdirAll(c.dir, 0o755); err != nil {
 		log.Fatalf("capture: %v", err)
 	}
@@ -75,6 +90,46 @@ func (c *capture) Draw(ctx *engine.Ctx, dst *ebiten.Image) {
 	}
 	log.Printf("capture: wrote %s after %d frames (%.2fs)", c.dir, c.frame, ctx.Clock.Elapsed)
 	os.Exit(0)
+}
+
+// want reports whether this is the frame to keep.
+//
+// FOX_CAPTURE_ON=impact holds the shutter until a frame with a live freeze, a
+// spark and a floating number. Captures run against real time and a hitstop
+// slows the world down, so "frame 118" is not the same moment on every machine;
+// asking for the moment instead of the frame number is the only way to get a
+// picture of an impact twice in a row.
+func (c *capture) want() bool {
+	if c.on != "impact" {
+		return true
+	}
+	if c.world.hitstop.Active() && c.world.fx.Len() > 0 && c.world.nums.Len() > 0 {
+		return true
+	}
+	if c.frame > c.at*4 {
+		if !c.overdue {
+			c.overdue = true
+			log.Printf("capture: no impact by frame %d, dumping anyway", c.frame)
+		}
+		return true
+	}
+	return false
+}
+
+// audioLine summarises the mixer in one field: a scene dump is read by a tool, so
+// it gets a string it can print, not a nested object it has to walk.
+func audioLine(g *game) string {
+	st := g.au.Stats()
+	if st.NoBackend {
+		return "silent"
+	}
+	if st.Muted {
+		return "muted"
+	}
+	if st.Music == "" {
+		return fmt.Sprintf("master %d%% sfx %d live", int(st.Master*100), st.SfxLive)
+	}
+	return fmt.Sprintf("music %s %d%% sfx %d live", st.Music, int(st.MusicVol*100), st.SfxLive)
 }
 
 func (c *capture) writePNG(dst *ebiten.Image) error {
@@ -133,6 +188,13 @@ type sceneDump struct {
 		// it has performed. Both are 0 when the demo runs from a pak.
 		Assets  int `json:"assets"`
 		Reloads int `json:"reloads"`
+		// Phase 5: what the feedback layer is doing right now.
+		Particles int     `json:"particles"`
+		Damage    float64 `json:"damage"`
+		Numbers   int     `json:"numbers"`
+		HitstopMs float64 `json:"hitstopMs"`
+		Deaths    int     `json:"deaths"`
+		Audio     string  `json:"audio"`
 	} `json:"world"`
 	Sprites []render.SpriteInfo `json:"sprites"`
 }
@@ -161,14 +223,20 @@ func (c *capture) writeScene(ctx *engine.Ctx) error {
 	p := c.world.playerPos()
 	d.World.Player = [2]float64{p.X, p.Y}
 	d.World.Crates = c.world.cratesN
-	d.World.Hits = c.world.hits
+	d.World.Hits = c.world.wallHits
 	d.World.Entities = c.world.world.Len()
 	d.World.Bodies = c.world.space.Len()
 	d.World.Bullets = c.world.bulletsN
 	d.World.Contacts = c.world.contacts
-	d.World.Destroyed = c.world.shots
+	d.World.Destroyed = c.world.broken
 	d.World.Assets = c.world.as.Count()
 	d.World.Reloads = c.world.as.Reloads
+	d.World.Damage = c.world.damageDealt
+	d.World.Particles = c.world.fx.Len()
+	d.World.Numbers = c.world.nums.Len()
+	d.World.HitstopMs = c.world.hitstop.Left() * 1000
+	d.World.Deaths = c.world.deaths
+	d.World.Audio = audioLine(c.world)
 	d.Sprites = c.rd.Snapshot()
 
 	data, err := json.MarshalIndent(d, "", "  ")

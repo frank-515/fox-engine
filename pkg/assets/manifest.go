@@ -38,6 +38,14 @@ type Scene struct {
 	Atlases []AtlasRef `json:"atlases,omitempty"`
 	// Fonts are TTF/OTF files with the point size to rasterise at.
 	Fonts []FontRef `json:"fonts,omitempty"`
+	// Audio is sound files, listed as plain paths. The loader hands back the
+	// bytes; decoding them is the audio layer's job (pkg/audio), which keeps this
+	// package free of a dependency on a sibling subsystem.
+	Audio []string `json:"audio,omitempty"`
+	// Data is plain game data (tuning tables, prefab overrides) that wants to
+	// travel with the scene: hot reload, pak packing and the same-address-space
+	// guarantee, without teaching the engine what the JSON means.
+	Data []string `json:"data,omitempty"`
 }
 
 // AtlasRef names a sprite sheet and the JSON file describing its frames.
@@ -122,7 +130,7 @@ func ParseManifest(data []byte) (*Manifest, error) {
 }
 
 func (s *Scene) validate(name string) error {
-	if len(s.Images)+len(s.Atlases)+len(s.Fonts) == 0 {
+	if len(s.Images)+len(s.Atlases)+len(s.Fonts)+len(s.Audio)+len(s.Data) == 0 {
 		return fmt.Errorf("assets: scene %q lists no assets", name)
 	}
 	for _, p := range s.Images {
@@ -136,6 +144,16 @@ func (s *Scene) validate(name string) error {
 		}
 		if err := validPath(a.Data); err != nil {
 			return fmt.Errorf("assets: scene %q atlas data %q: %w", name, a.Data, err)
+		}
+	}
+	for _, a := range s.Audio {
+		if err := validPath(a); err != nil {
+			return fmt.Errorf("assets: scene %q audio %q: %w", name, a, err)
+		}
+	}
+	for _, d := range s.Data {
+		if err := validPath(d); err != nil {
+			return fmt.Errorf("assets: scene %q data %q: %w", name, d, err)
 		}
 	}
 	for _, f := range s.Fonts {

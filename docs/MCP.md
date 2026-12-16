@@ -155,7 +155,11 @@ Rules, all enforced in `loadTasks`:
 - `timeoutSeconds` is 0–300; 0 means the default of 120.
 - Extra arguments passed to `fox_task` must match `^[A-Za-z0-9._/:=@%,+-]{1,120}$`.
 
-Declared today: `shot`, `shot-pak`, `check`, `bench-render`, `lint`, `atlas`, `pak`.
+Declared today: `shot`, `shot-pak`, `shot-fx`, `check`, `bench-render`, `lint`,
+`atlas`, `pak`. `shot-fx` is the phase 5 one: it waits for a frame with a live
+hitstop, sparks and a damage number (`FOX_CAPTURE_ON=impact`) and turns the HUD
+panel off (`FOX_HUD=0`), so the picture shows the game rather than the panel over
+it.
 Every one of them exits on its own — `shot-pak` renders a frame and quits, it does
 not open a window and wait for a human to close it. The asset pipeline is therefore drivable from the bridge without a
 single line of Go in the server: `fox_task{"name":"atlas"}` re-packs the sheet,
@@ -227,14 +231,16 @@ camera{pos,zoom,view}
 renderer{queued,drawn,culled}
 stats{fps,fixedMs,updateMs,drawMs,presentMs,steps}
 clock{alpha,elapsed}
-world{player,crates,hits,entities,bodies,bullets,contacts,destroyed,assets,reloads}
+world{player,crates,hits,entities,bodies,bullets,contacts,destroyed,assets,reloads,
+      particles,numbers,hitstopMs,deaths,damage,audio}
 sprites[]{name,layer,sortY,pos,bounds,culled}
 ```
 
 Renaming any of those keys is a breaking change to the tools' output. Adding is
 not: `world.entities`, `bodies`, `bullets`, `contacts` and `destroyed` arrived in
-phase 3, `assets` and `reloads` in phase 4, and `sceneFile` on the server side
-ignores what it does not use.
+phase 3, `assets` and `reloads` in phase 4, and `particles`, `numbers`,
+`hitstopMs`, `deaths`, `damage` and `audio` in phase 5. `sceneFile` on the server
+side ignores what it does not use.
 
 Two behaviours in that pipeline are deliberate:
 
@@ -242,6 +248,13 @@ Two behaviours in that pipeline are deliberate:
   clock** before writing. Ebiten's measured FPS is nonsense in the first frames,
   and `pkg/engine/stats.go` ignores sub-millisecond deltas for the same reason —
   without those two guards a capture reported `fps 247763`.
+- **Phase 5 can wait for a moment instead of a frame number.** `FOX_CAPTURE_ON=impact`
+  holds the shutter until a frame where a hitstop is live *and* sparks *and* a
+  floating number exist (falling back to `frame > 4×n`). A hitstop slows the world
+  down, so "frame 118" is not the same moment twice in a row: two identical runs of
+  `make shot-fx` landed on frames 66 and 73. `make shot-fx` also sets `FOX_HUD=0`,
+  because the HUD panel sits over the middle of a 480×270 canvas — the same picture
+  is used by `fox_zoom` and by a vision model.
 - `sprites` is the resolved draw order, not the push order, so `fox_scene` is how
   you check that depth sorting still does what ADR-0002 says. Names come from
   `render.Sprite.Name`; the demo labels its sprites `fox`, `crate` and `moss`.

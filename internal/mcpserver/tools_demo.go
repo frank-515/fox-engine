@@ -67,6 +67,12 @@ type sceneFile struct {
 		// Phase 4: asset cache size and hot reload count.
 		Assets  int `json:"assets"`
 		Reloads int `json:"reloads"`
+		// Phase 5: feedback state.
+		Particles int     `json:"particles"`
+		Numbers   int     `json:"numbers"`
+		HitstopMs float64 `json:"hitstopMs"`
+		Deaths    int     `json:"deaths"`
+		Audio     string  `json:"audio"`
 	} `json:"world"`
 	Sprites []spriteInfo `json:"sprites"`
 }
@@ -161,6 +167,13 @@ func summarize(sc *sceneFile, limit int) string {
 		sc.World.Entities, sc.World.Bodies, sc.World.Bullets, sc.World.Contacts, sc.World.Destroyed)
 	if sc.World.Assets > 0 {
 		fmt.Fprintf(&b, "assets  %d loaded, %d hot reload(s)\n", sc.World.Assets, sc.World.Reloads)
+	}
+	if sc.World.Particles > 0 || sc.World.Numbers > 0 || sc.World.HitstopMs > 0 {
+		fmt.Fprintf(&b, "feel    %d particles, %d numbers, hitstop %.0fms, %d kills\n",
+			sc.World.Particles, sc.World.Numbers, sc.World.HitstopMs, sc.World.Deaths)
+	}
+	if sc.World.Audio != "" {
+		fmt.Fprintf(&b, "audio   %s\n", sc.World.Audio)
 	}
 
 	shown := 0

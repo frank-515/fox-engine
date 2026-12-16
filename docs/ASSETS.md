@@ -44,7 +44,9 @@ assets/
     "level": {
       "images":  ["images/fox.png"],
       "atlases": [{ "image": "atlas/actors.png", "data": "atlas/actors.json" }],
-      "fonts":   [{ "path": "fonts/fusion-pixel-12px.ttf", "size": 12 }]
+      "fonts":   [{ "path": "fonts/fusion-pixel-12px.ttf", "size": 12 }],
+      "audio":   ["audio/shot.wav", "audio/hit.wav", "audio/break.wav", "audio/bgm.wav"],
+      "data":    ["prefabs.json"]
     }
   }
 }
@@ -54,6 +56,10 @@ assets/
 - **场景（scene）是加载单位**。加载一个场景只带来它列出的文件；卸载它，没人再用的文件才真的走。
   这样一个关卡切下一个关卡不会把内存越吃越多。
 - **字体大小跟着素材走**：像素字体只有在一个设计尺寸下才锐利，写错就是糊的。
+- **五类资源**：`images`（贴图）、`atlases`（图集 + 帧表）、`fonts`（字体 + 尺寸）、
+  `audio`（P5 新增，原样交出字节，解码由 `pkg/audio` 负责）、`data`（P5 新增，JSON 之类的数据文件，
+  示例用它装 `prefabs.json`）。后两类不做任何解释，`Audio(path)` / `Data(path)` 拿到的是 `[]byte`——
+  素材层不该知道 WAV 的头部长什么样（archtest 也不允许它 import `pkg/audio`）。
 - 校验很严（`ParseManifest`）：版本号、空场景、空列表、绝对路径、`../`、反斜杠、未知字段、
   字体没写尺寸——全部在加载时报错，而不是等到某一帧该出现的精灵没出现。
 - 路径一律正斜杠、相对素材根目录。磁盘源会把根目录过一次 `EvalSymlinks`（macOS 的

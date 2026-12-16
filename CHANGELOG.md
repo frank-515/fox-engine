@@ -4,6 +4,51 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.7.0-gameplay] - 2026-12-16
+
+第五期：把"打中东西"做成一件事，并且让它走引擎而不是走游戏代码。
+
+### Added
+- `pkg/prefab`：实体模板 = 代码构造器 + JSON 覆盖。JSON 只能改**已声明**的键，未知模板/未知键
+  直接报错；`Override` 全量校验后一次性写入，`Get` 返回副本。10 个单测。
+- `pkg/attr`：具名属性集 + 变化订阅。缺失读 0、同值不触发、emit 前复制订阅表（回调内可增删订阅）。
+  血量归零不再由伤害代码判断，而是订阅者收到 `Change{Name:"hp",New:0}` 后发事件。9 个单测。
+- `pkg/particles`：确定性粒子池（同 seed 同序列），`Emitter` 的每个区间是闭区间，`drag` 用
+  `Exp(-k*dt)` 保证帧率无关，池满丢最旧（默认 2048）。11 个单测。
+- `pkg/feedback`：`Hitstop`（取较长余量、`Update(realDt)` 返回 0/1）、`Flash`（1→0 线性、可重触发）、
+  `Numbers`（飘字上升+淡出、上限丢最旧）。9 个单测。
+- `pkg/audio`：WAV 解码（16-bit PCM、1–2 声道、8k–192kHz、容忍外来 chunk）、`Backend`/`Voice`
+  接口、混音器（按名播放、BGM 交叉淡变、静音、音量、统计）。`audio.New(nil)` 合法：静音但满功能。
+  18 个单测。
+- `pkg/assets` 新增两类资源：`audio` 与 `data`，`Audio(path)` / `Data(path)` 取字节；场景卸载与
+  加载回滚一并覆盖音频（`releaseLocked`）。
+- `examples/topdown`：箱子有血量（prefab 覆盖为 2）、伤害走 `attr`、死亡走 `Died` 事件；
+  命中火花 7 发 / 击碎碎片 22 发、伤害飘字、受击闪白、顿帧 0.05s / 0.09s、震屏、四段音效 + BGM。
+- 占位音频 `assets/audio/{shot,hit,break,bgm}.wav`（自生成，44100Hz 单声道，无版权问题）；
+  `assets/prefabs.json` 覆盖箱/狐狸/子弹的数值。
+- `examples/topdown/audio_ebiten.go`：Ebiten + oto 音频后端（延迟建 player、循环用
+  `NewInfiniteLoop`），**`CGO_ENABLED=0` 可编译**。
+- `FOX_NO_AUDIO=1`（静音启动）、`FOX_HUD=0`（关 HUD 面板，只留飘字）、`FOX_CAPTURE_ON=impact`
+  （等到"有顿帧 + 有火花 + 有飘字"的那一帧再抓）。
+- `make shot-fx` 与 MCP 任务 `shot-fx`：抓一帧"正在挨打"的画面给 AI 看。
+- `docs/GAMEPLAY.md`（玩法层总览 + 一次命中的完整数据流 + 实测数字）、
+  `docs/adr/0005-gameplay-feedback.md`（七个决定与被拒方案）。
+
+### Changed
+- `scene.json` 的 `world` 段再增量五个字段：`particles`、`numbers`、`hitstopMs`、`deaths`、
+  `damage`，另加 `audio`（一行摘要，如 `music bgm 45% sfx 2 live`）。`fox_scene` 多打印
+  `feel` 与 `audio` 两行。字段只增不改名。
+- 示例 HUD 增加两行：`粒子 / 飘字 / 击倒` 与 `音频 开 音乐 bgm 35% 顿帧 顿`，并在世界坐标画伤害飘字。
+- 示例计数器改名对齐语义：`hits` → `wallHits`、`shots` → `broken`，另加 `damageDealt`。
+  （`scene.json` 里的 `hits` / `destroyed` 字段名不变，含义不变。）
+- `go.mod` 新增传递依赖 `ebitengine/oto/v3`、`jfreymuth/pulse`（来自 `ebiten/v2/audio`）。
+
+### Fixed
+- 淡变速率必须按**距离**算（`rateFor(from,to,seconds)`）：原实现用固定每秒增量，
+  从 0 淡到 0.5 会在半个时长内走完；两个单测当场抓到。
+- `LoadScene` 中途失败会留下已加载的资产（实测残留 `images/fox.png`），改为记录并回滚。
+- `ReleaseScene` 完全漏算 `sc.Audio`，是真泄漏，补上。
+
 ## [v0.6.1-assets] - 2026-12-16
 
 P4 走查补丁：把「验收」里说不清的地方补成可复现的证据，并修掉自己埋的一个坑。

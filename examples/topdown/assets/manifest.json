@@ -16,6 +16,15 @@
           "path": "fonts/fusion-pixel-12px.ttf",
           "size": 12
         }
+      ],
+      "audio": [
+        "audio/shot.wav",
+        "audio/hit.wav",
+        "audio/break.wav",
+        "audio/bgm.wav"
+      ],
+      "data": [
+        "prefabs.json"
       ]
     }
   }

@@ -128,6 +128,8 @@ const (
 	KindImage Kind = iota + 1
 	KindAtlas
 	KindFont
+	KindAudio
+	KindData
 )
 
 func (k Kind) String() string {
@@ -138,6 +140,10 @@ func (k Kind) String() string {
 		return "atlas"
 	case KindFont:
 		return "font"
+	case KindAudio:
+		return "audio"
+	case KindData:
+		return "data"
 	}
 	return "unknown"
 }
@@ -165,6 +171,8 @@ type item struct {
 	atlas    *Atlas
 	font     []byte // TTF bytes; pkg/text builds the face, assets does not link it
 	fontSize float64
+	sound    []byte // wav bytes; pkg/audio decodes them, assets does not link it
+	blob     []byte // opaque game data (json tables); the engine never parses it
 	ver      uint64 // bumped on every successful decode
 	mod      time.Time
 	size     int64
@@ -258,11 +266,23 @@ func (l *Loader) LoadScene(name string) error {
 	for _, f := range sc.Fonts {
 		jobs = append(jobs, job{path: f.Path, kind: KindFont, ref: f})
 	}
+	for _, a := range sc.Audio {
+		jobs = append(jobs, job{path: a, kind: KindAudio})
+	}
+	for _, d := range sc.Data {
+		jobs = append(jobs, job{path: d, kind: KindData})
+	}
 
+	// Loading can fail halfway (a missing file, a corrupt wav), and a game that
+	// retries must not find the previous attempt's leftovers in the cache. So the
+	// claims taken so far are handed back on any error.
+	var claimed []string
 	for _, j := range jobs {
 		if err := l.loadLocked(j.path, j.kind, j.ref); err != nil {
+			l.releaseLocked(claimed)
 			return err
 		}
+		claimed = append(claimed, j.path)
 	}
 	l.scenes[name] = true
 	return nil
@@ -291,16 +311,26 @@ func (l *Loader) ReleaseScene(name string) error {
 	for _, f := range sc.Fonts {
 		paths = append(paths, f.Path)
 	}
-	for _, p := range paths {
-		if it, ok := l.items[p]; ok {
-			it.refs--
-			if it.refs <= 0 {
-				delete(l.items, p)
-			}
-		}
-	}
+	paths = append(paths, sc.Audio...)
+	paths = append(paths, sc.Data...)
+	l.releaseLocked(paths)
 	delete(l.scenes, name)
 	return nil
+}
+
+// releaseLocked drops one claim per path, unloading whatever nobody claims
+// again. Duplicate paths are fine: each claim was incremented separately.
+func (l *Loader) releaseLocked(paths []string) {
+	for _, p := range paths {
+		it, ok := l.items[p]
+		if !ok {
+			continue
+		}
+		it.refs--
+		if it.refs <= 0 {
+			delete(l.items, p)
+		}
+	}
 }
 
 func (l *Loader) loadLocked(name string, kind Kind, ref FontRef) error {
@@ -351,6 +381,19 @@ func (l *Loader) decodeLocked(it *item, ref FontRef) error {
 			return fmt.Errorf("assets: %s: %w", it.path, aerr)
 		}
 		it.atlas = a
+	case KindAudio:
+		if len(data) == 0 {
+			return fmt.Errorf("assets: %s is empty", it.path)
+		}
+		// Kept as bytes on purpose: decoding happens in pkg/audio, which this
+		// package may not import. A hot reload replaces the slice, and the audio
+		// system notices through Version.
+		it.sound = data
+	case KindData:
+		if len(data) == 0 {
+			return fmt.Errorf("assets: %s is empty", it.path)
+		}
+		it.blob = data
 	case KindFont:
 		if len(data) == 0 {
 			return fmt.Errorf("assets: %s is empty", it.path)
@@ -402,6 +445,28 @@ func (l *Loader) FontData(path string) ([]byte, float64, error) {
 		return nil, 0, fmt.Errorf("assets: font %q is not loaded", path)
 	}
 	return it.font, it.fontSize, nil
+}
+
+// Audio returns a loaded sound file's bytes.
+func (l *Loader) Audio(path string) ([]byte, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	it, ok := l.items[path]
+	if !ok || it.kind != KindAudio {
+		return nil, fmt.Errorf("assets: audio %q is not loaded", path)
+	}
+	return it.sound, nil
+}
+
+// Data returns a loaded game data file's bytes.
+func (l *Loader) Data(path string) ([]byte, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	it, ok := l.items[path]
+	if !ok || it.kind != KindData {
+		return nil, fmt.Errorf("assets: data %q is not loaded", path)
+	}
+	return it.blob, nil
 }
 
 // Version reports how many times an asset has been decoded. The HUD uses it to
