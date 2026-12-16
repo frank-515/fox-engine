@@ -85,6 +85,17 @@ func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 		view = r.cam.ViewRect().Expand(CullPadding)
 	}
 
+	// A sheared camera (isometric, rotated) cannot draw sprites through its
+	// matrix without tipping them over. If it offers a projector, ask whether
+	// sprites should stand upright instead.
+	billboard := false
+	var proj core.Projector
+	if hasCam {
+		if p, ok := r.cam.(core.Projector); ok && p.Billboards() {
+			proj, billboard = p, true
+		}
+	}
+
 	for i := range items {
 		s := &items[i]
 		tex := s.texture()
@@ -114,9 +125,16 @@ func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 		if s.Rotation != 0 {
 			op.GeoM.Rotate(s.Rotation)
 		}
-		op.GeoM.Translate(s.Pos.X, s.Pos.Y)
-		if hasCam {
-			op.GeoM.Concat(camM)
+		if billboard {
+			// The camera shears the world (isometric, or rotated). The sprite's
+			// position goes through the projection, the sprite itself does not:
+			// it is placed upright and scaled by the zoom only.
+			op.GeoM.Concat(proj.WorldMatrix(s.Pos))
+		} else {
+			op.GeoM.Translate(s.Pos.X, s.Pos.Y)
+			if hasCam {
+				op.GeoM.Concat(camM)
+			}
 		}
 		dst.DrawImage(tex, op)
 		r.Drawn++

@@ -84,6 +84,18 @@ type Body struct {
 	Mask Mask
 	// Sensor bodies report contacts but never block movement.
 	Sensor bool
+	// OneWay makes a solid one-directional: it stops bodies falling onto it
+	// from above and lets everything else through. This is the platform in every
+	// platformer — a mushroom top you can jump up through and land on.
+	OneWay bool
+	// DropThrough is a countdown, in seconds, during which this body ignores
+	// OneWay platforms. Player input ("hold down + jump") sets it so a character
+	// can fall through the platform it is standing on. Step decrements it.
+	DropThrough float64
+	// Slope is the rise of the top surface per unit of horizontal distance
+	// (dy/dx). Zero is flat. A body with Slope is walkable ground: it is never
+	// solid from the side, so a character can walk up it from either end.
+	Slope float64
 	// Data is whatever the game wants to hang off the body, usually an entity.
 	Data any
 
@@ -92,6 +104,26 @@ type Body struct {
 
 // Center returns the middle of the body.
 func (b *Body) Center() core.Vec2 { return b.Rect.Center() }
+
+// SurfaceAt is the world Y of the walkable top surface at world X. For a flat
+// body it is just Y; for a slope it follows Slope and is clamped to the body's
+// horizontal span, so a character at the far edge stands on the edge height
+// rather than on a surface that does not exist there.
+func (b *Body) SurfaceAt(x float64) float64 {
+	if b.Slope == 0 {
+		return b.Y
+	}
+	if x < b.X {
+		x = b.X
+	}
+	if x > b.Right() {
+		x = b.Right()
+	}
+	return b.Y + (x-b.X)*b.Slope
+}
+
+// angled reports whether this body needs the slope treatment.
+func (b *Body) angled() bool { return b.Slope != 0 }
 
 // Kind is what a contact event means.
 type Kind uint8
@@ -221,14 +253,17 @@ func (s *Space) Move(id BodyID, delta core.Vec2) core.Vec2 {
 		s.rebuildGrid()
 	}
 	before := core.V(b.X, b.Y)
+	// The vertical pass needs to know where the feet were before the move: that
+	// is what separates "landing on the platform" from "jumping up through it".
+	prevBottom := b.Bottom()
 
 	if delta.X != 0 {
 		b.X += delta.X
-		s.resolveAxis(b, delta.X, true)
+		s.resolveAxis(b, delta.X, true, prevBottom)
 	}
 	if delta.Y != 0 {
 		b.Y += delta.Y
-		s.resolveAxis(b, delta.Y, false)
+		s.resolveAxis(b, delta.Y, false, prevBottom)
 	}
 	return core.V(core.V(b.X, b.Y).X-before.X, core.V(b.X, b.Y).Y-before.Y)
 }
@@ -236,7 +271,13 @@ func (s *Space) Move(id BodyID, delta core.Vec2) core.Vec2 {
 // resolveAxis pushes b back out of every blocking body along one axis. It is a
 // full scan over bodies whose layer b masks; at the demo's scale that is dozens,
 // and the grid is used for contact reporting where the counts are larger.
-func (s *Space) resolveAxis(b *Body, delta float64, horizontal bool) {
+// oneWayTolerance is how far above a one-way platform's surface the feet must
+// have been before the move to count as landing on it. Half a pixel: enough to
+// absorb rounding in the fixed step, small enough that a character that is
+// already inside the platform cannot grab its top edge.
+const oneWayTolerance = 0.5
+
+func (s *Space) resolveAxis(b *Body, delta float64, horizontal bool, prevBottom float64) {
 	if b.Sensor {
 		return
 	}
@@ -244,10 +285,44 @@ func (s *Space) resolveAxis(b *Body, delta float64, horizontal bool) {
 	// by the step's displacement, so a fast body still sees the wall it just
 	// entered instead of the cell it left.
 	sweep := b.Rect.Expand(math.Abs(delta))
+	if !horizontal {
+		// A slope can lift the feet onto a surface that is up to slopeMaxStep
+		// below them, so the candidate query has to look that far ahead too.
+		sweep = sweep.Expand(slopeMaxStep)
+	}
 	for _, other := range s.candidates(sweep) {
 		o := s.bodies[other]
 		if o == b || o == nil || o.Sensor || !b.Mask.Has(o.Layer) {
 			continue
+		}
+		if o.angled() {
+			// A slope is ground, not a wall: it is resolved only from above, at
+			// the height of its surface under the character's centre. The centre
+			// must be inside the slope's horizontal span, otherwise a character
+			// standing in mid-air past the end of the ramp would be snapped onto
+			// the edge height that the clamp reports there.
+			if horizontal || delta < 0 {
+				continue
+			}
+			cx := b.Center().X
+			if cx < o.X || cx > o.Right() {
+				continue
+			}
+			surf := o.SurfaceAt(cx)
+			// Only surfaces within one step of the feet count. Farther away and
+			// the body is either falling freely above the ramp or walking past
+			// underneath it.
+			if math.Abs(prevBottom-surf) > slopeMaxStep {
+				continue
+			}
+			b.Y = surf - b.H
+			continue
+		}
+		if o.OneWay {
+			// Pass through from below, from the side, and while dropping.
+			if delta < 0 || b.DropThrough > 0 || prevBottom > o.Y+oneWayTolerance {
+				continue
+			}
 		}
 		if !b.Rect.Intersects(o.Rect) {
 			continue
@@ -277,6 +352,14 @@ func (s *Space) Step(dt float64) []Contact {
 	}
 	for _, id := range s.order {
 		b := s.bodies[id]
+		// The drop-through window is wall-clock, so it must tick even for a body
+		// standing still on the platform it is dropping through.
+		if b.DropThrough > 0 {
+			b.DropThrough -= dt
+			if b.DropThrough < 0 {
+				b.DropThrough = 0
+			}
+		}
 		if b.Vel.X == 0 && b.Vel.Y == 0 {
 			continue
 		}
@@ -334,6 +417,12 @@ func (s *Space) contacts() []Contact {
 // report the wall the body is leaning on: contacts need a margin, and 0.05 of a
 // pixel is invisible while being large enough to swallow float error.
 const contactEpsilon = 0.05
+
+// slopeMaxStep is how far a body may be lifted onto a slope in one move. One
+// tile: enough to walk up a 45 degree ramp at normal speed (about 2px of rise
+// per frame), small enough that a body standing under the ramp is not launched
+// onto it.
+const slopeMaxStep = 16.0
 
 // touching reports whether two rects overlap, or sit within contactEpsilon.
 func touching(a, b core.Rect) bool {

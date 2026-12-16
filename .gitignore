@@ -16,3 +16,8 @@
 # test output
 *.out
 coverage.html
+
+# The full 7.3MB CJK source font is a build input, not a shipped asset: the
+# subset in examples/*/assets/fonts is what gets committed. `make font`
+# regenerates it from the file below (see docs/ASSETS.md).
+tools/font-src/*.ttf

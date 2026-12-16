@@ -3,6 +3,9 @@
 # Everything here runs on macOS with Go 1.25+. No CGO, no toolchain tricks.
 
 GO ?= go
+# The font subsetter is a Python script; point PYTHON at an interpreter that has
+# fonttools installed (or a venv's).
+PYTHON ?= python3
 
 # Ebiten does not need cgo on macOS, and some Command Line Tools installs ship a
 # linker older than their SDK, which makes the cgo link fail with a tapi error.
@@ -76,6 +79,13 @@ shot-pak: pak ## Render a frame from the packed build into dist/capture-pak/
 shot-fx: ## Render a frame mid-impact (sparks + damage number + hitstop), HUD panel off
 	rm -rf dist/capture-fx
 	FOX_HUD=0 FOX_CAPTURE_ON=impact FOX_CAPTURE=dist/capture-fx FOX_CAPTURE_FRAME=60 FOX_AUTO=run $(GO) run $(EXAMPLE)
+
+.PHONY: font
+font: ## Re-cut the CJK font down to the characters the demo can draw (needs fonttools)
+	$(PYTHON) tools/subset-font.py \
+		tools/font-src/fusion-pixel-12px.ttf \
+		examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf \
+		--scan .
 
 .PHONY: shot-menu
 shot-menu: ## Render a frame with the pause menu open (UI layer evidence)

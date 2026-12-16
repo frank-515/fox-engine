@@ -483,7 +483,7 @@ func TestNilArgumentsAreRefused(t *testing.T) {
 // TestFontsComeFromTheManifest uses the real pixel font: a font asset is binary
 // data the loader hands to pkg/text, and nothing fakes that convincingly.
 func TestFontsComeFromTheManifest(t *testing.T) {
-	path := "../../examples/topdown/assets/fonts/fusion-pixel-12px.ttf"
+	path := "../../examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf"
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Skipf("font not available: %v", err)

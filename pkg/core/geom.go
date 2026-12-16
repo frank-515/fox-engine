@@ -123,3 +123,19 @@ type Transform interface {
 	// ViewRect returns the world rectangle that is currently visible.
 	ViewRect() Rect
 }
+
+// Projector is the optional half of a camera: a projection that is not a plain
+// translation of the world.
+//
+// An isometric or rotated camera shears the whole picture, and a tree sheared by
+// 45 degrees looks like a tree falling over. Games solve that by projecting each
+// sprite's *position* through the camera while drawing the sprite itself upright.
+// A camera that wants that implements Projector and says so; a renderer that
+// supports it asks. Neither side needs to know about the other.
+type Projector interface {
+	// Billboards reports whether sprites should be drawn upright.
+	Billboards() bool
+	// WorldMatrix maps sprite-local space at world point p onto the canvas:
+	// the camera's placement and zoom, without its rotation or shear.
+	WorldMatrix(p Vec2) ebiten.GeoM
+}

@@ -67,7 +67,7 @@ const (
 	assetFox   = "images/fox.png"
 	assetSheet = "atlas/actors.png"
 	assetAtlas = "atlas/actors.json"
-	assetFont  = "fonts/fusion-pixel-12px.ttf"
+	assetFont  = "fonts/fusion-pixel-12px-sc.ttf"
 	assetScene = "level"
 
 	assetShot    = "audio/shot.wav"

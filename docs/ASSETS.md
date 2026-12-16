@@ -13,7 +13,7 @@ assets/
 │   ├── actors.png         atlasgen 生成
 │   └── actors.json        atlasgen 生成：帧表
 └── fonts/
-    └── fusion-pixel-12px.ttf
+    └── fusion-pixel-12px-sc.ttf
 ```
 
 四个工具/入口：
@@ -44,7 +44,7 @@ assets/
     "level": {
       "images":  ["images/fox.png"],
       "atlases": [{ "image": "atlas/actors.png", "data": "atlas/actors.json" }],
-      "fonts":   [{ "path": "fonts/fusion-pixel-12px.ttf", "size": 12 }],
+      "fonts":   [{ "path": "fonts/fusion-pixel-12px-sc.ttf", "size": 12 }],
       "audio":   ["audio/shot.wav", "audio/hit.wav", "audio/break.wav", "audio/bgm.ogg"],
       "data":    ["prefabs.json"]
     }
@@ -114,7 +114,7 @@ loader.LoadScene("level")
 
 tex, _ := loader.Image("images/fox.png")
 atlas, _ := loader.Atlas("atlas/actors.json")
-data, size, _ := loader.FontData("fonts/fusion-pixel-12px.ttf")
+data, size, _ := loader.FontData("fonts/fusion-pixel-12px-sc.ttf")
 ```
 
 三个设计点：

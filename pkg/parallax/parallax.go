@@ -1,0 +1,162 @@
+// Package parallax draws layered backgrounds that move at different speeds.
+//
+// A parallax background is the cheapest way to make a flat 2D world feel deep:
+// the far mountains scroll at a tenth of the camera speed, the near bushes at
+// half. The only real decision is what "speed" is measured against, so this
+// package defines Factor as a fraction of camera movement — 0 pins a layer to the
+// screen (sky, HUD-style fog), 1 moves it with the world (a foreground fence).
+//
+// The offset math is exported on its own (Offset) so it can be tested, and so a
+// game can reuse the same rule for non-image layers such as fog or particles.
+package parallax
+
+import (
+	"image/color"
+	"math"
+
+	"github.com/hajimehoshi/ebiten/v2"
+)
+
+// Layer is one scrolling strip.
+type Layer struct {
+	// Image is the texture. A nil image draws nothing and is skipped, which lets
+	// a game declare the layer list in a table and fill textures as they load.
+	Image *ebiten.Image
+	// Factor is how much camera movement the layer follows: 0 is a fixed
+	// backdrop, 1 moves in lockstep with the world, 0.2 is a distant hill.
+	Factor float64
+	// Y is the top edge in screen pixels (logical pixels, not window pixels).
+	Y float64
+	// Scale multiplies the image size; 1 uses the texture as-is.
+	Scale float64
+	// RepeatX tiles the image horizontally so a short strip fills a wide screen.
+	RepeatX bool
+	// RepeatY tiles vertically, for a tall gradient behind a vertical level.
+	RepeatY bool
+	// Alpha is the layer opacity, 0..1. Zero is treated as "fully opaque" so a
+	// zero-valued Layer still draws — the common struct-literal default.
+	Alpha float64
+	// Tint multiplies the texture; nil means no tint.
+	Tint color.Color
+	// ParallaxY follows vertical camera movement with the same Factor. Off by
+	// default: most 2D games scroll horizontally only.
+	ParallaxY bool
+}
+
+// System is an ordered stack of layers, drawn back to front.
+type System struct {
+	layers []Layer
+}
+
+// New returns an empty system.
+func New() *System { return &System{} }
+
+// Add appends a layer at the back of the stack and returns the system for
+// chaining.
+func (s *System) Add(l Layer) *System {
+	s.layers = append(s.layers, l)
+	return s
+}
+
+// Len is the number of layers.
+func (s *System) Len() int { return len(s.layers) }
+
+// Layers returns a copy of the stack, so a debug panel can inspect it without
+// being able to mutate the draw order.
+func (s *System) Layers() []Layer { return append([]Layer(nil), s.layers...) }
+
+// Offset is how far a layer of the given factor should be shifted for a camera at
+// camPos. Negative and positive camera positions both work: the rule is purely
+// multiplicative.
+func Offset(camPos, factor float64) float64 { return -camPos * factor }
+
+// wrap reduces v into [0, period) so a repeating layer can be drawn from a single
+// origin. period <= 0 disables the wrap.
+func wrap(v, period float64) float64 {
+	if period <= 0 {
+		return v
+	}
+	v = math.Mod(v, period)
+	if v > 0 {
+		v -= period
+	}
+	return v
+}
+
+// Draw paints every layer into dst. camX/camY are the camera centre in world
+// units, viewW/viewH the logical screen size.
+func (s *System) Draw(dst *ebiten.Image, camX, camY float64, viewW, viewH int) {
+	if dst == nil {
+		return
+	}
+	for i := range s.layers {
+		l := &s.layers[i]
+		if l.Image == nil {
+			continue
+		}
+		scale := l.Scale
+		if scale <= 0 {
+			scale = 1
+		}
+		w := float64(l.Image.Bounds().Dx()) * scale
+		h := float64(l.Image.Bounds().Dy()) * scale
+		if w <= 0 || h <= 0 {
+			continue
+		}
+
+		// A repeating layer is drawn starting one period to the left of its
+		// wrapped offset, so the seam is always off-screen.
+		dx := Offset(camX, l.Factor)
+		if l.RepeatX {
+			dx = wrap(dx, w)
+		}
+		dy := l.Y
+		if l.ParallaxY {
+			dy += Offset(camY, l.Factor)
+		}
+		if l.RepeatY {
+			dy = wrap(dy, h)
+		}
+
+		x0, y0 := dx, dy
+		if l.RepeatX {
+			x0 -= w
+		}
+		if l.RepeatY {
+			y0 -= h
+		}
+
+		opts := &ebiten.DrawImageOptions{}
+		if l.Tint != nil {
+			r, g, b, a := l.Tint.RGBA()
+			opts.ColorScale.Scale(float32(r)/0xffff, float32(g)/0xffff, float32(b)/0xffff, float32(a)/0xffff)
+		}
+		opts.ColorScale.ScaleAlpha(alphaOf(l.Alpha))
+		opts.GeoM.Scale(scale, scale)
+
+		for y := y0; y < float64(viewH); y += h {
+			for x := x0; x < float64(viewW); x += w {
+				opts.GeoM.Translate(x, y)
+				dst.DrawImage(l.Image, opts)
+				if !l.RepeatX {
+					break
+				}
+			}
+			if !l.RepeatY {
+				break
+			}
+		}
+	}
+}
+
+// alphaOf maps 0 to 1: a zero Alpha means "unset", because the honest default for
+// a background layer is visible.
+func alphaOf(a float64) float32 {
+	if a <= 0 {
+		return 1
+	}
+	if a > 1 {
+		return 1
+	}
+	return float32(a)
+}
