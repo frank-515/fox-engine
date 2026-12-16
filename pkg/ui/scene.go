@@ -262,16 +262,7 @@ func (s *Scene) editFocused(in Input) {
 // pickable is the set of kinds a click can land on. Panels and labels are
 // containers and decoration: both are big enough to cover the controls a caller
 // actually means.
-func pickable(n *Node) bool {
-	switch n.Kind {
-	case Button, Toggle, Slider, Options, List, Grid, Slot, Window, Field:
-		return true
-	case Custom:
-		// Drawing alone is decoration; a Press makes it a control.
-		return n.Press != nil
-	}
-	return false
-}
+func pickable(n *Node) bool { return n.Pickable() }
 
 // Pick returns the topmost live node under a point.
 func (s *Scene) Pick(x, y float64) *Node {
@@ -384,20 +375,9 @@ func (s *Scene) Update(in Input) *Node {
 		}
 		if hover != nil && !hover.Disabled {
 			s.focusOn(hover)
-			switch hover.Kind {
-			case Slider:
-				s.armed = hover
-				s.activateAt(hover, in.Mouse)
-			case List:
-				hover.pressPt, hover.pressSet = in.Mouse, true
-				hover.pressRow, hover.moved, hover.vel = hover.Scroll, 0, 0
-			case Grid:
-				// A grid is picked by arithmetic on release; pressing only takes
-				// the focus, so a click that turns into a wheel scroll still lands
-				// on the same cell.
-				hover.pressPt, hover.pressSet = in.Mouse, true
-			case Button, Toggle, Options, Slot:
-				s.armed = hover
+			// What a press means is the Kind's business: see kind.go.
+			if b := behavior(hover.Kind); b.Press != nil {
+				b.Press(s, hover, in.Mouse)
 			}
 			// An item under the pointer starts a drag that may become a
 			// drag-and-drop once the pointer moves far enough.

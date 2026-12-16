@@ -1,0 +1,12 @@
+	{
+		Name:    "{{.Name}}",
+		Dir:     "./examples/{{.Name}}",
+		Summary: "{{.Summary}}",
+		Build: func(o Options) (headless.World, error) {
+			w, err := {{.Name}}.NewWorld({{.Name}}.Options{Deterministic: true, Auto: o.Auto})
+			if err != nil {
+				return nil, err
+			}
+			return demohost.New(w), nil
+		},
+	},

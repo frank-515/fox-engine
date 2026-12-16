@@ -1,6 +1,6 @@
 # Fox Engine 现状与下一步
 
-- 版本：`v0.18.0-senses`
+- 版本：`v0.19.0-portable`
 - 日期：2026-12-16
 - 用途：一页看懂"现在有什么、缺什么、下一步做什么"。细节在 `docs/SUBSYSTEMS.md`（API）、
   `docs/ACCEPTANCE.md`（12 项验收，逐项证据+命令）、`docs/DEPENDENCIES.md`（依赖）、
@@ -33,7 +33,7 @@
 | 素材 | 单一 `manifest.json`、按场景加载/卸载（引用计数）、fsnotify 热重载（61ms）+ 轮询退路、F5 强制重载 |
 | 打包 | `atlasgen` 图集工具、`pakgen` → `.pak`（zip + 清单 + 逐文件 SHA-256）、字体子集化（7.3 MB → 741 KB） |
 | 调试 | F1 浮层（FPS/帧时间/alpha/缩放）、F3 分区（`Section{Title,Lines}`：场景树、音频 voice、素材计数）、F2 线框；**浮层文本可无头 dump**（`overlay` 命令 + `scene.json.debug[]`） |
-| 工程 | 视觉回归（11 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移 |
+| 工程 | 视觉回归（13 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移；**PR 门禁在 CI 上跑（Linux：fmt/vet/test/doc/registry/build + 脚手架往返），GPU 作业走 macOS nightly**；MIT 许可证；**`fox new` 一条命令开新 demo** |
 | 玩法零件 | `prefab`（代码构造 + JSON 覆盖）、`attr`（属性 + 变化事件）、`particles`（确定性池）、`feedback`（顿帧/闪白/飘字） |
 | 音频 | WAV/OGG/MP3 按魔数嗅探解码、按名播放、BGM 交叉淡变、静音、`nil` 后端可无头跑；**优先级 + 16 voice 上限**（UI<Effect<Weapon，严格更低才抢占，同级只丢，丢弃不解码，`Stolen`/`Dropped` 可观测） |
 | UI | **一套 API**：`ui.Scene` + 树形 `ui.Node`（相对父节点坐标、每帧布局）。控件 11 种：面板/文字/按钮/开关/滑块/选项/列表/槽位/进度条/分隔线/精灵；浮动窗口可拖可叠可关，槽位可拖放交换，列表滚轮+拖动+惯性，提示与 toast 齐备；控件（`control.go`）与包装（`chrome.go`，`Chrome` 接口可替换）分离 |
@@ -53,8 +53,8 @@
 
 ## 二、代码地图
 
-**53 个包**（27 个 `pkg` + 13 个 `internal` + 2 个 `cmd` + 11 个示例包），约 41.2k 行 Go（含测试），
-**500 个测试函数 + 3 个基准**，`make check`（fmt-check + vet + test + doccheck + democheck）全绿。
+**54 个包**（27 个 `pkg` + 13 个 `internal` + 3 个 `cmd` + 11 个示例包），约 42.0k 行 Go（含测试），
+**518 个测试函数 + 3 个基准**，`make check`（fmt-check + vet + test + doccheck + democheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -76,16 +76,17 @@
 | `prefab` / `attr` | 实体模板、属性与变化订阅 | 无（纯逻辑） |
 | `particles` / `feedback` | 粒子池、顿帧/闪白/飘字 | 无（纯逻辑） |
 | `audio` | 解码 + 混音器，后端由使用方实现 | go-mp3 / oggvorbis |
-| `ui` | 单 API 控件层（含 `Custom` 节点：`OnDraw(dst, rect)` 把任意绘制挂进布局树）：`node.go`（树/控件语义）、`scene.go`（拾取/输入/拖放/物理/焦点）、`control.go`（控件）、`chrome.go`（包装）、`draw.go`（绘制）、`menu.go`、`theme.go`、`input.go` | ebiten text/v2 |
+| `ui` | 单 API 控件层（含 `Custom` 节点：`OnDraw(dst, rect)` 把任意绘制挂进布局树）：`kind.go`（**Kind 行为表**：可拾取/可聚焦/按下/激活/摘要/步进六个问题查一张表，不再六处 switch）、`node.go`（树/控件语义）、`scene.go`（拾取/输入/拖放/物理/焦点）、`control.go`（控件）、`chrome.go`（包装）、`draw.go`（绘制）、`menu.go`、`theme.go`、`input.go` | ebiten text/v2 |
 | `gfx3d` | 简单 3D：数学/相机/网格/基本体/软光栅/OBJ | ebiten |
 | `headless` | 无头协议（23 命令、`As[T]` 能力链）、会话、客户端、控件拾取/拖放/滚动；**只依赖 ebiten + 标准库** | ebiten |
 | `tilemap` | Tiled 加载 + 剔除渲染 | go-tiled / core |
 | `internal/atlasgen` `pakgen` | 图集打包、`.pak` 生成 | 标准库 |
 | `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、42 个工具（9 个 provider） | 标准库 |
 | `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空；五个 demo 都只调 `demohost.New` | `pkg/headless`、`internal/demohost` |
-| `internal/headlesscheck` | 无头验收（107 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、与窗口逐字节对比） | 标准库 + `pkg/headless` |
+| `internal/headlesscheck` | 无头验收（115 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、与窗口逐字节对比） | 标准库 + `pkg/headless` |
 | `internal/demohost` | **示例胶水**：一套 `Host`/`UIHost` 顶替 5 份 `capture.go` + 3 份 UI 适配器；抓帧文档 `scene.json` 只有一个形状 | `pkg/headless`、`pkg/ui` |
-| `internal/archtest` | 分层规则（`go list` 真实 import 图） | 标准库 |
+| `cmd/fox-new` | **脚手架**：`-name` 生成两个文件（`main.go` + `game/game.go`）并往注册表插一行（`go/format` 后写入），`-remove` 原路拆掉，`-dry` 只看 | 标准库 |
+| `internal/archtest` | 分层规则（`go list` 真实 import 图）：core 是叶子、engine 只依赖 core、子系统互不依赖（**明列两条允许边**：`ui→text`、`internal/demos→examples`） | 标准库 |
 | `internal/visreg` / `playtest` | 逐像素回归比对、机器人报告判定 | 标准库 |
 
 `examples/topdown`：900×400 世界、200 个箱子、射击与破坏、F3 暂停菜单、抓帧钩子、自走机器人。

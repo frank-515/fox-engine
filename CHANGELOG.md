@@ -4,6 +4,34 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.19.0-portable] - 2026-12-16
+
+第十九期：**工程化，能给别人**。门禁能跑在 PR 上，许可证有了，新开一个 demo 是一条命令，
+UI 的六个 switch 收成一张表，两个没人测的包补上测试并多两张基线。验收见 `docs/ACCEPTANCE.md` 第 ㉔ 节。
+
+### Added
+- `.github/workflows/ci.yml`：Linux 上 gofmt/vet/test/doccheck/democheck/build + **脚手架往返**
+  （生成 → 构建 → 无头跑一帧 → 删除 → 断言树是干净的）。
+- `.github/workflows/nightly.yml`：macOS 上 `visreg` + `headless-check` + `playtest` + `race`，
+  失败也上传截图产物。
+- `LICENSE`：MIT，2026 frank515。
+- `cmd/fox-new`：`-name` 生成 `examples/<name>/main.go` + `game/game.go` 两个文件，并向
+  `internal/demos` 的 `fox-new:begin` / `fox-new:imports` marker 插行；`-remove` 原路拆除，`-dry` 只看；
+  落盘前 `go/format`。
+- `pkg/ui/kind.go`：`kindBehavior{Pickable, Focusable, Press, Activate, Summary, Step}` + `kindTable`，
+  取代拾取/悬停按下/激活/聚焦/摘要/步进六处 switch。
+- `pkg/parallax`：分块循环抽成纯函数 `tiles(...)`，可无 GPU 测试。
+- 两张新基线：`enchant-ember.png`、`diorama-ember.png`。
+
+### Fixed
+- **`internal/archtest` 在 HEAD 上就是红的**（`internal/demos→examples`、`pkg/ui→pkg/text`）：
+  改为明列两条允许边并写理由，其余规则不变。
+- `internal/demos` 的 marker 缩进（tab）与生成器匹配串不一致导致的行插不进。
+- registry 模板用了错的包别名（`game` 是 diorama 的别名），现在写成 `{{.Name}}`。
+
+### Changed
+- `make check` 的文档数字（54 包 / 518 测试 / 13 基线 / 42.0k 行）由 doccheck 对账。
+
 ## [v0.18.0-senses] - 2026-12-16
 
 第十八期：**能听见、看得见**。混音器知道谁更重要，动画知道"这一帧该响/该出东西"，

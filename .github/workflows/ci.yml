@@ -1,0 +1,70 @@
+# The gate a pull request must pass, on a Linux runner with no display.
+#
+# Everything here is deliberately GPU-free: unit tests, vet, the doc-number
+# check, the demo-registry check, a full build, and one end-to-end proof that
+# `fox new` still produces a demo that builds and runs headless. The GPU-bound
+# jobs (visual regression, playtest, -race) live in nightly.yml on macOS.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Ebiten needs a few X libraries even to compile, let alone to start a
+      # window. Installing them keeps `go build ./...` and the headless host
+      # working without ever opening a display.
+      - name: Install Ebiten runtime deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1-mesa-dev libxcursor-dev libxi-dev libxinerama-dev \
+            libxrandr-dev libxxf86vm-dev libasound2-dev pkg-config
+
+      - name: gofmt
+        run: make fmt-check
+
+      - name: go vet
+        run: make vet
+
+      - name: tests
+        run: make test
+
+      - name: doc numbers
+        run: make doccheck
+
+      - name: demo registry
+        run: make democheck
+
+      - name: build everything
+        run: go build ./...
+
+      # The scaffold is a product, so it gets the same treatment as the engine:
+      # generate a demo, build it, drive it headless, then remove it and prove
+      # the tree came back clean. A generator that leaves a dirty tree is a
+      # generator nobody can trust.
+      - name: fox new scaffold round trip
+        run: |
+          go run ./cmd/fox-new -name smoke
+          go build ./...
+          printf '{"cmd":"step","frames":10}\n{"cmd":"state"}\n' \
+            | go run ./cmd/fox-headless -game smoke -quiet > /tmp/smoke.jsonl
+          grep -q '"ok":true' /tmp/smoke.jsonl
+          go run ./cmd/fox-new -name smoke -remove
+          git status --porcelain
+          test -z "$(git status --porcelain -- examples internal/demos | grep -v '^?? examples/smoke')"

@@ -22,6 +22,11 @@ coverage.html
 # regenerates it from the file below (see docs/ASSETS.md).
 tools/font-src/*.ttf
 
+# a stray `go build ./cmd/foo` binary in the repo root
+/fox-new
+/fox-headless
+/fox-mcp
+
 # stray capture output (FOX_CAPTURE into the repo root)
 /frame.png
 /scene.json

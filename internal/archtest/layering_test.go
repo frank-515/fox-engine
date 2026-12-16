@@ -89,9 +89,14 @@ func TestEngineStaysGeneric(t *testing.T) {
 // TestSubsystemsDoNotImportEachOther keeps sibling packages independent, which
 // is what lets a project take render without dragging in physics.
 func TestSubsystemsDoNotImportEachOther(t *testing.T) {
+	// core and engine are the shared floor. One deliberate upward edge is named
+	// here rather than left implicit: ui lays text out, so it needs the text
+	// package's measure and wrap. text imports nothing internal, so the edge is a
+	// one-way street and taking ui does not drag in the rest.
 	allowed := map[string]bool{
 		modulePath + "/pkg/core":   true,
 		modulePath + "/pkg/engine": true,
+		modulePath + "/pkg/text":   true,
 	}
 
 	for pkg, imports := range importsOf(t) {
@@ -116,6 +121,12 @@ func TestSubsystemsDoNotImportEachOther(t *testing.T) {
 func TestEngineDoesNotImportExamples(t *testing.T) {
 	for pkg, imports := range importsOf(t) {
 		if !strings.HasPrefix(pkg, modulePath+"/pkg/") && !strings.HasPrefix(pkg, modulePath+"/internal/") {
+			continue
+		}
+		// internal/demos *is* the table of examples: naming a demo is its whole
+		// job, and it is not part of the shipped library (nothing under pkg/
+		// imports it).
+		if pkg == modulePath+"/internal/demos" {
 			continue
 		}
 		for _, imp := range internalImports(imports) {

@@ -812,3 +812,61 @@ make playtest           # 300 帧 "the run still plays"
 - 浮层的"碰撞盒"仍由 F2（`pkg/debugdraw`）负责，没并进 F3：两个键各管一件事，比一个键轮播三态好按。
 - `audio.Stats().Dropped` 只统计"被丢弃的播放请求"，不是"玩家听见几个声音"——16 voice 上限是**同时**上限。
 - 存档迁移只保证"结构能上来"，不保证"语义能上来"：删掉的字段无法恢复，只能在迁移里填默认值。
+
+## ㉔ P19：工程化，能给别人（`v0.19.0-portable`）
+
+这一期没有新玩法，只有"别人能不能用、别人敢不敢改"。四件事：门禁能在 PR 上跑、
+许可证和脚手架都有、UI 的六个 switch 收成一张表、两个没人测的包补上测试加两张新基线。
+
+| # | 验收点 | 实现 | 复跑 |
+| --- | --- | --- | --- |
+| 1 | **PR 自动过门禁** | `.github/workflows/ci.yml`：Linux 上 gofmt → vet → test → doccheck → democheck → build，再跑一次脚手架往返；Ebiten 的 X 依赖显式装上，全程不开窗口 | 推一个 PR 看 Actions；本地等价命令 `make check` |
+| 2 | GPU 作业不堵 PR | `nightly.yml`（macOS）：`visreg` + `headless-check` + `playtest` + `race`，失败也上传截图产物 | Actions 里手动 dispatch |
+| 3 | **许可证** | `LICENSE`：MIT，2026 frank515 | 打开文件 |
+| 4 | **`fox new` 一条命令开 demo** | `cmd/fox-new`：生成 `examples/<name>/main.go` + `game/game.go`（**两个文件**），并往 `internal/demos` 的 begin/imports marker 插行；`go/format` 之后才落盘 | `go run ./cmd/fox-new -name smoke && go build ./...` |
+| 5 | 生成的东西真能跑 | 生成的 demo 直接进注册表，宿主/MCP/Makefile 都能看见 | `{"cmd":"step","frames":10}` 进 `fox-headless -game smoke` 得到 `"ok":true` |
+| 6 | 拆得干净 | `-remove` 删目录 + 删行 + 删 import，`git status` 只剩 marker 那三行 | `go run ./cmd/fox-new -name smoke -remove && git status` |
+| 7 | **Kind 行为表化** | `pkg/ui/kind.go`：`kindBehavior{Pickable,Focusable,Press,Activate,Summary,Step}` + `kindTable`，六处 switch（拾取/悬停按下/激活/聚焦/摘要/步进）全部改查表 | `go test ./pkg/ui -run Kind -v`（6 条） |
+| 8 | 表是完备的 | 每个 `Kind` 必须有表项，表项数 == Kind 数；`Custom`/`Slot` 的条件性写明 | 同上 `TestKindTableCoversEveryKind` |
+| 9 | 行为没被顺手改坏 | `Window`/`Field` 按下**不** arm（原 switch 也不 arm），`Step` 只在值真变化时 fire `Changed` | 同上 + `make headless-check` 115 条 |
+| 10 | **parallax 补测** | 把分块循环抽成纯函数 `tiles(...)`，测：平铺覆盖左边缘、不重复只一份、Y 重复叠行、整像素才对齐、零尺寸不循环、数量受视口约束 | `go test ./pkg/parallax -v`（11 条） |
+| 11 | **render 补测** | `screen_test.go`：纹理矩形随平移/缩放、旋转取包围盒、子矩形用自己的尺寸、世界矩形过相机投影、等距压扁、`CullPadding` 恰好保住边缘精灵 | `go test ./pkg/render -v`（12 条） |
+| 12 | **两张新基线** | `enchant-ember.png`（ember 皮肤 + 设置窗口）、`diorama-ember.png`（3D 展品换材质）；旧的 11 张逐字节未变 | `make baseline` 后 `git status docs/img/baselines` 只多两个 `??` |
+| 13 | 分层规则不再说谎 | `archtest` 原本**在 HEAD 上就是红的**：`internal/demos` 依赖 examples、`pkg/ui` 依赖 `pkg/text`。现在两条都写成明列的允许边，理由写在注释里 | `go test ./internal/archtest -v` |
+
+### 复跑
+
+```bash
+export CGO_ENABLED=0
+make check              # 54 包 / 518 测试函数 / 42 工具 / 13 基线（doccheck 全对）
+make visreg             # 13 张基线一致
+make headless-check     # 115 条
+make playtest           # 300 帧 "the run still plays"
+go run ./cmd/fox-new -name smoke && go build ./... && go run ./cmd/fox-new -name smoke -remove
+```
+
+### 这一期被自己的门禁抓到的错
+
+- **`archtest` 一直是红的，`make check` 却一直绿**：`check` 只跑 `go test ./...`，而 archtest 就在
+  `./...` 里——所以它红过，只是没人看输出。这次接 CI 才发现。两条违规都是真的：`internal/demos`
+  本来就要 import 每个 demo，`pkg/ui` 本来就要 `pkg/text` 排版。修法不是放宽规则，是把两条
+  **允许边**写进代码并列理由，其余一律仍然禁止。
+- 生成器第一版插注册表行用 `"// fox-new:begin"` 找 marker，但文件里那行有 tab 缩进，`strings.Index`
+  失败 → 报"lost its fox-new markers"，同时 import 已经插进去了，于是 `imported as smoke and not used`。
+  两个错叠在一起，看着像 "marker 找得到但行插不进去"。修法是 marker 常量带 `\t` 前缀。
+- 生成器的 registry 模板写的是 `game.NewWorld(game.Options{…})`：别名是 `smoke`，而 `game` 恰好是
+  `diorama` 的别名，编译错误指向"diorama 没有 Auto 字段"——一个拼写错误在另一个包里报错。模板改成
+  `{{.Name}}.NewWorld({{.Name}}.Options{…})`。
+- 生成的文件一开始要手动 `gofmt`，否则 `fmt-check` 红。改成落盘前 `go/format`；解析失败就原样写回，
+  让编译器去指名行号，而不是让格式化器报一个没有行号的错。
+- `tiles` 的测试我自己先写错了预期：从 `-100` 起、视口 270、瓦片 100，要 **4** 行才盖住底边
+  （`-100/0/100/200`），不是 3 行。是测试红了我才数清楚。
+
+### 已知边界
+
+- CI 的 Linux 作业**不开窗口**：所有 GPU 相关（截图、视觉回归、playtest 的 fps 判定）都在 nightly 的
+  macOS 上跑，所以"PR 全绿"不等于"画面没变"。
+- `fox new` 只生成"画一个方块"的最小 demo：它证明四条通路（窗口/抓帧/无头/MCP）都接上了，
+  不生成美术、不生成存档、不替你设计玩法。
+- Kind 行为表只覆盖"六个通用问题"；控件自己的布局和绘制仍在 `control.go` / `draw.go`，
+  表不是万能的，只是把"每个 Kind 都得分一遍的 switch"收成一处。

@@ -2,13 +2,14 @@
 
 A small, modular 2D game engine for Go, built on [Ebitengine](https://ebitengine.org).
 
-> Status: **phase 16 — UI at usable level** (`v0.16.0-ui2`). The widget layer now
-> has the three things a dialog box, a chat window and a 200-row inventory were
-> blocked on: **text that wraps** (UAX #14 line breaking plus Chinese kinsoku, so
-> `。` never opens a line), **variable-height virtualised lists and grids** (1000
-> rows, only the visible dozen are touched), and a **layout layer** (`Place`,
-> `VBox`/`HBox`, `Theme.Inset`) so pages stop being hand-written `image.Rect`s.
-> Plus a text field and a headless `type` command, so an agent can fill it in.
+> Status: **phase 19 — portable** (`v0.19.0-portable`). The engine now ships the
+> things that make it someone else's problem to use: **MIT licence**, **CI that
+> gates a pull request** (format, vet, tests, doc numbers, demo registry, build,
+> plus a scaffold round trip) with the GPU jobs on a macOS nightly, and one
+> command — `go run ./cmd/fox-new -name hello` — that writes **two files** and
+> registers a playable demo. Internally, the UI layer's six per-kind switches
+> collapsed into one **behaviour table** (`pkg/ui/kind.go`), and the architecture
+> test's two long-standing blind spots are now explicit, reasoned allow-edges.
 > Five demos prove "general": a top-down shooter, a side-view platformer, a
 > settings/chat lab, an enchantment table and a 3D fox showcase, built on the same
 > packages with no shared gameplay code. Every one of them is also drivable

@@ -22,6 +22,7 @@ import (
 	platformer "github.com/frank-515/fox-engine/examples/platformer/game"
 	topdown "github.com/frank-515/fox-engine/examples/topdown/game"
 	uilab "github.com/frank-515/fox-engine/examples/uilab/game"
+	// fox-new:imports — generated demos import here; keep both markers
 	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/headless"
 )
@@ -61,6 +62,7 @@ type Demo struct {
 
 // registry is the table. Order is the order a help line lists them.
 var registry = []Demo{
+	// fox-new:begin — generated demos land here; keep both markers
 	{
 		Name:    "platformer",
 		Dir:     "./examples/platformer",
@@ -150,6 +152,7 @@ var registry = []Demo{
 			return demohost.New(w), nil
 		},
 	},
+	// fox-new:end
 }
 
 func autoMode(auto bool) string {
@@ -222,6 +225,10 @@ var shots = []Shot{
 	{Name: "enchant", Dir: "./examples/enchant", Frame: 20, Args: []string{"-bag"}, Env: Deterministic},
 	{Name: "enchant-table", Dir: "./examples/enchant", Frame: 20, Env: Deterministic},
 	{Name: "enchant-light", Dir: "./examples/enchant", Frame: 20, Args: []string{"-bag", "-theme", "light"}, Env: Deterministic},
+	// Two P19 baselines, each pinning a surface the earlier eleven did not: a
+	// skin plus a second window, and a 3D exhibit under a different material.
+	{Name: "enchant-ember", Dir: "./examples/enchant", Frame: 20, Args: []string{"-set", "-theme", "ember"}, Env: Deterministic},
+	{Name: "diorama-ember", Dir: "./examples/diorama", Frame: 20, Args: []string{"-exhibit", "ember"}, Env: Deterministic},
 	{Name: "diorama", Dir: "./examples/diorama", Frame: 20, Args: []string{"-exhibit", "crate"}, Env: Deterministic},
 	{Name: "diorama-menu", Dir: "./examples/diorama", Frame: 20, Args: []string{"-menu"}, Env: Deterministic},
 }

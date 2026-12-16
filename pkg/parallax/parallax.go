@@ -143,24 +143,41 @@ func (s *System) Draw(dst *ebiten.Image, camX, camY float64, viewW, viewH int) {
 		// origins would only add uneven spacing.
 		snap := nearlyInt(w) && nearlyInt(h)
 
-		for y := y0; y < float64(viewH); y += h {
-			for x := x0; x < float64(viewW); x += w {
-				px, py := x, y
-				if snap {
-					px, py = math.Round(px), math.Round(py)
-				}
-				opts := *base
-				opts.GeoM.Translate(px, py)
-				dst.DrawImage(l.Image, &opts)
-				if !l.RepeatX {
-					break
-				}
+		for _, t := range tiles(w, h, viewW, viewH, x0, y0, l.RepeatX, l.RepeatY, snap) {
+			opts := *base
+			opts.GeoM.Translate(t[0], t[1])
+			dst.DrawImage(l.Image, &opts)
+		}
+	}
+}
+
+// tiles is the placement list for one layer: the origins of every copy that can
+// touch the screen. It is pure, so the tiling rule is testable without a GPU —
+// the draw call it feeds is the only part that needs one.
+//
+// x0/y0 are the first origin (already one period up-left of the wrap point when
+// repeating). snap rounds each origin to the pixel grid.
+func tiles(w, h float64, viewW, viewH int, x0, y0 float64, repeatX, repeatY, snap bool) [][2]float64 {
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	var out [][2]float64
+	for y := y0; y < float64(viewH); y += h {
+		for x := x0; x < float64(viewW); x += w {
+			px, py := x, y
+			if snap {
+				px, py = math.Round(px), math.Round(py)
 			}
-			if !l.RepeatY {
+			out = append(out, [2]float64{px, py})
+			if !repeatX {
 				break
 			}
 		}
+		if !repeatY {
+			break
+		}
 	}
+	return out
 }
 
 // nearlyInt reports whether v is on the pixel grid.

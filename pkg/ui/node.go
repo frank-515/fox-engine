@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"hash/fnv"
 	"image"
 	"image/color"
@@ -235,14 +234,8 @@ func (n *Node) Focusable() bool {
 	if n.Hidden || n.Disabled {
 		return false
 	}
-	switch n.Kind {
-	case Button, Toggle, Slider, Options, List, Field:
-		return true
-	case Slot:
-		return n.Get != nil || n.Drop != nil
-	case Custom:
-		// A decoration is not focusable; a clickable 3D icon is.
-		return n.Press != nil
+	if f := behavior(n.Kind).Focusable; f != nil {
+		return f(n)
 	}
 	return false
 }
@@ -254,34 +247,8 @@ func (n *Node) Bounds() image.Rectangle { return n.Rect }
 // Summary renders the node's state as one short string, the way an agent wants to
 // read it: "on", "80%", "中文", "12/40" for a list, or the item name for a slot.
 func (n *Node) Summary() string {
-	switch n.Kind {
-	case Toggle:
-		if n.On {
-			return "on"
-		}
-		return "off"
-	case Slider:
-		if n.Format != nil {
-			return n.Format(n.Value)
-		}
-		return fmt.Sprintf("%.0f%%", n.Value*100)
-	case Options:
-		if n.Index >= 0 && n.Index < len(n.Items) {
-			return n.Items[n.Index]
-		}
-		return ""
-	case List:
-		return fmt.Sprintf("%d/%d", n.Index+1, len(n.Items))
-	case Grid:
-		return fmt.Sprintf("%d/%d", n.Index+1, n.Count)
-	case Slot:
-		if it := n.item(); it != nil {
-			if it.Count > 1 {
-				return fmt.Sprintf("%s x%d", it.Name, it.Count)
-			}
-			return it.Name
-		}
-		return ""
+	if f := behavior(n.Kind).Summary; f != nil {
+		return f(n)
 	}
 	return ""
 }
@@ -303,45 +270,7 @@ func (n *Node) Nudge(d int) {
 	if d == 0 {
 		return
 	}
-	changed := false
-	switch n.Kind {
-	case Slider:
-		step := n.StepSize
-		if step <= 0 {
-			step = 0.05
-		}
-		was := n.Value
-		n.Value = clamp01(n.Value + float64(d)*step)
-		changed = n.Value != was
-	case Toggle:
-		// Directional, not a flip-flop: right turns it on, left turns it off,
-		// and leaning the same way twice is not a new change.
-		was := n.On
-		n.On = d > 0
-		changed = n.On != was
-	case Options:
-		if len(n.Items) == 0 {
-			return
-		}
-		n.Index = (n.Index + d + len(n.Items)) % len(n.Items)
-		changed = true
-	case List:
-		if len(n.Items) == 0 {
-			return
-		}
-		next := n.Index + d
-		if next < 0 {
-			next = 0
-		}
-		if next >= len(n.Items) {
-			next = len(n.Items) - 1
-		}
-		changed = next != n.Index
-		n.Index = next
-	default:
-		return
-	}
-	if changed && n.Changed != nil {
+	if f := behavior(n.Kind).Step; f != nil && f(n, d) && n.Changed != nil {
 		n.Changed(n)
 	}
 }

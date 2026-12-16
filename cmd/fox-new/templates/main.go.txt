@@ -1,0 +1,39 @@
+// Command {{.Name}} is a Fox Engine demo: one square, four ways to drive it.
+//
+//	go run ./examples/{{.Name}}                      # window
+//	go run ./examples/{{.Name}} -capture out -capture-frame 60   # one still + scene.json
+//	go run ./cmd/fox-headless -game {{.Name}}          # headless, over stdin
+//
+// Arrow keys move the square. Nothing here is specific to this demo: the entry
+// point is the same shape as the five shipped ones, which is why the headless
+// host and the MCP tools work on it without a line of glue.
+package main
+
+import (
+	"flag"
+	"log"
+
+	"github.com/frank-515/fox-engine/examples/{{.Name}}/game"
+	"github.com/frank-515/fox-engine/internal/demohost"
+)
+
+func main() {
+	cap := demohost.DefineCapture(30)
+	flag.Parse()
+
+	w, err := game.NewWorld(game.Options{
+		Deterministic: cap.Deterministic(),
+		Auto:          demohost.EnvBool("FOX_AUTO_RUN", false),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	// The capture module photographs this world at the asked frame. A capture
+	// settles for a moment first so a simulation has moved before the shutter.
+	if m := cap.Module(w, demohost.WithSettle(0.2)); m != nil {
+		w.Add(m)
+	}
+	if err := w.Run(); err != nil {
+		log.Fatal(err)
+	}
+}

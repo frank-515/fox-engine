@@ -110,39 +110,25 @@ func (n *Node) Select(i int) bool {
 
 // activateAt is the click body for a control. It is a method on Scene because a
 // slider needs theme-independent geometry and a list needs its layout.
+// slideTo moves a slider's knob to where the pointer is. It is separate from
+// activateAt so the kind table can call it without pointing back at the table.
+func slideTo(s *Scene, n *Node, pt image.Point) {
+	lo, hi := s.sliderTrack(n)
+	if hi <= lo {
+		return
+	}
+	was := n.Value
+	n.Value = clamp01((float64(pt.X) - float64(lo)) / float64(hi-lo))
+	// Only a real change is a change: a press that lands where the knob already
+	// is must not spam the game with audio-setting writes.
+	if n.Value != was && n.Changed != nil {
+		n.Changed(n)
+	}
+}
+
 func (s *Scene) activateAt(n *Node, pt image.Point) {
-	switch n.Kind {
-	case Button:
-		if n.Press != nil {
-			n.Press(n)
-		}
-	case Toggle:
-		n.On = !n.On
-		if n.Changed != nil {
-			n.Changed(n)
-		}
-	case Slider:
-		if lo, hi := s.sliderTrack(n); hi > lo {
-			was := n.Value
-			n.Value = clamp01((float64(pt.X) - float64(lo)) / float64(hi-lo))
-			// Only a real change is a change: a press that lands where the knob
-			// already is must not spam the game with audio-setting writes.
-			if n.Value != was && n.Changed != nil {
-				n.Changed(n)
-			}
-		}
-	case Options:
-		n.Nudge(1)
-	case Slot:
-		if n.Press != nil {
-			n.Press(n)
-		}
-	case Custom:
-		// A custom widget that wants clicks gets the same treatment as a button.
-		// Drawing stays the node's own business either way.
-		if n.Press != nil {
-			n.Press(n)
-		}
+	if b := behavior(n.Kind); b.Activate != nil {
+		b.Activate(s, n, pt)
 	}
 }
 

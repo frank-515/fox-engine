@@ -1,0 +1,49 @@
+# The jobs that want a real GPU or a real race detector, once a night.
+#
+# They are separate from ci.yml for two reasons: a macOS runner is the only place
+# Ebiten can open a window, and `-race` needs cgo, which the Linux gate is
+# deliberately built without. A red nightly is a bug report, not a pull-request
+# blocker, so it is allowed to be slower and noisier.
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gpu:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: visual regression
+        run: make visreg
+
+      - name: headless checks
+        run: make headless-check
+
+      - name: automatic playtest
+        run: make playtest
+
+      - name: race detector
+        run: make race
+
+      # Artifacts are how a failed nightly is diagnosable without a rerun.
+      - name: upload captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: captures
+          path: dist/capture-visreg
+          if-no-files-found: ignore
+          retention-days: 7
