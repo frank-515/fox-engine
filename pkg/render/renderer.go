@@ -1,0 +1,113 @@
+package render
+
+import (
+	"github.com/hajimehoshi/ebiten/v2"
+
+	"github.com/frank515/fox-engine/pkg/core"
+	"github.com/frank515/fox-engine/pkg/engine"
+)
+
+// Priority places the renderer after gameplay pushes (which run at low
+// priorities) and before HUD, debug drawing and the overlay.
+const Priority = 500
+
+// CullPadding is how far outside the view sprites are still drawn. A few pixels
+// of slack absorb screen shake and sub-pixel sprite sizes without letting a
+// real pop-in through.
+const CullPadding = 4.0
+
+// Renderer is the sprite renderer module.
+//
+// Usage: one renderer per game, constructed with the camera, added to the
+// engine, and fed with Push from any module whose Draw runs at a lower
+// priority. The renderer sorts and blits everything at the end of the frame.
+type Renderer struct {
+	cam core.Transform
+	q   Queue
+
+	// Queued, Drawn and Culled describe the last frame. They feed the HUD, the
+	// debug overlay, and are the numbers the performance budget is measured
+	// against. Queued is kept because the queue itself is empty again by the
+	// time any later module asks.
+	Queued, Drawn, Culled int
+}
+
+// New creates a renderer that draws through cam. cam may be nil, in which case
+// world space and canvas space are the same (useful for menu screens).
+func New(cam core.Transform) *Renderer { return &Renderer{cam: cam} }
+
+// Name implements engine.Module.
+func (r *Renderer) Name() string { return "render.sprite" }
+
+// Priority implements engine.Module.
+func (r *Renderer) Priority() int { return Priority }
+
+// Camera returns the transform the renderer draws through.
+func (r *Renderer) Camera() core.Transform { return r.cam }
+
+// SetCamera swaps the transform, for a level transition or a cutscene.
+func (r *Renderer) SetCamera(cam core.Transform) { r.cam = cam }
+
+// Push queues a sprite for this frame.
+func (r *Renderer) Push(s Sprite) { r.q.Push(s) }
+
+// Len returns the number of queued sprites.
+func (r *Renderer) Len() int { return r.q.Len() }
+
+// Clear drops everything queued, for a hard scene switch.
+func (r *Renderer) Clear() { r.q.Reset() }
+
+// Draw sorts the frame, culls what the camera cannot see and blits the rest.
+func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
+	if dst == nil {
+		return
+	}
+	items := r.q.Sorted()
+	r.Queued, r.Drawn, r.Culled = len(items), 0, 0
+
+	var camM ebiten.GeoM
+	hasCam := r.cam != nil
+	if hasCam {
+		camM = r.cam.GeoM()
+	}
+	view := core.Rect{}
+	if hasCam {
+		view = r.cam.ViewRect().Expand(CullPadding)
+	}
+
+	for i := range items {
+		s := &items[i]
+		tex := s.texture()
+		if tex == nil {
+			continue
+		}
+		if hasCam && !s.Bounds().Intersects(view) {
+			r.Culled++
+			continue
+		}
+
+		sx, sy := s.scale()
+		if s.FlipX {
+			sx = -sx
+		}
+		if s.FlipY {
+			sy = -sy
+		}
+
+		op := &ebiten.DrawImageOptions{ColorScale: s.Color}
+		// Anchor at the pivot, mirror/scale, rotate, then move into the world.
+		op.GeoM.Translate(-s.Origin.X, -s.Origin.Y)
+		op.GeoM.Scale(sx, sy)
+		if s.Rotation != 0 {
+			op.GeoM.Rotate(s.Rotation)
+		}
+		op.GeoM.Translate(s.Pos.X, s.Pos.Y)
+		if hasCam {
+			op.GeoM.Concat(camM)
+		}
+		dst.DrawImage(tex, op)
+		r.Drawn++
+	}
+
+	r.q.Reset()
+}

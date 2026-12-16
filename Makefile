@@ -28,6 +28,15 @@ cover: ## Run tests with a coverage report
 	$(GO) test -coverprofile=coverage.out ./...
 	$(GO) tool cover -func=coverage.out | tail -1
 
+.PHONY: race
+race: ## Run the full test suite with the race detector
+	$(GO) test -race ./...
+
+.PHONY: shot
+shot: ## Render one frame of the demo to dist/frame.png without opening a window
+	mkdir -p dist
+	FOX_SHOT=dist/frame.png FOX_SHOT_FRAME=45 $(GO) run $(EXAMPLE)
+
 .PHONY: vet
 vet: ## Run go vet
 	$(GO) vet ./...

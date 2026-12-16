@@ -2,8 +2,11 @@
 
 A small, modular 2D game engine for Go, built on [Ebitengine](https://ebitengine.org).
 
-> Status: **phase 1 — skeleton** (`v0.1.0-skeleton`). The engine runs, draws and
-> interpolates; most subsystems are still ahead. See [PLAN.md](PLAN.md).
+> Status: **phase 2 — render & camera** (`v0.2.0-render`). Sprites sort by depth,
+> a camera follows and shakes, Chinese text renders; physics, assets and gameplay
+> are still ahead. See [PLAN.md](PLAN.md).
+
+![Phase 2 demo: depth-sorted sprites, camera, Chinese HUD, wireframe layer](docs/img/phase2-render.png)
 
 ## What this is
 
@@ -11,23 +14,34 @@ A reusable engine library, not a game. The engine stays thin; capabilities come
 as modules that you opt into.
 
 ```go
+cam := camera.New(480, 270)
+rd := render.New(cam)      // sprites pushed during Draw, sorted and blitted at 500
+cam.Bounds = core.R(0, 0, 900, 400)
+cam.Follow = true
+
 eng := engine.New(engine.Config{Title: "Fox Shooter", Width: 480, Height: 270})
-eng.Add(newPlayer(), debug.New())
+eng.Add(newWorld(cam, rd), rd, debug.New())
 if err := eng.Run(); err != nil {
 	log.Fatal(err)
 }
 ```
+
+Dependencies are wired by hand and passed as constructor arguments; the engine
+registers modules, it does not own them.
 
 ## Quick start
 
 ```bash
 make run     # launches examples/topdown
 make test    # unit tests + the layering architecture test
+make race    # same, with the race detector
+make shot    # renders one frame to dist/frame.png and exits
 make check   # format, vet, test
 make lint    # needs golangci-lint installed
 ```
 
-`WASD` / arrows move the square, `F1` toggles the debug panel, `Esc` quits.
+`WASD` / arrows move the fox, `F1` toggles the frame panel, `F2` toggles the
+wireframe layer, `Esc` quits. Walk into a wall to feel the shake.
 
 ## What works today
 
@@ -39,12 +53,16 @@ make lint    # needs golangci-lint installed
 | 480x270 logical canvas, integer scaling, letterboxing | done |
 | Typed event bus, delivered once per frame | done |
 | Per-frame timing stats + debug overlay | done |
-| Layering rules (core is a leaf, subsystems independent) | enforced by `go test` and depguard |
-| ECS, rendering, physics, assets, UI, audio | phase 2 onward |
+| Sprite renderer: layer + depth (`y`) sorting, culling, pivots, rotation, tint | done ([ADR-0002](docs/adr/0002-immediate-mode-draw-queue.md)) |
+| Camera: zoom, level bounds, smooth follow, screen shake, pick/unproject | done |
+| Chinese/Japanese/Korean text with cached glyphs (Fusion Pixel 12px) | done |
+| Debug wireframe layer (boxes, lines, crosses) | done, `F2` |
+| ECS, physics, assets, UI, audio | phase 3 onward |
 
 ## Design in one screen
 
-- **ECS** via [donburi](https://github.com/yohamta/donburi) — arrives in phase 2
+- **ECS** via [donburi](https://github.com/yohamta/donburi) — arrives in phase 3,
+  with input and physics; the renderer does not wait for it (ADR-0002)
 - **Three-phase loop**: `Update` / `FixedUpdate` (fixed 60 Hz) / `Render` (with alpha interpolation), see [ADR-0001](docs/adr/0001-three-phase-loop.md)
 - **Modular**: every subsystem implements `Init` / `Update` / `FixedUpdate` / `Draw` as needed and registers itself
 - **Layered dependencies**, enforced twice: `internal/archtest` (`go test`) and `.golangci.yml` (depguard)
@@ -57,7 +75,7 @@ make lint    # needs golangci-lint installed
 | --- | --- |
 | [PLAN.md](PLAN.md) | Roadmap, architecture, milestones, dependency list |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Every locked-in decision and why |
-| [docs/adr/](docs/adr/) | Architecture decision records |
+| [docs/adr/](docs/adr/) | Architecture decision records: [three-phase loop](docs/adr/0001-three-phase-loop.md), [draw queue](docs/adr/0002-immediate-mode-draw-queue.md) |
 
 ## Requirements
 
