@@ -30,6 +30,7 @@ var (
 	parity  = flag.Bool("parity", true, "also compare against a windowed capture (needs a display)")
 	keep    = flag.Bool("keep", false, "keep the temporary capture directories")
 	verbose = flag.Bool("v", false, "print every reply")
+	only    = flag.String("only", "", "run only the checks whose name contains this text")
 )
 
 var failures int
@@ -41,29 +42,30 @@ func main() {
 		os.Exit(1)
 	}
 
-	checkProtocol()
-	checkDeterminism()
-	checkReset()
-	checkInput()
-	checkSprites()
-	checkHierarchy()
-	checkPick()
-	checkShot()
-	checkDiff()
-	checkFrameFiles()
-	checkErrorsAreNotFatal()
-	checkResetRepeated()
-	checkCleanExit()
-	checkUI()
-	checkChat()
-	checkWindows()
-	checkDiorama()
-	checkOverlay()
-	checkAnim()
-	checkLights()
-	checkStory()
-	checkEdit()
-	checkInspect()
+	run("protocol", checkProtocol)
+	run("determinism", checkDeterminism)
+	run("reset", checkReset)
+	run("input", checkInput)
+	run("sprites", checkSprites)
+	run("hierarchy", checkHierarchy)
+	run("pick", checkPick)
+	run("shot", checkShot)
+	run("diff", checkDiff)
+	run("frameFiles", checkFrameFiles)
+	run("errorsAreNotFatal", checkErrorsAreNotFatal)
+	run("resetRepeated", checkResetRepeated)
+	run("cleanExit", checkCleanExit)
+	run("uI", checkUI)
+	run("chat", checkChat)
+	run("windows", checkWindows)
+	run("diorama", checkDiorama)
+	run("overlay", checkOverlay)
+	run("anim", checkAnim)
+	run("lights", checkLights)
+	run("lua", checkLua)
+	run("story", checkStory)
+	run("edit", checkEdit)
+	run("inspect", checkInspect)
 	if *parity {
 		checkParity("platformer", 200,
 			map[string]string{"FOX_AUTO": "run"},
@@ -96,6 +98,16 @@ func main() {
 		os.Exit(failures)
 	}
 	fmt.Printf("\nall checks passed\n")
+}
+
+// run calls a check unless -only was given and does not match it. A named list
+// rather than a bare call: "run just the lua check" is the difference between a
+// two-second question and a two-minute one.
+func run(name string, fn func()) {
+	if *only != "" && !strings.Contains(name, *only) {
+		return
+	}
+	fn()
 }
 
 // ---------------------------------------------------------------------------

@@ -104,6 +104,12 @@ type sceneDump struct {
 		// UINodes is the pause menu as widgets, absolute rects included: an agent
 		// that wants to press "设置" aims at a rect instead of guessing pixels.
 		UINodes []demohost.UINode `json:"uiNodes"`
+		// The script layer: how many modules loaded, how many times they were
+		// called, and how many times they asked the game to do something. Zero
+		// when WorldOptions.Lua is off, which is the default.
+		Scripts     int `json:"scripts"`
+		ScriptCalls int `json:"scriptCalls"`
+		ScriptEmits int `json:"scriptEmits"`
 	} `json:"world"`
 	Sprites []render.SpriteInfo `json:"sprites"`
 	// Debug is the F3 panel, line for line. A headless run can ask for it and read
@@ -155,6 +161,9 @@ func sceneDumpOf(frame int, ctx *engine.Ctx, rd *render.Renderer, cam *camera.Ca
 	d.World.HitstopMs = world.hitstop.Left() * 1000
 	d.World.Deaths = world.deaths
 	d.World.Audio = audioLine(world)
+	d.World.Scripts = world.scriptModules
+	d.World.ScriptCalls = world.scriptCalls
+	d.World.ScriptEmits = world.scriptEmits
 	if menu != nil {
 		d.World.UI = menu.menuLine()
 		d.World.UINodes = demohost.UITree(menu.Scene())

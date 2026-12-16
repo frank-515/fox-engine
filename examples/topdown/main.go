@@ -35,6 +35,8 @@ func main() {
 	pakPath := flag.String("pak", demohost.EnvString("FOX_PAK", ""), "read assets from this .pak instead of a directory")
 	noReload := flag.Bool("no-hot", demohost.EnvBool("FOX_NO_HOT", false), "disable the asset hot reload")
 	hotMode := flag.String("hot", demohost.EnvString("FOX_HOT", "watch"), "hot reload strategy: watch (fsnotify) or poll (mtime)")
+	modulesDir := flag.String("modules", demohost.EnvString("FOX_MODULES", game.ModulesDir), "directory of Lua modules")
+	useLua := flag.Bool("lua", demohost.EnvBool("FOX_LUA", false), "run the Lua modules in -modules")
 	flag.Parse()
 
 	w, err := game.NewWorld(game.WorldOptions{
@@ -58,6 +60,10 @@ func main() {
 		// fill in the corner, multiplied over the world. Off by default so the
 		// topdown baseline still measures the pre-R6 picture (D-376).
 		Lights: demohost.EnvBool("FOX_LIGHTS", false),
+		// Off by default: a module can spawn crates, so leaving scripts on would
+		// change the picture every existing baseline was measured on.
+		Lua:        *useLua,
+		ModulesDir: *modulesDir,
 		// FOX_DET=1 makes a captured frame reproducible; it is off by default
 		// because a hitstop capture is more useful when it follows real time.
 		Deterministic: cap.Deterministic(),

@@ -11,7 +11,9 @@ require (
 	github.com/lafriks/go-tiled v0.15.0
 	github.com/oliverbestmann/box2d-go v0.1.1
 	github.com/yohamta/donburi v1.15.8
+	github.com/yuin/gopher-lua v1.1.2
 	golang.org/x/image v0.45.0
+	golang.org/x/text v0.41.0
 )
 
 require (
@@ -23,5 +25,4 @@ require (
 	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef // indirect
 	golang.org/x/sync v0.22.0 // indirect
 	golang.org/x/sys v0.47.0 // indirect
-	golang.org/x/text v0.41.0 // indirect
 )

@@ -4,6 +4,42 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第三十期：**从"能跑"到"敢给别人"**。六轮打磨（R1–R6：假闭环收口、本地化、音频总线、
+动画状态机、着色器多 pass、2D 光照）之后是第七轮 **R7：Lua 模块**——模块隔离 + 指令级预算 +
+失败隔离，并把自研的 `pkg/vm` 退役。详见 `docs/DECISIONS.md` 四十三、`docs/ACCEPTANCE.md` ㊵。
+
+### Added
+- `pkg/lua`（新包）：一套 `gopher-lua` 状态，**每模块一张独立环境表**；`module.json` 的 `api`
+  白名单在**创建时**决定 `fox` 里有哪些函数（没声明的根本不存在）；`os`/`io`/`package`/`require`/
+  `debug`/`dofile`/`load`/`loadfile`/`collectgarbage` 一律不注册，`print` 接宿主日志。
+- `pkg/lua`：**指令级预算**（默认 10 万条）——用一个"数 `Done()` 调用"的 `context.Context` 实现，
+  因为 gopher-lua 的 VM 每条指令问一次上下文；同一脚本在快机慢机上停在同一条指令。
+  `pcall` + Go `recover`，超预算/报错只停用该模块；`CallStackSize=128` 兜住无限递归。
+- `pkg/lua`：`LoadDir`/`Reload`/`Update`/`EachSecond`/`Infos`/`Lines`；语法错误的 reload 保留旧
+  `update`，注入的 `state` 表跨 reload 存活；`BenchmarkRunaway` 实测一条指令 6.6ns。
+- `examples/topdown/modules/{demo,beat}`：两个真模块（每 3 秒 `fox.emit("crate", x, y)`；每秒 tick
+  一次），`-lua` / `FOX_LUA=1` 打开，`WorldOptions.ModulesDir` 可换目录。
+- 场景文档新增 `world.scripts` / `scriptCalls` / `scriptEmits`；F3 面板新增 `lua` 一栏。
+- `internal/headlesscheck`：`checkLua` 五条断言（默认关、两个模块、每帧被调、emit 落地、世界照常跑）。
+- `internal/headlesscheck`：`-only <substr>` 只跑匹配的检查（一条问题两秒回答，不再整轮两分钟）。
+
+### Changed
+- `pkg/lua` 的白名单是**闭集**：加一个宿主能力要同时改 `hostAPIs` 与 `foxTable`。
+- `go.mod`：新增 `github.com/yuin/gopher-lua v1.1.2`（纯 Go，`CGO_ENABLED=0` 可用）。
+
+### Removed
+- **`pkg/vm`（1873 行、26 条指令的自研字节码 VM）删除**：零 demo 引用，与 `pkg/lua` 是重复实现。
+  `docs/ACCEPTANCE.md` ㉚ 标为历史，`docs/DECISIONS.md` 三十 同理。
+
+### Fixed
+- **`LState.SetMx` 被当成"递归深度"用了**：它是内存上限（MB），超了从看门狗 goroutine 打印
+  `out of memory` 并 `os.Exit(3)`——实测任何带 Lua 的游戏只要进程过 120MB 就被库自己杀掉，
+  stdout 上的裸文本还冲坏了 JSON 协议。改成 `glua.Options.CallStackSize`（D-381）。
+- `luaModule.Update` 一开始写成了 `Update(*engine.Ctx) error`：接口是 `Update(*Ctx)`，
+  签名不对**照样编译**，只是永远不被调用（现场表现：模块加载了、`calls` 恒为 0）。改回无返回值。
+
+## [Unreleased]
+
 第二十九期：**能走完的界面**。三件事一起补：设置页（改一项就生效就落盘 + F11 全屏）、
 键盘/手柄导航（Tab 环、Shift+Tab、Esc 三层返回、手柄十键映射、只给键盘画焦点环）、
 文本框（光标/选区/Home/End/Delete/Cmd+A/C/V/X，按 rune 计）。顺手修了窗口标题被切一半。

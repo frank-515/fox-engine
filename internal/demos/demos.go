@@ -105,6 +105,10 @@ var registry = []Demo{
 				// names, same defaults, one source of truth (D-376).
 				Vision: demohost.EnvBool("FOX_VISION", false),
 				Lights: demohost.EnvBool("FOX_LIGHTS", false),
+				// Same reason as the two above: a switch the window build has and
+				// the host does not is a switch a tool cannot reach (D-380).
+				Lua:        demohost.EnvBool("FOX_LUA", false),
+				ModulesDir: demohost.EnvString("FOX_MODULES", topdown.ModulesDir),
 			})
 			if err != nil {
 				return nil, err

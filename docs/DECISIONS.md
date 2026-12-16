@@ -677,3 +677,19 @@ R1 把设置里的音量接到了 `SetMaster`，那是**一个**旋钮。可玩�
 | --- | --- | --- | --- |
 | D-379 | **凡是没有人看的运行，都在发起点把 `FOX_NO_AUDIO=1` 塞进子进程环境**：`internal/captureall`（`make visreg` / 全部 shot）、`internal/headlesscheck` 的 parity 那一条、`make playtest` | `FOX_NO_AUDIO` 从 P18 就在（`examples/topdown/main.go:47`），但只有"人手跑 demo"这条路会想起它。`make visreg` 会**真的把俯视示例开窗口跑 23 遍**，每一次都放循环音乐——开发者一按回车，屋里就开始响，而且听不出是哪一步。三个发起点各写一次，比"每条 shot 的 Env 列表里记得加"可靠：开关在**发起点**，不在**每一行** | 三处重复的字符串常量，没有一处统一；将来第四个"无人运行"的入口要自己想起来加（本轮就没有自动检查能抓住漏加） |
 | D-379 | 顺带一条实证：静音**不改变画面**。改成静音后单张 topdown 抓帧与既有基线 `cmp` 逐字节相同 | 这条要证明，否则"给门禁静音"看起来像在给基线放水 | 只证明了 topdown 一张；另外四个 demo 根本没有音频设备 |
+
+---
+
+## 四十三、R7：Lua 模块，与自研 VM 的退役
+
+一句话：**隔离不是"检查脚本有没有做坏事"，而是"那件事在它的环境里不存在"。**
+
+| # | 决定 | 为什么 | 代价 |
+| --- | --- | --- | --- |
+| D-380 | 脚本层用 **`github.com/yuin/gopher-lua`**（纯 Go、`CGO_ENABLED=0` 可编、无 cgo 依赖），不用 cgo 的 Lua、也不用自己写 VM | `pkg/vm` 是 1873 行、26 条指令、零 demo 引用的自研字节码 VM：语法是一个子集，没有表、没有闭包、没有字符串库，一次玩法改动要同时改 VM 和游戏。gopher-lua 是纯 Go，`-race` 和交叉编译都还成立，语言本身是 Lua 5.1 | 多一个第三方依赖（MIT），包体积 +约 1MB；Lua 5.1 语义（整数是 float）要写进文档 |
+| D-381 | **`LState.SetMx` 绝不调用**。它是"内存上限（MB）"，超了会从看门狗 goroutine 里打印 `out of memory` 并 `os.Exit(3)` | 我最初把它当成"递归深度"设成 120，结果任何带 Lua 的游戏只要进程占过 120MB 就会被 **gopher-lua 自己杀掉**（实测：无头 topdown 一开 `FOX_LUA` 就退出码 3，stdout 里一行裸文本 `out of memory`，把 JSON 协议都冲坏了）。真正的递归保护是 `glua.Options.CallStackSize`（默认 256，超了走 `RaiseError("stack overflow")`，可被 `pcall` 接住），本包设为 128 | 没有"脚本内存上限"这层保护：一个模块能吃掉多少堆由引擎管不了，只能靠指令预算和栈深堵住最常见的两种 |
+| D-382 | 指令预算用**自定义 `context.Context`** 实现：`Done()` 被调用 N 次后关闭通道，`Err()` 返回 `budgetError(N)` | gopher-lua 没有 debug hook（v1.1.2 源码里没有 `SetHook`/`debug.sethook`），但有 `<-(*LState).ctx.Done()` 的**逐指令**检查（`vm.go:56`）。所以"数 Done() 的调用次数"就是指令计数器，而且是**确定性**的：同一脚本在 M4 和任何机器上停在第 N 条指令，而不是"慢机器先超时"。墙钟预算会让 lockstep 对局在慢机器上先被停用模块 → desync | 依赖 gopher-lua 的实现细节（"每条指令问一次 Done"），升级库要重测；预算单位是"指令"不是"时间"，作者看到 `over budget (100000 instructions)` 得自己换算 |
+| D-383 | 白名单在**创建**时生效：`module.json` 的 `api` 决定 `fox` 表里建哪些函数；`os`/`io`/`package`/`require`/`debug`/`dofile`/`load`/`loadfile`/`collectgarbage` 一律不注册；`print` 改接到宿主日志 | "创建后检查"意味着函数存在、只是被拦——两条路径都要维护，且总有绕过（`getmetatable`、字符串元表、`loadstring` 拼名字）。不存在就没有绕过的可能，也让报错发生在**加载时**（"api `playMusic` does not exist (known: …)"）而不是运行到那一行才炸 | 加一个宿主能力要改 `pkg/lua/api.go` 的 `hostAPIs` 与 `foxTable` 两处，不能从游戏侧临时塞一个函数进去 |
+| D-384 | **`pkg/vm` 删除**（连同 17 个测试、`docs` 里㉚那一节改为"已退役"） | 两套脚本实现 = 两套语法、两套错误、两套预算，而其中一套在用、一套没人用。留着的成本不是磁盘，是"下次写功能时该往哪边加"的每一次犹豫 | 删掉的东西不能原地复活；旧文档里的 `go test ./pkg/vm` 命令不再有效，在 DECISIONS/ACCEPTANCE 里写明 |
+| D-385 | 模块的 **`state` 表跨 reload 存活**，但普通全局量不跨 | reload 会重建整个环境（新 chunk、新 env），`state` 是宿主在每次 build 前创好再注入的那一张表。这样"热重载一个脚本"不会把它的计时器、计数清零，也不需要引擎替脚本序列化任何东西 | 脚本作者必须知道：想活下来的值放 `state`，放 `local` 里就是"重新开始"；`state` 里塞函数会在 reload 后指向旧环境（文档里写清，不检测） |
+| D-386 | 画面开关一律默认关，`FOX_LUA` 与 `-lua` 同名 | 和 D-368 / D-376 同一条纪律：一个模块能 spawn 箱子，就等于能改画面，默认开着会让 23 张基线全部重拍。无头侧同一个 env 由 `internal/demos` 转发，避免 D-378 那种"窗口有、宿主没有"的假开关 | 想要脚本得显式开；demo 的第一眼画面里没有脚本的痕迹 |

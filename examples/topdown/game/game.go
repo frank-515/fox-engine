@@ -266,16 +266,21 @@ type game struct {
 	// they all batch together with nothing else.
 	white *ebiten.Image
 
-	facing      core.Vec2 // last non-zero movement direction, for shooting
-	alpha       float64   // render interpolation factor, set in Update
-	lastHit     string
-	cratesN     int     // live crates, kept as a counter so the HUD needs no walk
-	wallHits    int     // player-vs-wall contacts
-	broken      int     // crates whose hp reached zero
-	damageDealt float64 // total damage dealt, so "hp 2 means two hits" is measurable
-	bulletsN    int
-	contacts    int // pairs reported by the last physics step
-	seeded      bool
+	facing  core.Vec2 // last non-zero movement direction, for shooting
+	alpha   float64   // render interpolation factor, set in Update
+	lastHit string
+	cratesN int // live crates, kept as a counter so the HUD needs no walk
+	// What the Lua runtime is doing, mirrored here so the scene document can
+	// include it without the dumper having to know about the script module.
+	scriptModules int
+	scriptCalls   int
+	scriptEmits   int
+	wallHits      int     // player-vs-wall contacts
+	broken        int     // crates whose hp reached zero
+	damageDealt   float64 // total damage dealt, so "hp 2 means two hits" is measurable
+	bulletsN      int
+	contacts      int // pairs reported by the last physics step
+	seeded        bool
 
 	// auto drives the fox without a hand on the keyboard when FOX_AUTO is set.
 	// Headless captures need motion, and a scripted driver is one line of truth

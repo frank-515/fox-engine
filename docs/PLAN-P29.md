@@ -161,7 +161,24 @@ R1 是其它三条的地基（设置真的被消费、Esc 不再直接退、暂�
 
 ---
 
+## R7 Lua 模块（模块隔离）— 已完成
+
+需求：内容仍用 Go 代码（你拍板"这个没事"），但**模块之间必须有隔离**，并且**用成熟的 Lua 实现**，不自己造 VM。
+
+| 项 | 做法 | 状态 |
+| --- | --- | --- |
+| R7-1 | `pkg/lua`：一套 `gopher-lua` 状态，**每个模块一张独立环境表**（`setfenv`），`os`/`io`/`package`/`require`/`debug`/`dofile`/`load`/`loadfile`/`collectgarbage` 一律不注册 | 完成 |
+| R7-2 | 权限是**创建**而不是**检查**：`module.json` 的 `api` 列表决定 `fox` 表里有哪些函数，没声明的函数在模块里根本不存在；未知 api 名直接拒绝加载 | 完成 |
+| R7-3 | 预算按**指令数**（默认 10 万，实测 6.6ns/指令）。gopher-lua 没有 debug hook，但 VM 每条指令问一次 `ctx.Done()`，所以一个"数到 N 就关通道"的 Context 就是指令计数器 → 同一脚本在慢机器和快机器上停在**同一条指令** | 完成 |
+| R7-4 | 失败隔离：`pcall` + Go 侧 `recover`；出错只停用该模块（保留行、写明原因），F3 面板 `lua` 一栏可见；语法错误的 reload **保留旧函数**（和坏 FSM 同一条规矩） | 完成 |
+| R7-5 | demo 接线：topdown 加 `-lua` / `FOX_LUA`，`examples/topdown/modules/{demo,beat}` 两个真模块（每 3 秒 emit 一个箱子；每秒 tick 一次），emit 落地到 `spawnCrate`/`spawnMoss` | 完成 |
+| R7-6 | 可观测：场景文档新增 `world.scripts` / `scriptCalls` / `scriptEmits`，无头侧 5 条断言 | 完成 |
+| R7-7 | **`pkg/vm` 退役**（1873 行自研字节码 VM，零 demo 引用）。两套脚本实现里只能活一套 | 完成 |
+
 ## 明确不做（这一期）
+
+- **不把玩法数据化**：关卡、实体、参数仍写在 Go 里；Lua 是**行为层**，不是内容格式。
+- **不做脚本热重载的 UI**：`Reload` 有 API、mtime 轮询也有，但没有"按一下重载"的键——先有人用再说。
 
 | 不做 | 原因 |
 | --- | --- |

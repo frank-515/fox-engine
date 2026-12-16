@@ -43,7 +43,8 @@
 | UI 皮肤 | `Theme` token（16 色 + 6 度量）、三套预设（dark/light/ember）、运行时换肤 |
 | UI 数据量 | **变高列表**（换行行高不一，滚动按像素，1000 行只遍历可见的 ≤12 行）、**虚拟网格**（216 格背包不是 216 个节点）、**单行输入框**（打字/退格/MaxLen/Hint）；布局助手 `Place`/`VBox`/`HBox`/`Theme.Inset`（九宫锚点，不写死坐标） |
 | **3D** | `pkg/gfx3d`：**CPU 光栅 + z-buffer**（逐像素深度、透视正确属性插值、逐像素光照），不再排序、不再细分；`Texture` 是 CPU 位图（测试与无头可读）；不透明/`BlendAlpha`/`BlendAdd` 三种混合，先不透明后由远及近两趟；**点光源**（位置 + 半径 + 颜色 + 强度，平滑衰减到零，不投影）；**阴影**（256² 光空间深度图、按场景包围盒自适应、slope-scaled bias + 3×3 PCF）；**法线贴图**（逐顶点切线 + TBN 扰动，`NormalStrength` 0 表示 1）；**后处理**（暗角/泛光/对比度/饱和度/有序抖动，纯函数、逐帧确定性）；**glTF 2.0**（`.gltf`/`.glb`，节点层级烘进顶点、baseColor 线性→sRGB、`KHR_materials_unlit`、`alphaMode`，不取骨骼/动画/相机/灯光）＋ OBJ ＋ billboard；同一渲染器能画满屏，也能画进 UI 里 110×94 的转台，未覆盖像素保持全透明 |
-| **脚本 VM** | `pkg/vm`：自研字节码 VM（26 条指令、闭集），源码 → 字节码（`let` / 赋值 / `if`·`else if` / `while` / `yield` / `return` / 宿主调用），逐帧**燃料**上限（默认 2 万条）、栈上限 64、`Disasm` 反汇编、`Trace` 逐指令钩子、错误带源码行；脚本只能碰宿主给的全局量与宿主函数，无表/闭包/文件/时钟 |
+| **Lua 模块** | `pkg/lua`（`gopher-lua` 5.1）：每模块一张独立环境表、`module.json` 白名单在**创建时**生效（没声明的宿主函数在脚本里不存在）、`os`/`io`/`require`/`debug`/`load` 一律不注册、**指令级预算**（默认 10 万条，实测 6.6ns/条，超了只停该模块且停在同一条指令）、`pcall` + Go `recover`、语法错误的 reload 保留旧函数、`state` 表跨 reload 存活；F3 有 `lua` 一栏，场景文档有 `world.scripts/scriptCalls/scriptEmits` |  <!-- 旧行注释：P25 的自研 VM 已退役（D-384） -->
+| ~~脚本 VM（已退役）~~ | ~~`pkg/vm`：自研字节码 VM（26 条指令、闭集），源码 → 字节码（`let` / 赋值 / `if`·`else if` / `while` / `yield` / `return` / 宿主调用），逐帧**燃料**上限（默认 2 万条）、栈上限 64、`Disasm` 反汇编、`Trace` 逐指令钩子、错误带源码行；脚本只能碰宿主给的全局量与宿主函数，无表/闭包/文件/时钟 |
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
 | 网络 | `pkg/lockstep`：**命令型 lockstep**（每 tick 每玩家 4 字节，不传状态）、输入延迟 + 预测 + 回滚重演、周期性交换校验和并报 tick + 双方哈希；传输层两实现（`InProc` 可注入延迟/丢包用于无时钟测试，`TCP` 走真 socket，读写各一个 goroutine、队列满报 `ErrBacklog` 而不是阻塞）；单线程 poll 驱动，无 goroutine（除 TCP 的读写泵）、无锁 |
 | AI 开发桥 | MCP over stdio，50 个工具 / 11 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** + **浮层文本 dump**；可托管的 demo 名单直接查注册表 |
@@ -61,8 +62,8 @@
 
 ## 二、代码地图
 
-**71 个包**（40 个 `pkg` + 15 个 `internal` + 5 个 `cmd` + 11 个示例包），约 72.4k 行 Go（含测试），
-**842 个测试函数 + 10 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
+**71 个包**（40 个 `pkg` + 15 个 `internal` + 5 个 `cmd` + 11 个示例包），约 72.0k 行 Go（含测试），
+**840 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -209,7 +210,7 @@
 
 ### 候选 C｜示例用上脚本 VM 与触发器（3–4 天）
 
-`pkg/vm`、`pkg/script`、`pkg/trigger`、`pkg/dialogue` 都有测试，但五个 demo 一行都没用过。
+`pkg/script`、`pkg/trigger`、`pkg/dialogue` 都有测试，但几个 demo 一行都没用过。脚本层已经改走 `pkg/lua`（自研 `pkg/vm` 已退役，D-384）。
 价值：证明"内容走数据"这条路真的能跑；风险：容易变成写关卡，而不是打磨引擎。
 
 推荐顺序：**B（一小时级，直接补闭环）→ A（输入手感）→ C（内容管线）**。

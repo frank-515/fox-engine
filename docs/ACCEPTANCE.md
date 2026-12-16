@@ -1234,7 +1234,10 @@ make check                                # fmt/vet/arch/test/doccheck/democheck
 | 贴了法线贴图毫无变化 | 测试里把光方向写在了墙面所在的平面内（`n·l = 0`），只剩环境光 | 光要有朝向相机的分量；测试改成"两个反向倾斜里必有一亮一暗" |
 
 
-## ㉚ P25：脚本 VM（`pkg/vm`）
+## ㉚ P25：脚本 VM（`pkg/vm`）——**已退役，见 ㊵**
+
+> 这一节保留为历史：`pkg/vm` 在 R7 被删除（D-384），`go test ./pkg/vm` 不再有效。
+> 现在脚本走 `pkg/lua`，验收在 ㊵。
 
 ### 它保证什么
 
@@ -1804,4 +1807,53 @@ go run ./examples/diorama -lit                          # 雕像被一盏主灯�
 # 单独重拍一张基线
 go run ./internal/captureall -out dist/capture-visreg -only topdown-lights -quiet
 cp dist/capture-visreg/topdown-lights/frame.png docs/img/baselines/topdown-lights.png
+```
+
+---
+
+## ㊵ R7：Lua 模块（隔离、预算、失败不拖死游戏）
+
+### 它保证什么
+
+- **模块之间看不见彼此**：A 的全局量、`_G`、甚至被 A 改坏的 `string.format`，B 都看不到也用不到（`TestModulesCannotSeeEachOther`）。
+- **脚本碰不到文件、进程、模块加载**：`os`/`io`/`package`/`require`/`debug`/`dofile`/`load`/`loadfile`/`collectgarbage` 在它的环境里**不存在**（`TestSandboxHasNoEscapeHatches`）。
+- **权限是创建出来的**：`module.json` 写 `api: ["log"]`，那 `fox.warn`、`fox.emit` 就是 `nil`；写一个不存在的 api 名，模块在加载时就被拒绝并说明"known: …"（`TestAPIWhitelistIsEnforced`、`TestUnknownAPIIsRefused`）。
+- **死循环只杀它自己**：预算 10 万条指令（实测 6.6ns/指令），超了模块被停用、错误写进面板，帧继续走；同一个脚本**每次都停在同一处**（`TestBudgetIsDeterministic` 连跑 3 次比对 `state.n`）。
+- **递归不会炸进程**：无限递归变成 `stack overflow` 错误并被停用（`TestDeepRecursionIsAnErrorNotACrash`）。
+- **坏文件不夺走好行为**：语法错误的 `Reload` 保留旧的 `update`，`state` 表原样留着（`TestReloadKeepsWorkingCodeOnSyntaxError`）。
+- **demo 里真的有脚本在跑**：无头侧 5 条断言（模块数 = 2、每帧被调、`emit` 落地、默认关闭、世界照常跑）。
+
+### 它不保证什么
+
+- **不是内容格式**：关卡、实体、数值仍写在 Go 里（你拍板"这个没事"）。Lua 只决定行为。
+- **没有脚本内存上限**：`SetMx` 是个 `os.Exit(3)` 的陷阱（D-381），不调用。堆由引擎的预算和栈深间接兜住。
+- **没有沙箱逃逸的数学保证**：白名单 + 不注册危险库 + 独立环境是工程手段，不是形式化证明；Lua 5.1 的 `getmetatable`/字符串元表仍在环境里。
+- **没有按需编译的缓存**：每次 `Reload` 重新 `Load` 一遍源码（模块只有几 KB）。
+
+### 怎么复跑
+
+```sh
+cd /Users/frank515/Desktop/fox-engine
+export CGO_ENABLED=0
+
+go test ./pkg/lua -count=1 -v                 # 13 条：沙箱 / 隔离 / 白名单 / 预算 / reload
+go test ./pkg/lua -run XXX -bench Runaway -benchtime 2000x   # 一条指令多少钱（预算怎么定的）
+
+make headless-build && go run ./internal/headlesscheck -only lua
+#   ok  lua: off by default, so a baseline sees no scripts
+#   ok  lua: the demo's two modules load
+#   ok  lua: modules are called every frame
+#   ok  lua: fox.emit reaches the game
+#   ok  lua: the world keeps running with scripts on
+
+# 真人路径：默认关，所以显式开
+FOX_LUA=1 FOX_AUTO=run go run ./examples/topdown    # 每 3 秒从脚本里冒出一个箱子；F3 的 lua 一栏有 calls/ms
+```
+
+面板长这样（F3 → `lua`）：
+
+```
+modules 2  stack 0
+beat     second ok    calls 10      0.01ms  api log
+demo     frame  ok    calls 602     0.02ms  api emit,rand,log
 ```

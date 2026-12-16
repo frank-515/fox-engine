@@ -21,6 +21,7 @@ import (
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/headless"
 	"github.com/frank-515/fox-engine/pkg/input"
+	"github.com/frank-515/fox-engine/pkg/lua"
 	"github.com/frank-515/fox-engine/pkg/pak"
 	"github.com/frank-515/fox-engine/pkg/render"
 	"github.com/frank-515/fox-engine/pkg/ui"
@@ -30,6 +31,9 @@ import (
 
 // AssetsDir is where the manifest lives in a source checkout.
 const AssetsDir = "examples/topdown/assets"
+
+// ModulesDir is where the Lua modules live in a source checkout.
+const ModulesDir = "examples/topdown/modules"
 
 // viewW and viewH are the logical canvas: 480x270 scales to 1440x810 at 3x and
 // to 1920x1080 at 4x with no fractional pixels.
@@ -72,6 +76,12 @@ type WorldOptions struct {
 	// Lights multiplies the world by a 2D light map with a lamp on the fox. Off
 	// by default for the same reason (D-376).
 	Lights bool
+	// Lua loads the Lua modules in ModulesDir and lets them talk to the game
+	// through the emit table. Off by default so a baseline capture keeps
+	// measuring the picture that has no script-spawned crates in it.
+	Lua bool
+	// ModulesDir is the module root. Empty means ModulesDir above.
+	ModulesDir string
 	// TrackSprites keeps each frame's draw list for tools.
 	TrackSprites bool
 	// Deterministic feeds the clock a fixed delta: frame N is always the same
@@ -98,6 +108,9 @@ type World struct {
 	// the same world and not a simpler one.
 	extra []engine.Module
 
+	// lua is the script runtime, nil when WorldOptions.Lua is off.
+	lua *luaModule
+
 	frames int
 }
 
@@ -109,6 +122,9 @@ func NewWorld(opts WorldOptions) (*World, error) {
 	}
 	if opts.HotMode == "" {
 		opts.HotMode = "watch"
+	}
+	if opts.ModulesDir == "" {
+		opts.ModulesDir = ModulesDir
 	}
 	if opts.PakPath != "" {
 		opts.HotReload = false
@@ -201,6 +217,22 @@ func NewWorld(opts WorldOptions) (*World, error) {
 		}})
 	}
 
+	var lm *luaModule
+	if opts.Lua {
+		m, err := newLuaModule(g, opts.ModulesDir)
+		if err != nil {
+			return nil, err
+		}
+		// Registered after the game so a script that emits during its own Init
+		// still finds the world built; the priority keeps it behind input and the
+		// game in every frame.
+		lm = m
+		eng.Add(lm)
+		if dbg != nil {
+			dbg.AddSection(debug.Section{Title: "lua", Lines: lm.Lines})
+		}
+	}
+
 	if opts.Vision || opts.Lights {
 		p := newPost(g, viewW, viewH, opts.Vision, opts.Lights)
 		g.post = p
@@ -219,7 +251,7 @@ func NewWorld(opts WorldOptions) (*World, error) {
 
 	return &World{
 		opts: opts, eng: eng, cam: cam, rd: rd, in: in, keys: keys,
-		g: g, hud: h, menu: menu, closeSrc: closeSrc,
+		g: g, hud: h, menu: menu, closeSrc: closeSrc, lua: lm,
 	}, nil
 }
 
@@ -232,6 +264,23 @@ func (w *World) Add(modules ...engine.Module) {
 
 // Run starts the window loop. The headless host never calls it.
 func (w *World) Run() error { return w.eng.Run() }
+
+// Scripts is the loaded Lua module list, empty when the runtime is off. The
+// headless check reads it to prove a module loaded and ran.
+func (w *World) Scripts() []lua.Info {
+	if w.lua == nil || w.lua.r == nil {
+		return nil
+	}
+	return w.lua.r.Infos()
+}
+
+// ScriptLines is the F3 "lua" section as text.
+func (w *World) ScriptLines() []string {
+	if w.lua == nil {
+		return []string{"script runtime off"}
+	}
+	return w.lua.Lines()
+}
 
 // Engine exposes the engine for tools that need the clock or the context.
 func (w *World) Engine() *engine.Engine { return w.eng }
@@ -409,6 +458,10 @@ func (w *World) Menu() *menuModule          { return w.menu }
 // in Init, so a world that was built and never stepped still owns a watcher — it
 // has to be closed here rather than left to the module list.
 func (w *World) Close() error {
+	if w.lua != nil {
+		w.lua.close()
+		w.lua = nil
+	}
 	err := w.eng.Close()
 	if w.g != nil {
 		if gErr := w.g.Close(); gErr != nil && err == nil {
