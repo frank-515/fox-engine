@@ -27,14 +27,16 @@ jobs:
           cache: true
 
       # Ebiten needs a few X libraries even to compile, let alone to start a
-      # window. Installing them keeps `go build ./...` and the headless host
-      # working without ever opening a display.
+      # window. Installing them keeps `go build ./...` working; xvfb gives the
+      # headless host a display it can hold a GL context against without
+      # anybody looking at it. Without xvfb Ebiten falls back to fbdev and dies
+      # on /dev/fb0 — that is exactly how the scaffold round trip failed.
       - name: Install Ebiten runtime deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgl1-mesa-dev libxcursor-dev libxi-dev libxinerama-dev \
-            libxrandr-dev libxxf86vm-dev libasound2-dev pkg-config
+            libxrandr-dev libxxf86vm-dev libasound2-dev pkg-config xvfb
 
       - name: gofmt
         run: make fmt-check
@@ -69,7 +71,7 @@ jobs:
           go run ./cmd/fox-new -name smoke
           go build ./...
           printf '{"cmd":"step","frames":10}\n{"cmd":"state"}\n' \
-            | go run ./cmd/fox-headless -game smoke -quiet > /tmp/smoke.jsonl
+            | xvfb-run -a go run ./cmd/fox-headless -game smoke -quiet > /tmp/smoke.jsonl
           grep -q '"ok":true' /tmp/smoke.jsonl
           go run ./cmd/fox-new -name smoke -remove
           git status --porcelain
