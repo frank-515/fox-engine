@@ -1,4 +1,4 @@
-package main
+package game
 
 import (
 	"encoding/json"
@@ -39,8 +39,8 @@ type capture struct {
 	menu  *menuModule
 }
 
-// newCapture returns nil when capturing is not requested.
-func newCapture(rd *render.Renderer, cam *camera.Camera, g *game, menu *menuModule) *capture {
+// NewCapture returns nil when capturing is not requested.
+func NewCapture(rd *render.Renderer, cam *camera.Camera, g *game, menu *menuModule) *capture {
 	dir := os.Getenv("FOX_CAPTURE")
 	if dir == "" {
 		return nil
@@ -203,53 +203,61 @@ type sceneDump struct {
 }
 
 func (c *capture) writeScene(ctx *engine.Ctx) error {
-	var d sceneDump
-	d.Frame = c.frame
-	d.Screen.W, d.Screen.H = ctx.Screen.W, ctx.Screen.H
-	d.Screen.Scale = ctx.Screen.Scale
-
-	d.Camera.Pos = [2]float64{c.cam.Pos.X, c.cam.Pos.Y}
-	d.Camera.Zoom = c.cam.ZoomOrOne()
-	v := c.cam.ViewRect()
-	d.Camera.View = [4]float64{v.X, v.Y, v.W, v.H}
-
-	d.Renderer.Queued, d.Renderer.Drawn, d.Renderer.Culled = c.rd.Queued, c.rd.Drawn, c.rd.Culled
-	d.Stats.FPS = ctx.Frame.FPS
-	d.Stats.FixedMS = ctx.Frame.FixedMS
-	d.Stats.UpdateMS = ctx.Frame.UpdateMS
-	d.Stats.DrawMS = ctx.Frame.DrawMS
-	d.Stats.PresentMS = ctx.Frame.PresentMS
-	d.Stats.Steps = ctx.Frame.Steps
-	d.Clock.Alpha = ctx.Clock.Alpha
-	d.Clock.Elapsed = ctx.Clock.Elapsed
-
-	p := c.world.playerPos()
-	d.World.Player = [2]float64{p.X, p.Y}
-	d.World.Crates = c.world.cratesN
-	d.World.Hits = c.world.wallHits
-	d.World.Entities = c.world.world.Len()
-	d.World.Bodies = c.world.space.Len()
-	d.World.Bullets = c.world.bulletsN
-	d.World.Contacts = c.world.contacts
-	d.World.Destroyed = c.world.broken
-	d.World.Assets = c.world.as.Count()
-	d.World.Reloads = c.world.as.Reloads
-	d.World.Damage = c.world.damageDealt
-	d.World.Particles = c.world.fx.Len()
-	d.World.Numbers = c.world.nums.Len()
-	d.World.HitstopMs = c.world.hitstop.Left() * 1000
-	d.World.Deaths = c.world.deaths
-	d.World.Audio = audioLine(c.world)
-	if c.menu != nil {
-		d.World.UI = c.menu.menuLine()
-	} else {
-		d.World.UI = "none"
-	}
-	d.Sprites = c.rd.Snapshot()
-
+	d := sceneDumpOf(c.frame, ctx, c.rd, c.cam, c.world, c.menu)
 	data, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(c.dir, "scene.json"), data, 0o644)
+}
+
+// sceneDumpOf is the one place a shooter scene document is built. The capture
+// hook writes it to disk and the headless world returns it as the state of a
+// step, so the picture and the numbers describing it always come from the same
+// frame.
+func sceneDumpOf(frame int, ctx *engine.Ctx, rd *render.Renderer, cam *camera.Camera, world *game, menu *menuModule) sceneDump {
+	var d sceneDump
+	d.Frame = frame
+	d.Screen.W, d.Screen.H = ctx.Screen.W, ctx.Screen.H
+	d.Screen.Scale = ctx.Screen.Scale
+
+	d.Camera.Pos = [2]float64{cam.Pos.X, cam.Pos.Y}
+	d.Camera.Zoom = cam.ZoomOrOne()
+	v := cam.ViewRect()
+	d.Camera.View = [4]float64{v.X, v.Y, v.W, v.H}
+
+	d.Renderer.Queued, d.Renderer.Drawn, d.Renderer.Culled = rd.Queued, rd.Drawn, rd.Culled
+	d.Stats.FPS = ctx.Frame.FPS
+	d.Stats.FixedMS = ctx.Frame.FixedMS
+	d.Stats.UpdateMS = ctx.Frame.UpdateMS
+	d.Stats.DrawMS = ctx.Frame.DrawMS
+	d.Stats.PresentMS = ctx.Frame.PresentMS
+	d.Stats.Steps = int(ctx.Frame.Steps)
+	d.Clock.Alpha = ctx.Clock.Alpha
+	d.Clock.Elapsed = ctx.Clock.Elapsed
+
+	p := world.playerPos()
+	d.World.Player = [2]float64{p.X, p.Y}
+	d.World.Crates = world.cratesN
+	d.World.Hits = world.wallHits
+	d.World.Entities = world.world.Len()
+	d.World.Bodies = world.space.Len()
+	d.World.Bullets = world.bulletsN
+	d.World.Contacts = world.contacts
+	d.World.Destroyed = world.broken
+	d.World.Assets = world.as.Count()
+	d.World.Reloads = world.as.Reloads
+	d.World.Damage = world.damageDealt
+	d.World.Particles = world.fx.Len()
+	d.World.Numbers = world.nums.Len()
+	d.World.HitstopMs = world.hitstop.Left() * 1000
+	d.World.Deaths = world.deaths
+	d.World.Audio = audioLine(world)
+	if menu != nil {
+		d.World.UI = menu.menuLine()
+	} else {
+		d.World.UI = "none"
+	}
+	d.Sprites = rd.Snapshot()
+	return d
 }

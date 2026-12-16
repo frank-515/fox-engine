@@ -26,6 +26,7 @@ func (s *Server) providers() []Provider {
 		&gitProvider{s},
 		&docsProvider{s},
 		&demoProvider{s},
+		&headlessProvider{s},
 		&taskProvider{s},
 	}
 }

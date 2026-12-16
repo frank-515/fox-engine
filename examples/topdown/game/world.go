@@ -1,0 +1,388 @@
+package game
+
+// The shooter as a world you can drive by hand: assets from a directory or a pak,
+// ECS entities, physics, particles, HUD, menu — the whole stack, with no window.
+//
+// main() and the headless host both build their world through NewWorld, so what a
+// harness steps is what a player plays.
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"strings"
+
+	"github.com/hajimehoshi/ebiten/v2"
+
+	"github.com/frank515/fox-engine/pkg/assets"
+	"github.com/frank515/fox-engine/pkg/camera"
+	"github.com/frank515/fox-engine/pkg/debug"
+	"github.com/frank515/fox-engine/pkg/debugdraw"
+	"github.com/frank515/fox-engine/pkg/engine"
+	"github.com/frank515/fox-engine/pkg/headless"
+	"github.com/frank515/fox-engine/pkg/input"
+	"github.com/frank515/fox-engine/pkg/pak"
+	"github.com/frank515/fox-engine/pkg/render"
+)
+
+// AssetsDir is where the manifest lives in a source checkout.
+const AssetsDir = "examples/topdown/assets"
+
+// viewW and viewH are the logical canvas: 480x270 scales to 1440x810 at 3x and
+// to 1920x1080 at 4x with no fractional pixels.
+const (
+	viewW = 480
+	viewH = 270
+)
+
+// WorldOptions configures a world. The zero value is a quiet, deterministic
+// shooter with the HUD on and no menu — the shape a test wants.
+type WorldOptions struct {
+	// AssetsDir and PakPath choose the asset source. A pak wins when set.
+	AssetsDir string
+	PakPath   string
+	// HotReload watches the asset directory. A pak is immutable, so passing one
+	// turns this off.
+	HotReload bool
+	// HotMode is "watch" (fsnotify) or "poll" (mtime).
+	HotMode string
+	// NoAudio builds the mixer with a nil backend: every Play is still called and
+	// counted, nothing reaches a speaker.
+	NoAudio bool
+	// Menu opens the pause menu at frame zero, for a screenshot of the UI layer.
+	Menu bool
+	// HUD draws the Chinese readout panel. The zero value of the options means
+	// "no panel": guessing true here would override a caller that asked for a
+	// clean frame, which is exactly what a vision model wants.
+	HUD bool
+	// Debug adds the developer overlay (frame timings, which vary per run).
+	Debug bool
+	// Auto is "", "walk" or "run": the demo's own pilot.
+	Auto string
+	// TrackSprites keeps each frame's draw list for tools.
+	TrackSprites bool
+	// Deterministic feeds the clock a fixed delta: frame N is always the same
+	// picture. A headless host always sets it.
+	Deterministic bool
+}
+
+// World is one running shooter, stepped by hand.
+type World struct {
+	opts WorldOptions
+
+	eng  *engine.Engine
+	cam  *camera.Camera
+	rd   *render.Renderer
+	in   *input.Map
+	keys *input.Scripted
+	g    *game
+	hud  *hud
+	menu *menuModule
+	// closeSrc releases the asset source (a pak holds a file handle).
+	closeSrc func()
+
+	// extra are modules a caller added (the capture hook). Kept so Reset rebuilds
+	// the same world and not a simpler one.
+	extra []engine.Module
+
+	frames int
+}
+
+// NewWorld builds the shooter the way main does, minus the window. It does not
+// start a loop: call Step.
+func NewWorld(opts WorldOptions) (*World, error) {
+	if opts.AssetsDir == "" {
+		opts.AssetsDir = AssetsDir
+	}
+	if opts.HotMode == "" {
+		opts.HotMode = "watch"
+	}
+	if opts.PakPath != "" {
+		opts.HotReload = false
+	}
+
+	src, closeSrc, err := openSource(opts.AssetsDir, opts.PakPath)
+	if err != nil {
+		return nil, fmt.Errorf("assets: %w", err)
+	}
+
+	loader, err := assets.New(src, ebitenBackend{})
+	if err != nil {
+		closeSrc()
+		return nil, fmt.Errorf("assets: %w", err)
+	}
+	// One scene for the whole demo. A bigger game would load per level and
+	// release the previous one; the loader refcounts, so both can overlap.
+	if err := loader.LoadScene("level"); err != nil {
+		closeSrc()
+		return nil, fmt.Errorf("assets: %w", err)
+	}
+
+	cam := camera.New(viewW, viewH)
+	rd := render.New(cam)
+	dd := debugdraw.New(cam)
+
+	keys := input.NewScripted()
+	in := input.NewWithSource(keys)
+	bindAll(in)
+
+	g := newGame(cam, rd, dd, in, loader)
+	g.auto, g.autoFire = autoMode(opts.Auto)
+	g.noAudio = opts.NoAudio
+	g.hotReload = opts.HotReload && opts.PakPath == ""
+	g.hotMode = strings.ToLower(opts.HotMode)
+	g.startWatching()
+
+	rd.TrackLastFrame = opts.TrackSprites
+
+	h := newHUD(cam, rd, g, loader, opts.HUD)
+	menu := newMenuModule(g, h, opts.Menu)
+
+	eng := engine.New(engine.Config{
+		Title:         "Fox Engine - topdown (headless)",
+		Width:         viewW,
+		Height:        viewH,
+		WindowScale:   3,
+		Deterministic: opts.Deterministic,
+	})
+	eng.Add(
+		&inputModule{m: in},
+		g,
+		rd,
+		h,
+		// The menu borrows the HUD's font in its Init, and modules init in
+		// priority order, so the HUD has to be built first.
+		menu,
+		dd,
+	)
+	if opts.Debug {
+		eng.Add(debug.New())
+	}
+
+	return &World{
+		opts: opts, eng: eng, cam: cam, rd: rd, in: in, keys: keys,
+		g: g, hud: h, menu: menu, closeSrc: closeSrc,
+	}, nil
+}
+
+// Add registers a module before the first frame. The capture hook arrives this
+// way, so the world is built here and extended there.
+func (w *World) Add(modules ...engine.Module) {
+	w.eng.Add(modules...)
+	w.extra = append(w.extra, modules...)
+}
+
+// Run starts the window loop. The headless host never calls it.
+func (w *World) Run() error { return w.eng.Run() }
+
+// Engine exposes the engine for tools that need the clock or the context.
+func (w *World) Engine() *engine.Engine { return w.eng }
+
+// autoMode maps the demo's FOX_AUTO spellings to the two flags the game reads.
+func autoMode(mode string) (auto, fire bool) {
+	switch mode {
+	case "run":
+		return true, true
+	case "walk":
+		return true, false
+	default:
+		return false, false
+	}
+}
+
+// openSource picks the asset source: a directory in development, a pak in a
+// build. The rest of the program cannot tell which one it got, which is the whole
+// point of the Source interface.
+func openSource(dir, pakPath string) (assets.Source, func(), error) {
+	noop := func() {}
+	if pakPath != "" {
+		r, err := pak.Open(pakPath)
+		if err != nil {
+			return nil, noop, err
+		}
+		log.Printf("assets: %s (%d files, packed)", pakPath, len(r.List()))
+		return r, func() { r.Close() }, nil
+	}
+	d, err := assets.NewDirSource(dir)
+	if err != nil {
+		return nil, noop, err
+	}
+	log.Printf("assets: %s (directory, hot reload available)", d.Root())
+	return d, noop, nil
+}
+
+func (w *World) Name() string { return "topdown" }
+
+// Step advances one frame and draws it: modules push sprites during Update and
+// the renderer clears the queue during Draw, so a frame that is stepped but never
+// drawn would leave its sprites to be drawn again with the next one.
+func (w *World) Step(dt float64) (int, error) {
+	steps, err := w.eng.Step(dt)
+	if err != nil {
+		return 0, err
+	}
+	w.frames++
+	w.eng.Render()
+	return steps, nil
+}
+
+// Render draws the current frame again, for a caller that wants the picture
+// without stepping.
+func (w *World) Render() *ebiten.Image { return w.eng.Render() }
+
+func (w *World) Frame() (*ebiten.Image, error) {
+	if img := w.eng.Buffer(); img != nil {
+		return img, nil
+	}
+	return nil, fmt.Errorf("topdown: no logical canvas")
+}
+
+// Snapshot is the scene document: the same one the capture hook writes, so a
+// harness sees exactly what a screenshot is made of.
+func (w *World) Snapshot() (any, error) {
+	if err := w.eng.Prepare(); err != nil {
+		return nil, err
+	}
+	return sceneDumpOf(w.frames, w.eng.Ctx(), w.rd, w.cam, w.g, w.menu), nil
+}
+
+func (w *World) Sprites() []headless.Sprite { return headlessSprites(w.rd.Snapshot()) }
+
+// SetAction presses or releases every key bound to an action name.
+func (w *World) SetAction(name string, down bool) error {
+	for _, b := range gameBindings {
+		if b.name != name {
+			continue
+		}
+		for _, k := range b.keys {
+			w.keys.Set(k, down)
+		}
+		return nil
+	}
+	return fmt.Errorf("topdown: unknown action %q", name)
+}
+
+func (w *World) Actions() []string {
+	out := make([]string, len(gameBindings))
+	for i, b := range gameBindings {
+		out[i] = b.name
+	}
+	return out
+}
+
+// Reset rebuilds the whole world: new asset loader, new ECS world, new physics
+// space, frame zero. Re-running construction is the only reset that cannot leave
+// a bullet or a stale sprite behind.
+func (w *World) Reset() error {
+	fresh, err := NewWorld(w.opts)
+	if err != nil {
+		return err
+	}
+	if len(w.extra) > 0 {
+		fresh.Add(w.extra...)
+	}
+	if w.closeSrc != nil {
+		w.closeSrc()
+	}
+	*w = *fresh
+	return nil
+}
+
+// Size is the logical canvas; the headless protocol reports it without drawing.
+func (w *World) Size() (int, int) {
+	cfg := w.eng.Config()
+	return cfg.Width, cfg.Height
+}
+
+func (w *World) FrameNumber() int { return w.frames }
+func (w *World) TotalSteps() int  { return int(w.eng.Ctx().Frame.TotalSteps) }
+
+// Renderer, Camera, Game and Menu are for the capture hook, which needs to look
+// at the world rather than drive it.
+func (w *World) Renderer() *render.Renderer { return w.rd }
+func (w *World) Camera() *camera.Camera     { return w.cam }
+func (w *World) Game() *game                { return w.g }
+func (w *World) Menu() *menuModule          { return w.menu }
+
+// Close releases the asset source. The headless host calls it on the way out; a
+// pak keeps a file open.
+func (w *World) Close() error {
+	if w.closeSrc != nil {
+		w.closeSrc()
+		w.closeSrc = nil
+	}
+	return nil
+}
+
+// bindingDef is one action and the keys that produce it, listed once so the
+// window build, the headless build and the HUD's hints cannot drift apart.
+type bindingDef struct {
+	name   string
+	action input.Action
+	keys   []ebiten.Key
+}
+
+var gameBindings = []bindingDef{
+	{"move.up", actUp, []ebiten.Key{ebiten.KeyW, ebiten.KeyUp}},
+	{"move.down", actDown, []ebiten.Key{ebiten.KeyS, ebiten.KeyDown}},
+	{"move.left", actLeft, []ebiten.Key{ebiten.KeyA, ebiten.KeyLeft}},
+	{"move.right", actRight, []ebiten.Key{ebiten.KeyD, ebiten.KeyRight}},
+	{"fire", actFire, []ebiten.Key{ebiten.KeySpace}},
+	{"assets.reload", actReload, []ebiten.Key{ebiten.KeyF5}},
+	{"audio.mute", actMute, []ebiten.Key{ebiten.KeyM}},
+}
+
+// bindAll installs the game's bindings into a map. The one gamepad binding stays
+// here so the keyboard-only headless path exercises the same map the player uses.
+func bindAll(in *input.Map) {
+	for _, b := range gameBindings {
+		in.Bind(b.action, b.keys...)
+	}
+	in.BindButtons(actFire, ebiten.GamepadButton0)
+}
+
+// inputModule just samples the map once per frame. Keeping it a module (and not a
+// call inside the game) means a game that has no input never pays for it, and the
+// ordering is visible where every other priority is declared.
+type inputModule struct{ m *input.Map }
+
+func (i *inputModule) Name() string       { return "input" }
+func (i *inputModule) Priority() int      { return 1 }
+func (i *inputModule) Update(*engine.Ctx) { i.m.Update() }
+
+// envString reads an environment variable, falling back to def when it is unset
+// or empty. Empty is treated as unset so FOX_PAK= (an unset-looking shell
+// variable) does not turn into "open a pak named empty".
+func envString(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+// envBool accepts the spellings people actually type in a Makefile or a CI
+// environment. Anything unrecognised is def, not an error: a typo in an
+// environment variable should not stop a demo from starting.
+func envBool(key string, def bool) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	}
+	return def
+}
+
+// headlessSprites converts the renderer's draw list into the protocol's plain
+// data. The two types are identical on purpose; the copy is the price of the rule
+// that engine subsystems do not import each other.
+func headlessSprites(in []render.SpriteInfo) []headless.Sprite {
+	out := make([]headless.Sprite, len(in))
+	for i, s := range in {
+		out[i] = headless.Sprite{
+			Name: s.Name, Layer: s.Layer, SortY: s.SortY,
+			Pos: s.Pos, Bounds: s.Bounds, Culled: s.Culled,
+		}
+	}
+	return out
+}

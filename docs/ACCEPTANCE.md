@@ -1,4 +1,4 @@
-# 验收清单（v0.9.0-systems）
+# 验收清单（v0.10.0-headless）
 
 这一份是"你点名的 12 项，逐项做了什么、证据是什么、怎么自己复跑"。
 所有数字都是本机实测（Apple M1 Pro / macOS 27.2.1 / Go 1.26.1），不是估算。
@@ -247,11 +247,62 @@ python3 -c "import json;d=json.load(open('/tmp/lv/scene.json'));print(d['world']
 
 ---
 
+## ⑭ 无头测试台 + MCP 完整控制（P10）
+
+**做了什么**
+
+- `pkg/engine` 新增手动步进：`Prepare()` / `Step(dt)` / `Render()` / `Buffer()`；`gameLoop` 变成薄适配，
+  所以窗口和脚本用的是同一套循环（`Step` 顺序：输入 → 逻辑 → 绘制）。
+- `pkg/headless`：`World` 接口 + 12 个命令（`hello ping step input press hold state sprites frame actions reset quit`）
+  + `Session`（安全边界：`step` 上限 20 万、panic 转错误、坏行不致死不吞 `quit`）+ `Client`（按 `id` 对齐回复）+ `Raw`（故意发坏行）。
+- `cmd/fox-headless`：`SetWindowVisible(false)` 的隐形窗口宿主，命令在 `Update` 里排空，
+  `-game platformer|topdown`、`-auto`、`-tps`、`-visible`、`-quiet`、`-assets`、`-hud`。
+- 两个 demo 拆成 `main.go` + `game/` 子包，`NewWorld` 由窗口版和无头版共用；`WorldOptions` 把
+  `Deterministic` / `TrackSprites` / `HotReload` / `NoAudio` / `HUD` 做成显式开关。
+- `pkg/input.Scripted`：脚本化输入源（按下/松开/手柄，行为和真实键盘一致，含 `JustPressed`）。
+- MCP：`internal/mcpserver/tools_headless.go` 12 个 `fox_headless_*` 工具（单例会话、按需重建、stderr 尾巴、120s 超时、`quit`→`Kill`）。
+
+**证据（2026-12-16 实跑）**
+
+```
+$ make headless-check
+ok    determinism: frame 200 is byte-identical across processes
+ok    reset: rewinds to frame 0 and replays to the same digest
+ok    input: a tap lifts the player          （y 224 -> 206.08, grounded false）
+ok    input: hold is stronger than a tap
+ok    frame: a directory path also writes scene.json
+ok    errors: a broken line does not kill the session
+ok    parity:platformer: frame 200 is byte-identical to the window
+ok    parity:topdown: frame 72 is byte-identical to the window
+all checks passed        ← 25 条
+```
+
+"逐字节相同"是真的字节：`3521 B` 那类"差不多"不算；两条 parity 是 `bytes.Equal` 比出来的，
+平台示例第 200 帧 3512 B、sha256 前 16 位 `9ea681973e866596`。
+
+**过程中修掉的两个真问题**
+
+1. **只步进不渲染 → 残影**：`Step` 只跑逻辑、`Frame()` 才画，会让模块 `Push` 的精灵堆在队列里
+   （`renderer.queued=4000`），画面出现狐狸残影、与窗口版差 2.9128%。修法：`Step` 每帧都 `Render()`。
+2. **时钟丢步**：`1/60` 二进制不精确，70 帧只跑出 59 个固定步。`pkg/core` 加 `stepEpsilon=1e-9`，
+   并加测试钉住"5000 帧每帧恰好 1 步"。
+
+**怎么复跑**
+
+```bash
+make headless-check        # 25 条（最后两条要能开窗口）
+make headless-check-fast   # 23 条，无显示环境
+make headless              # 手工敲 JSON：step / press jump / state / frame
+```
+
+---
+
 ## 复跑全部验收
 
 ```bash
 export CGO_ENABLED=0
-make check        # 35 个包，305 个测试函数
+make check        # 40 个包，329 个测试函数
+make headless-check  # 无头 25 条：确定性 + 输入 + 帧文件 + 与窗口逐字节对比
 make visreg       # 三条基线逐像素一致
 make playtest     # 机器人跑 300 帧，阈值判定 ok
 make bench        # 渲染 18.9 µs/帧；box2d 300 箱 0.574 ms/步、+1000 子弹 2.714 ms/步

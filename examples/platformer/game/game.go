@@ -1,4 +1,4 @@
-package main
+package game
 
 // The world of the platformer: gravity, one-way platforms, a ramp, a player with
 // an animation state machine, parallax background, a level transition and a save

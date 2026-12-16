@@ -172,7 +172,7 @@ type gameLoop struct {
 func (l *gameLoop) Update() error {
 	e := l.engine
 	if !e.prepared {
-		if err := e.prepare(); err != nil {
+		if err := e.Prepare(); err != nil {
 			return err
 		}
 		e.last = time.Now()
@@ -182,19 +182,71 @@ func (l *gameLoop) Update() error {
 	raw := now.Sub(e.last).Seconds()
 	e.last = now
 
+	if _, err := e.Step(raw); err != nil {
+		return err
+	}
+	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+		return ebiten.Termination
+	}
+	return nil
+}
+
+func (l *gameLoop) Draw(screen *ebiten.Image) {
+	e := l.engine
+
+	e.Render()
+
+	start := time.Now()
+	e.screen.Present(screen)
+	e.stats.PresentMS = millis(time.Since(start))
+}
+
+// Prepare sorts the modules into phases and runs their Init once. It is
+// idempotent, and it happens on the first frame rather than in Run because
+// allocating Ebiten images before the game loop starts is not allowed.
+//
+// Run calls it for you. It is public so a harness that drives the engine by hand
+// — a headless test host, a replay, a benchmark — can say "set the world up now"
+// instead of "call Step and hope".
+func (e *Engine) Prepare() error {
+	if e.prepared {
+		return nil
+	}
+	return e.prepare()
+}
+
+// Step advances the world by one frame: tick the clock, run every fixed update
+// the tick asks for, run every update, close the frame and publish the events
+// gathered during it. It returns how many fixed steps ran.
+//
+// dt is the wall-clock delta of this frame. Zero or negative means "one fixed
+// step", which is what a harness wants: with Config.Deterministic the delta is
+// always the fixed step anyway, so frame N is reproducible.
+//
+// Step does not draw and does not present. Call Render for the logical frame,
+// and Present through the Screen if there is a window.
+func (e *Engine) Step(dt float64) (int, error) {
+	if err := e.Prepare(); err != nil {
+		return 0, err
+	}
+	if dt <= 0 {
+		dt = e.clock.FixedStep
+	}
 	if e.cfg.Deterministic {
 		// A constant delta: no real-time jitter, so frame N is always the same
 		// state. The stats still record the real wall-clock delta.
 		e.clock.Tick(e.clock.FixedStep)
 	} else {
-		e.clock.Tick(raw)
+		e.clock.Tick(dt)
 	}
 
 	start := time.Now()
+	steps := 0
 	for e.clock.NextStep() {
 		for _, m := range e.fixeds {
 			m.FixedUpdate(e.ctx, e.clock.FixedStep)
 		}
+		steps++
 	}
 	e.stats.FixedMS = millis(time.Since(start))
 
@@ -212,17 +264,17 @@ func (l *gameLoop) Update() error {
 
 	e.stats.Steps = e.clock.Steps
 	e.stats.TotalSteps = e.clock.TotalSteps
-	e.stats.Record(raw)
-
-	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
-		return ebiten.Termination
-	}
-	return nil
+	e.stats.Record(dt)
+	return steps, nil
 }
 
-func (l *gameLoop) Draw(screen *ebiten.Image) {
-	e := l.engine
-
+// Render clears the logical canvas, lets every drawing module push into it and
+// returns it. The buffer belongs to the engine: copy it (or encode it) before
+// the next Render.
+func (e *Engine) Render() *ebiten.Image {
+	if err := e.Prepare(); err != nil {
+		return nil
+	}
 	e.screen.Clear()
 
 	start := time.Now()
@@ -231,10 +283,11 @@ func (l *gameLoop) Draw(screen *ebiten.Image) {
 	}
 	e.stats.DrawMS = millis(time.Since(start))
 
-	start = time.Now()
-	e.screen.Present(screen)
-	e.stats.PresentMS = millis(time.Since(start))
+	return e.screen.Buf
 }
+
+// Buffer returns the logical canvas without drawing anything into it.
+func (e *Engine) Buffer() *ebiten.Image { return e.screen.Buf }
 
 // Layout reports the real window size, because the engine does its own integer
 // scaling in Screen.Present.

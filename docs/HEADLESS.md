@@ -1,0 +1,238 @@
+# 无头模式（headless）：给引擎装一个没有窗口的运行方式
+
+无头模式（headless mode）是同一个游戏在世界里跑，但不开窗口、不等人按键：命令从标准输入进来，帧从标准输出或文件出去。它存在的理由只有一条——**AI 和 CI 没有眼睛**。一个模型看不见窗口，就没法判断"这一帧对不对"；一个人也没法把"第 200 帧长什么样"写进断言。无头模式把这件事变成可以脚本化、可以逐字节比较的东西。
+
+这条路走通之后，引擎的每条改动都有了闭环：
+
+```
+改代码  ->  make test（逻辑）  ->  make headless-check（像素 + 输入 + 可复现）
+```
+
+---
+
+## 一、先定路线：为什么是"隐形窗口 + 真 game loop"
+
+做无头，有三条路，差别在"能不能拿到像素"：
+
+| 路线 | 逻辑 | 像素 | 结论 |
+| --- | --- | --- | --- |
+| 纯逻辑（只跑 Update） | ✅ | ❌ | 测不了渲染，等于测了半个引擎 |
+| 纯像素（自己重画一遍） | ❌ | 假像素 | 画出来的不是玩家看到的那张，没有意义 |
+| **隐形窗口 + 真 game loop** | ✅ | ✅ | **选它**：像素就是窗口版那台渲染器吐出来的同一块画布 |
+
+这条路线有两个前提，都实测过（Go 1.26 / Ebiten v2.10.7，macOS）：
+
+- `ebiten.NewImage` 在窗口创建前就能用，所以逻辑层的离屏画布不依赖显示设备；
+- `img.ReadPixels` 在 game loop 启动**之前**调用会 panic（`ui: ReadPixels cannot be called before the game starts`），所以**必须在 loop 里**抓帧——这就是"真 loop"不可替代的原因；
+- `ebiten.SetWindowVisible(false)` 存在于 v2.10，窗口可以不出现而 loop 照跑。
+
+诚实说明它的边界：它**要求一个能创建图形上下文的会话**（macOS 上就是登录的桌面用户）。纯 SSH 无显示的容器里跑不了——那种环境要的是"纯逻辑无头"，不是这一层。
+
+---
+
+## 二、四层结构
+
+```
+pkg/engine        Prepare() / Step(dt) / Render() / Buffer()   ← 手动步进（库能力）
+pkg/headless      World 接口 + Request/Reply + Session + Client ← 协议与会话（不碰窗口）
+cmd/fox-headless  隐形窗口宿主，JSON lines over stdio           ← 独立进程
+internal/mcpserver tools_headless.go：12 个 fox_headless_* 工具 ← 给 AI 的手
+```
+
+分层不是装饰：`pkg/headless` 只依赖 Ebiten 和标准库，**不 import `pkg/render`**（引擎子系统之间互不引用，由 `internal/archtest` 守着），也不 import `examples/`（所以 `examples/*` 被拆成 `main.go` + 可 import 的 `game/` 子包，窗口版和无头版共用同一套模块）。
+
+### 1. `pkg/engine`：把主循环拆成可以手摇的三步
+
+游戏循环原本是一个 `ebiten.Game` 实现。现在它是一层薄适配：
+
+```go
+e.Prepare()            // 幂等：Init 一次，之后重复调用无副作用
+n, err := e.Step(raw)  // 喂一个真实帧间隔，跑 0..MaxSteps 个固定步，返回跑了几个
+img := e.Render()      // 清屏 → 所有 Drawer → 返回 480×270 的逻辑画布
+```
+
+- `dt <= 0` 视为"跑一个固定步"，方便脚本说"再来一帧"；
+- `cfg.Deterministic` 为真时喂的是常量 `FixedStep`，于是**帧号 → 画面**是函数关系；
+- `Step` 会记录本帧的 fixed 步数，`Reply.Steps/Ran` 就是从这来的。
+
+### 2. `pkg/headless`：一行一条 JSON 的协议
+
+```go
+type World interface {
+	Name() string
+	Step(dt float64) (int, error)          // 必须"步进 + 渲染"，见下文陷阱
+	Snapshot() (any, error)                // 给 "state"
+	Sprites() []Sprite                     // 给 "sprites"
+	Frame() (*ebiten.Image, error)         // 给 "frame"
+	SetAction(name string, down bool) error
+	Actions() []string
+	Reset()
+}
+```
+
+可选接口 `Sized`（`Size() (int, int)`）：实现了，`hello`/`ping` 就能直接回答"一帧多大"，不用先画一帧。
+
+**为什么不用 `json.Decoder` 读命令流**：解码器遇到语法错误后可能不再消费后面的字节，于是下一条完整命令被当成坏行的尾巴吞掉，甚至把 `quit` 也吞掉，服务端就吊在那里。这里用 `bufio.Reader.ReadBytes('\n')` 逐行读、逐行 `json.Unmarshal`，坏行只坏它自己。
+
+**为什么 `handle` 用具名返回值**：`defer recover` 只有在函数有具名返回值时才能改写"将要返回的东西"。用匿名返回值时，一个 panic 会被吞成一条空回复，调用方看到的是"成功但什么都没有"。
+
+### 3. `cmd/fox-headless`：宿主
+
+| flag | 默认 | 说明 |
+| --- | --- | --- |
+| `-game` | `platformer` | `platformer` 或 `topdown` |
+| `-auto` | false | 让游戏自己走（demo 内置的自动驾驶） |
+| `-tps` | 60 | loop 频率；`0` = 不限速 |
+| `-visible` | false | 调试时把窗口显示出来 |
+| `-quiet` | false | 关掉 stderr 的逐条日志 |
+| `-assets` | demo 默认 | topdown 素材目录 |
+| `-hud` | true | topdown 的 HUD 面板 |
+
+两个不显眼但关键的点：
+
+- **命令排空**：`Update` 里把队列里所有待执行命令一次做完。所以 `step 600` 花几十毫秒，而不是等 10 秒的 60 次 tick。
+- **无头必须关掉三样东西**：热重载（`fsnotify` 会带来 nondeterminism 和文件句柄）、声卡（CI 上没有设备）、帧时间 overlay（它打印墙钟数字，每帧都不同）。demo 的 `WorldOptions` 里这些开关都是显式的。
+
+### 4. 两个 demo 变成库
+
+`examples/platformer/game/` 和 `examples/topdown/game/` 是 `package game`，`main.go` 只剩 flag 解析和 `game.NewWorld(...)` + `w.Run()`。窗口版、抓帧钩子、无头宿主用的是**同一个 `NewWorld`**——这是"无头帧等于窗口帧"的结构性保证，而不是靠两套代码凑出来的巧合。
+
+---
+
+## 三、命令
+
+一条命令一行 JSON；回复也一行。`id` 缺省由客户端分配，回复带着同一个 `id`。
+
+| 命令 | 参数 | 回复要点 |
+| --- | --- | --- |
+| `hello` | — | 版本、游戏名、逻辑尺寸、可用 action、可用命令 |
+| `ping` | — | 同 `hello` 的精简版，用来探活 |
+| `step` | `n`（默认 1）、`dt`（默认 0 = 一个固定步） | `ran`（真的跑了几帧）、`ms`、`steps`（累计固定步） |
+| `input` | `action`、`down`（必填） | 按住/松开，不推进时间 |
+| `press` | `action` | **排队一个"点按"**：下一帧按下、该帧结束松开 |
+| `hold` | `action`、`n` | 按下 → 跑 n 帧 → 抬起（失败也抬起，避免卡键） |
+| `state` | — | `Snapshot()` 的 JSON（相机、玩家、计数器……） |
+| `sprites` | `limit`、`all` | 上一帧的绘制列表：名字、层、排序键、位置、包围盒、是否被剔除 |
+| `frame` | `path` | 写 PNG；路径语义见下 |
+| `actions` | — | 可用 action 列表 |
+| `reset` | — | 回到第 0 帧（重建世界） |
+| `quit` | — | 优雅退出 |
+
+### 三个语义细节
+
+**`press` 为什么需要一个队列。** 输入映射是**轮询式**的：`Update` 里问"这一帧 `JustPressed(jump)` 吗"。如果 `SetAction(true)` 紧跟 `SetAction(false)` 都发生在两次采样之间，游戏什么都没看见——第一版就是这样，`press jump` 之后狐狸纹丝不动。现在 `press` 把 action 放进 `pending`，`step` 的**第一帧**按下、该帧结束松开：刚好一帧的"按下"，正是 `JustPressed` 的定义。
+
+**`frame` 的路径规则。** 以 `.png` 结尾（大小写不敏感）就是那个文件；其他一切（空、以 `/` 结尾、已存在的目录、一个裸名字）都当成抓帧目录，写 `frame.png` + `scene.json`。和 `FOX_CAPTURE=dir` 的产物一致，所以两边的帧可以直接比字节。
+
+**`step` 有上限。** 默认 200000 帧，超了直接拒绝且**不推进世界**。一个从 stdin 来的 `n: 1e9` 不应该把机器锁死。
+
+---
+
+## 四、怎么用
+
+### 手工敲
+
+```bash
+make headless                      # 构建 + 启动宿主（platformer，自动走）
+{"cmd":"step","n":180}             # 走到第 180 帧
+{"cmd":"press","action":"jump"}    # 排队一次跳跃
+{"cmd":"step","n":6}               # 让它跳起来
+{"cmd":"state"}                    # 看玩家在哪、有没有落地
+{"cmd":"frame","path":"dist/shot"} # 写 dist/shot/frame.png + scene.json
+{"cmd":"quit"}
+```
+
+### 脚本里（Go）
+
+```go
+cmd := exec.Command("dist/fox-headless", "-game", "platformer", "-auto")
+stdin, _ := cmd.StdinPipe()
+stdout, _ := cmd.StdoutPipe()
+cmd.Start()
+c := headless.NewClient(stdout, stdin)
+
+c.Call(headless.Request{Cmd: "step", N: 200})
+rep, _ := c.Call(headless.Request{Cmd: "frame", Path: "dist/shot"})
+fmt.Println(rep.Hash, rep.Width, rep.Height, rep.Bytes)
+```
+
+`headless.Client` 按 `id` 对齐请求和回复（超时后迟到的旧回复会被跳过，而不是错配给下一条命令）；`Raw(line)` 用来故意发一条坏行，证明它被回答而不是被吞掉。
+
+### 给 AI（MCP）
+
+`internal/mcpserver/tools_headless.go` 暴露 12 个工具，一个回合大概长这样：
+
+```
+fox_headless_start   game=platformer auto=true     # 起子进程（必要时先 go build）
+fox_headless_step    n=180                         # 快进到有问题的那一帧
+fox_headless_press   action=jump                   # 点一下
+fox_headless_step    n=6
+fox_headless_state                                 # 玩家 y 变了吗？grounded?
+fox_headless_frame   path=dist/ai-shot             # 内联返回 PNG，模型直接看见
+fox_headless_sprites limit=8                       # 谁在画、谁被剔除
+fox_headless_stop
+```
+
+`fox_headless_frame` 默认把图**内联**返回（base64 PNG，作为 image content block），因为模型看不见文件路径。
+
+工具侧的安全边界：`start` 是单例（第二次 start 会先停旧的）；子进程 `cmd.Dir` 固定在仓库根，环境里带 `FOX_HEADLESS=1`；stderr 留最后 16 KB 用于报错；`stop` 先发 `quit`，5 秒不退再 `Kill`；每次调用 120 秒上限。**不提供任意 shell**，和 MCP 桥的其余部分同一条规矩。
+
+---
+
+## 五、验收
+
+```bash
+make headless-check        # 25 条，需要能开窗口（最后两条要和窗口版比像素）
+make headless-check-fast   # 23 条，跳过窗口对比
+```
+
+实跑输出（2026-12-16）：
+
+```
+ok    protocol: ping answers
+ok    protocol: reports the game
+ok    protocol: reports the 480x270 screen
+ok    protocol: advertises keys
+ok    protocol: advertises commands
+ok    determinism: frame 200 is byte-identical across processes
+ok    reset: rewinds to frame 0 and replays to the same digest
+ok    input: a tap lifts the player
+ok    input: the tap is released, so the player is airborne then lands
+ok    input: gravity brings the player back down
+ok    input: hold is stronger than a tap
+ok    sprites: the list is non-empty
+ok    sprites: every entry is named
+ok    sprites: culling is visible in the data
+ok    sprites: limit trims the list
+ok    frame: a file path writes that PNG
+ok    frame: a directory path writes frame.png
+ok    frame: a directory path also writes scene.json
+ok    frame: a digest identifies the picture
+ok    errors: an unknown command is reported
+ok    errors: a broken line does not kill the session
+ok    errors: the world keeps running afterwards
+ok    parity:platformer: frame 200 is byte-identical to the window
+ok    parity:topdown: frame 72 is byte-identical to the window
+all checks passed
+```
+
+最硬的两条是最后两条：`go run ./examples/platformer` 用 `FOX_CAPTURE` 抓第 200 帧，无头宿主 `step 200` 再 `frame`，两张 PNG **逐字节相同**（不是"像素差不多"）。这意味着无头模式不是"另一个渲染器"，就是那个渲染器。
+
+---
+
+## 六、踩过的坑（都在代码注释里，这里汇总）
+
+1. **每一步都必须渲染。** 最初让 `Step` 只模拟、`Frame()` 才渲染，结果模块在 `Update` 里 `Push` 精灵、`Renderer` 在 `Draw` 里排序并 `Reset` 队列，于是"步进了但不画"会把 200 帧的精灵全堆在队列里：`renderer.queued=4000`，画面上是狐狸的残影。**现在 `Step` 每帧都 `Render()`**，代价是每帧一次清屏+排序，收益是状态和画面永远同步。
+2. **时钟会丢步。** `1/60` 在二进制里不精确，`accumulator < FixedStep` 这种判据会让 70 帧只跑出 59 个固定步，于是"帧号 → 状态"不可复现。`pkg/core` 加了 `stepEpsilon = 1e-9`，并有测试钉住"5000 帧每帧恰好 1 步"。
+3. **顿帧会让"帧数 ≠ 步数"。** topdown 有 hitstop，它冻结时钟，所以 `step 72` 可能只跑了 60 个固定步。这不是丢步，是设计；断言要写成"帧号"而不是"步数"。
+4. **HUD 的零值别自作聪明。** 有一版在 `NewWorld` 里写了"`!HUD && !Menu` 就强制开 HUD"的兜底，覆盖了显式的 `FOX_HUD=0`，导致 38% 的像素差。现在零值就是"不画"，需要画的调用方显式传 true。
+5. **分层会咬人。** `pkg/headless` 一开始直接返回 `render.SpriteInfo`，撞上"子系统不互引"。现在协议有自己的 `Sprite`（字段同名），demo 里做一次转换。类型重复是刻意付的价。
+6. **`CGO_ENABLED=0`。** macOS 上某些 Command Line Tools 的链接器比 SDK 老，cgo 链接会报 `tapi error: malformed file`。所有 `go build/test` 都关 cgo（`make race` 例外，它需要 cgo，见 Makefile 注释）。
+
+---
+
+## 七、还没做的
+
+- **录像回放**：命令流本身就是一份"输入录像"，`step` + `input` 的 JSON 行可以直接当 replay 文件重放。这件事**现在就能做**（无数值不稳定），只是还没有 `fox_headless_replay` 这样的封装。
+- **纯逻辑无头**（无图形上下文）：需要把 Ebiten 从逻辑层彻底剥离（渲染走接口后端）。这是另一个量级的工程，且只有在"CI 跑在没有显示器的容器里"成为刚需时才值得做。
+- **多实例并行**：宿主是单进程单世界。要并行跑 8 个暴力测试，得在启动器层面起 8 个进程——协议本身没问题（每个进程一条管道），只是没有封装。

@@ -10,6 +10,11 @@
 //
 // Controls: A/D or the arrows to run, Space to jump, S to fall through a platform,
 // and R to forget the save.
+//
+// This file is only the entry point: flags, environment, and the two switches a
+// developer flips (capture, auto-pilot). The game itself lives in
+// examples/platformer/game, which the headless host imports, so a test steps the
+// same modules a player does.
 package main
 
 import (
@@ -18,23 +23,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/hajimehoshi/ebiten/v2"
-
-	"github.com/frank515/fox-engine/pkg/camera"
-	"github.com/frank515/fox-engine/pkg/engine"
-	"github.com/frank515/fox-engine/pkg/input"
-	"github.com/frank515/fox-engine/pkg/render"
-)
-
-// Module priorities. Same numbers as the other demo on purpose: a game that needs
-// a different order should be able to see the difference at a glance.
-const (
-	prioInput   = 1
-	prioWorld   = 10
-	prioBG      = 400
-	prioRender  = 500
-	prioOverlay = 600
-	prioCapture = 1200
+	"github.com/frank515/fox-engine/examples/platformer/game"
 )
 
 func main() {
@@ -44,51 +33,21 @@ func main() {
 	)
 	flag.Parse()
 
-	cam := camera.New(viewW, viewH)
-	rd := render.New(cam)
-
-	in := input.New()
-	in.Bind(actLeft, ebiten.KeyA, ebiten.KeyLeft)
-	in.Bind(actRight, ebiten.KeyD, ebiten.KeyRight)
-	in.Bind(actJump, ebiten.KeySpace, ebiten.KeyW, ebiten.KeyUp)
-	in.Bind(actDown, ebiten.KeyS, ebiten.KeyDown)
-
-	g := newGame(rd, in)
-	g.auto = envString("FOX_AUTO", "") == "run"
-	// A capture (or FOX_NO_SAVE=1) starts from a clean slate, so the same frame
-	// number always shows the same level.
-	g.noSave = *capture != "" || envString("FOX_NO_SAVE", "") == "1"
-
-	eng := engine.New(engine.Config{
-		Title:       "Fox Engine - platformer",
-		Width:       viewW,
-		Height:      viewH,
-		WindowScale: 3,
+	w := game.NewWorld(game.WorldOptions{
+		Auto: envString("FOX_AUTO", "") == "run",
+		// A capture (or FOX_NO_SAVE=1) starts from a clean slate, so the same
+		// frame number always shows the same level.
+		NoSave: *capture != "" || envString("FOX_NO_SAVE", "") == "1",
 		// Captures must be comparable: same frame number, same picture.
 		Deterministic: *capture != "" || envString("FOX_DET", "") == "1",
 	})
-	eng.Add(
-		&inputModule{m: in},
-		g,
-		&background{g: g},
-		&terrain{g: g},
-		rd,
-		&overlay{g: g},
-	)
 	if *capture != "" {
-		eng.Add(newCapture(rd, cam, g, *capture, *frame))
+		w.Add(game.NewCapture(w.Renderer(), w.Camera(), w.World(), *capture, *frame))
 	}
-	if err := eng.Run(); err != nil {
+	if err := w.Run(); err != nil {
 		log.Fatal(err)
 	}
 }
-
-// inputModule samples the map once per frame, before anything reads it.
-type inputModule struct{ m *input.Map }
-
-func (i *inputModule) Name() string       { return "input" }
-func (i *inputModule) Priority() int      { return prioInput }
-func (i *inputModule) Update(*engine.Ctx) { i.m.Update() }
 
 func envString(key, def string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {

@@ -1,4 +1,4 @@
-package main
+package game
 
 // Capture for the platformer: one finished frame as a PNG plus a small scene dump.
 //
@@ -37,7 +37,7 @@ type capture struct {
 // meaningless in the first few frames.
 const settleSeconds = 0.6
 
-func newCapture(rd *render.Renderer, cam *camera.Camera, g *game, dir string, at int) *capture {
+func NewCapture(rd *render.Renderer, cam *camera.Camera, g *game, dir string, at int) *capture {
 	rd.TrackLastFrame = true
 	return &capture{dir: dir, at: at, rd: rd, cam: cam, world: g}
 }
@@ -108,36 +108,44 @@ type platformScene struct {
 }
 
 func (c *capture) writeScene(ctx *engine.Ctx) error {
-	var d platformScene
-	d.Frame = c.frame
-	d.Screen.W, d.Screen.H = viewW, viewH
-	d.Screen.Scale = ctx.Config.WindowScale
-	d.Camera.Pos = [2]float64{c.cam.Pos.X, c.cam.Pos.Y}
-	d.Camera.Zoom = c.cam.Zoom
-	v := c.cam.ViewRect()
-	d.Camera.View = [4]float64{v.X, v.Y, v.W, v.H}
-	d.Renderer.Queued = c.rd.Queued
-	d.Renderer.Drawn = c.rd.Drawn
-	d.Renderer.Culled = c.rd.Culled
-	d.Stats.FPS = ctx.Frame.FPS
-	d.Stats.FixedMS = ctx.Frame.FixedMS
-
-	body := c.world.space.Body(c.world.player)
-	if body != nil {
-		d.World.Player = [2]float64{body.X, body.Y}
-	}
-	d.World.Level = c.world.cur.name
-	d.World.Grounded = c.world.ground
-	d.World.Ground = c.world.space.Len()
-	d.World.Clears = c.world.clears
-	d.World.SaveNote = c.world.saveNote
-	d.World.Anim = c.world.state.Clip()
-	d.World.AnimFrame = c.world.state.Index()
-	d.World.Fade = c.world.trans.Alpha()
-
+	d := platformSceneOf(c.frame, ctx, c.rd, c.cam, c.world)
 	data, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(c.dir, "scene.json"), append(data, '\n'), 0o644)
+}
+
+// platformSceneOf is the one place a platformer scene document is built. The
+// capture module writes it to disk and the headless world returns it as the
+// "state" of a step, so a screenshot and the numbers that describe it can never
+// disagree about what frame they are from.
+func platformSceneOf(frame int, ctx *engine.Ctx, rd *render.Renderer, cam *camera.Camera, g *game) platformScene {
+	var d platformScene
+	d.Frame = frame
+	d.Screen.W, d.Screen.H = viewW, viewH
+	d.Screen.Scale = ctx.Config.WindowScale
+	d.Camera.Pos = [2]float64{cam.Pos.X, cam.Pos.Y}
+	d.Camera.Zoom = cam.Zoom
+	v := cam.ViewRect()
+	d.Camera.View = [4]float64{v.X, v.Y, v.W, v.H}
+	d.Renderer.Queued = rd.Queued
+	d.Renderer.Drawn = rd.Drawn
+	d.Renderer.Culled = rd.Culled
+	d.Stats.FPS = ctx.Frame.FPS
+	d.Stats.FixedMS = ctx.Frame.FixedMS
+
+	if body := g.space.Body(g.player); body != nil {
+		d.World.Player = [2]float64{body.X, body.Y}
+	}
+	d.World.Level = g.cur.name
+	d.World.Grounded = g.ground
+	d.World.Ground = g.space.Len()
+	d.World.Clears = g.clears
+	d.World.SaveNote = g.saveNote
+	d.World.Anim = g.state.Clip()
+	d.World.AnimFrame = g.state.Index()
+	d.World.Fade = g.trans.Alpha()
+
+	return d
 }

@@ -177,6 +177,26 @@ shot-wall: ## Render a frame where the fox is stopped by a crate (walk only)
 	rm -rf dist/capture-wall
 	FOX_CAPTURE=dist/capture-wall FOX_CAPTURE_FRAME=70 FOX_AUTO=walk $(GO) run $(EXAMPLE)
 
+HEADLESS ?= dist/fox-headless
+
+.PHONY: headless-build
+headless-build: ## Build the headless host into dist/fox-headless
+	mkdir -p dist
+	$(GO) build -o $(HEADLESS) ./cmd/fox-headless
+
+.PHONY: headless
+headless: headless-build ## Drive the headless host by hand: JSON lines on stdin (see docs/HEADLESS.md)
+	@echo 'examples: {"cmd":"step","n":60}  {"cmd":"press","action":"jump"}  {"cmd":"frame","path":"dist/headless-shot"}'
+	./$(HEADLESS) -game platformer -auto
+
+.PHONY: headless-check
+headless-check: headless-build ## Headless acceptance: determinism, input, frames, parity with the window
+	$(GO) run ./internal/headlesscheck
+
+.PHONY: headless-check-fast
+headless-check-fast: headless-build ## Same, but skip the windowed parity runs (no display needed)
+	$(GO) run ./internal/headlesscheck -parity=false
+
 .PHONY: mcp
 mcp: ## Run the MCP server on stdio (see docs/MCP.md)
 	$(GO) run ./cmd/fox-mcp

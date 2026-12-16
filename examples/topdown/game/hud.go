@@ -1,10 +1,9 @@
-package main
+package game
 
 import (
 	"fmt"
 	"image/color"
 	"log"
-	"os"
 	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -78,8 +77,8 @@ type hud struct {
 	panel bool
 }
 
-func newHUD(cam *camera.Camera, rd *render.Renderer, g *game, as *assets.Loader) *hud {
-	return &hud{cam: cam, rd: rd, game: g, as: as, panel: os.Getenv("FOX_HUD") != "0"}
+func newHUD(cam *camera.Camera, rd *render.Renderer, g *game, as *assets.Loader, panel bool) *hud {
+	return &hud{cam: cam, rd: rd, game: g, as: as, panel: panel}
 }
 
 func (h *hud) Name() string  { return "game.hud" }

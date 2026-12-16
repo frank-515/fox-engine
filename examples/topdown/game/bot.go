@@ -1,4 +1,4 @@
-package main
+package game
 
 // A bot that plays the demo by itself, so "the game still works" can be tested
 // instead of eyeballed.

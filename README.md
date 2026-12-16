@@ -47,6 +47,8 @@ make shot-pak # renders a frame from the packed build (dist/capture-pak/)
 make shot-fx  # renders the first frame with a live hitstop, sparks and a number
 make run-prod # runs the demo straight out of dist/game.pak
 make mcp     # serves the MCP bridge on stdio, for an AI assistant
+make headless      # drives the demos with no window: JSON commands on stdin
+make headless-check # 25 acceptance checks: determinism, input, byte-identical frames
 make check   # format, vet, test
 make visreg  # compare fresh captures against the three committed baselines
 make baseline # refresh those baselines
@@ -76,7 +78,8 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | Camera: zoom, level bounds, smooth follow, screen shake, pick/unproject | done |
 | Chinese/Japanese/Korean text with cached glyphs (Fusion Pixel 12px) | done |
 | Debug wireframe layer (boxes, lines, crosses) | done, `F2` |
-| AI development bridge: MCP server, 19 tools in 8 providers | done, [docs/MCP.md](docs/MCP.md) |
+| AI development bridge: MCP server, 31 tools in 9 providers | done, [docs/MCP.md](docs/MCP.md) |
+| Headless mode: invisible window, 12 commands, 12 MCP tools, frames byte-identical to the window | done, [docs/HEADLESS.md](docs/HEADLESS.md) |
 | Frame capture and inspection: PNG, zoom, colour sampling, scene dump | done, `fox_frame` / `fox_zoom` / `fox_pixels` / `fox_scene` |
 | Extending the bridge: `Provider` in Go, `mcp/tasks.json` for commands | done |
 | ECS over donburi: deferred destroy, `Position`/`Velocity`/`Name`, `Flush` at frame end | done, [docs/SUBSYSTEMS.md](docs/SUBSYSTEMS.md) |
@@ -116,6 +119,8 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
   through the `RigidWorld` interface (stacks, joints). A game picks one; neither
   knows about the other (ADR-0003, D-146)
 - **Three-phase loop**: `Update` / `FixedUpdate` (fixed 60 Hz) / `Render` (with alpha interpolation), see [ADR-0001](docs/adr/0001-three-phase-loop.md)
+- **One loop, two entrances**: Ebiten's tick, or `engine.Step` called by a script; the headless host is the
+  second entrance, not a second renderer (D-152, D-157)
 - **Modular**: every subsystem implements `Init` / `Update` / `FixedUpdate` / `Draw` as needed and registers itself
 - **Layered dependencies**, enforced twice: `internal/archtest` (`go test`) and `.golangci.yml` (depguard);
   a toolkit is always wrapped, so its types stop at the package boundary (`pkg/ui`, `pkg/tilemap`, `pkg/audio`)
@@ -138,6 +143,7 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | [docs/GAMEPLAY.md](docs/GAMEPLAY.md) | Prefabs, attributes, particles, feedback, audio: APIs and measured numbers |
 | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) | Every direct dependency, where it is used, and the eight candidates that were rejected |
 | [docs/MCP.md](docs/MCP.md) | The MCP bridge: tools, security model, capture contract |
+| [docs/HEADLESS.md](docs/HEADLESS.md) | The headless mode: why an invisible window, the 12 commands, the 25 checks, the traps |
 
 ## Requirements
 

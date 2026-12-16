@@ -1,0 +1,254 @@
+package game
+
+// The platformer as a world you can drive by hand.
+//
+// main() and the headless host build the *same* modules through NewWorld, so a
+// test that steps this world is testing the game, not a copy of it that will
+// drift. The only difference is who calls Step: Ebiten's loop, or a harness.
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/hajimehoshi/ebiten/v2"
+
+	"github.com/frank515/fox-engine/pkg/camera"
+	"github.com/frank515/fox-engine/pkg/engine"
+	"github.com/frank515/fox-engine/pkg/headless"
+	"github.com/frank515/fox-engine/pkg/input"
+	"github.com/frank515/fox-engine/pkg/render"
+)
+
+// bindingDef is one action and the keys that produce it. Bindings are listed
+// once, here, so the window build and the headless build cannot disagree about
+// what "jump" means.
+type bindingDef struct {
+	name   string
+	action input.Action
+	keys   []ebiten.Key
+}
+
+var gameBindings = []bindingDef{
+	{"move.left", actLeft, []ebiten.Key{ebiten.KeyA, ebiten.KeyLeft}},
+	{"move.right", actRight, []ebiten.Key{ebiten.KeyD, ebiten.KeyRight}},
+	{"jump", actJump, []ebiten.Key{ebiten.KeySpace, ebiten.KeyW, ebiten.KeyUp}},
+	{"crouch", actDown, []ebiten.Key{ebiten.KeyS, ebiten.KeyDown}},
+}
+
+// bindAll installs the game's bindings into a map.
+func bindAll(in *input.Map) {
+	for _, b := range gameBindings {
+		in.Bind(b.action, b.keys...)
+	}
+}
+
+// WorldOptions configures a world. The zero value is the plain game.
+type WorldOptions struct {
+	// Auto lets the demo drive itself (FOX_AUTO=run).
+	Auto bool
+	// NoSave keeps a run from inheriting the developer's save file. Headless
+	// runs always set it: a test that starts in "cave" because of a file on
+	// someone's disk is not a test.
+	NoSave bool
+	// Deterministic feeds the clock a fixed delta so frame N is always the same
+	// picture. On by default for headless, off for the window.
+	Deterministic bool
+	// TrackSprites keeps a plain-data copy of each frame's draw list so a tool
+	// can ask what is on screen. Off by default: it allocates once per frame and
+	// a player never asks.
+	TrackSprites bool
+}
+
+// World is one running platformer, stepped by hand.
+type World struct {
+	opts WorldOptions
+
+	eng  *engine.Engine
+	cam  *camera.Camera
+	rd   *render.Renderer
+	in   *input.Map
+	keys *input.Scripted
+	g    *game
+
+	// extra are modules a caller added (the capture hook, a wire drawer). They
+	// are kept so Reset can rebuild the same world and not a simpler one.
+	extra []engine.Module
+
+	frames int
+}
+
+// NewWorld builds the game the way main does, minus the window. It does not
+// start a loop; call Step.
+func NewWorld(opts WorldOptions) *World {
+	cam := camera.New(viewW, viewH)
+	rd := render.New(cam)
+
+	keys := input.NewScripted()
+	in := input.NewWithSource(keys)
+	bindAll(in)
+
+	g := newGame(rd, in)
+	g.auto = opts.Auto
+	g.noSave = opts.NoSave
+
+	eng := engine.New(engine.Config{
+		Title:         "Fox Engine - platformer (headless)",
+		Width:         viewW,
+		Height:        viewH,
+		WindowScale:   3,
+		Deterministic: opts.Deterministic,
+	})
+	rd.TrackLastFrame = opts.TrackSprites
+
+	eng.Add(
+		&inputModule{m: in},
+		g,
+		&background{g: g},
+		&terrain{g: g},
+		rd,
+		&overlay{g: g},
+	)
+
+	return &World{opts: opts, eng: eng, cam: cam, rd: rd, in: in, keys: keys, g: g}
+}
+
+// Add registers a module before the first frame. The capture hook and the
+// wireframe drawer arrive this way, so the world is built here and extended
+// there, exactly as main() used to do it inline.
+func (w *World) Add(modules ...engine.Module) {
+	w.eng.Add(modules...)
+	w.extra = append(w.extra, modules...)
+}
+
+// Run starts the window loop. The headless host never calls it.
+func (w *World) Run() error { return w.eng.Run() }
+
+// Engine exposes the engine for tools that need the clock or the context.
+func (w *World) Engine() *engine.Engine { return w.eng }
+
+func (w *World) Name() string { return "platformer" }
+
+// Step advances one frame and draws it. dt <= 0 means one fixed step, which is
+// what a deterministic harness wants.
+//
+// Drawing every step is not wasted work, it is the contract: modules push sprites
+// during Update and the renderer sorts and clears them during Draw, so a Step
+// without a Draw leaves this frame's sprites in the queue to be drawn again next
+// time. A harness that stepped 200 times and drew once would get 200 ghosts of the
+// fox — which is exactly the bug this comment exists to prevent.
+func (w *World) Step(dt float64) (int, error) {
+	steps, err := w.eng.Step(dt)
+	if err != nil {
+		return 0, err
+	}
+	w.frames++
+	w.eng.Render()
+	return steps, nil
+}
+
+// Render draws the current frame into the logical canvas again. Used after a
+// Reset, and by tools that want the picture without stepping.
+func (w *World) Render() *ebiten.Image { return w.eng.Render() }
+
+func (w *World) Frame() (*ebiten.Image, error) {
+	if img := w.eng.Buffer(); img != nil {
+		return img, nil
+	}
+	return nil, errors.New("platformer: no logical canvas")
+}
+
+// Sprites is the draw list of the last step.
+func (w *World) Sprites() []headless.Sprite { return headlessSprites(w.rd.Snapshot()) }
+
+// Snapshot draws the current frame first: the renderer counters in a scene
+// document describe a draw, so reporting them for a frame that was never drawn
+// would be a lie told in numbers. Both calls are cheap next to a step.
+func (w *World) Snapshot() (any, error) {
+	if err := w.eng.Prepare(); err != nil {
+		return nil, err
+	}
+	return platformSceneOf(w.frames, w.eng.Ctx(), w.rd, w.cam, w.g), nil
+}
+
+// SetAction presses or releases every key bound to an action name.
+func (w *World) SetAction(name string, down bool) error {
+	for _, b := range gameBindings {
+		if b.name != name {
+			continue
+		}
+		for _, k := range b.keys {
+			w.keys.Set(k, down)
+		}
+		return nil
+	}
+	return fmt.Errorf("platformer: unknown action %q", name)
+}
+
+func (w *World) Actions() []string {
+	out := make([]string, len(gameBindings))
+	for i, b := range gameBindings {
+		out[i] = b.name
+	}
+	return out
+}
+
+// Reset rebuilds the world from scratch, which is the only honest reset: the
+// game's state lives in Init (level, bodies, save, parallax), so re-running it is
+// what "start over" means. A fresh engine also guarantees no stale image or
+// event survives the reset.
+func (w *World) Reset() error {
+	fresh := NewWorld(w.opts)
+	if len(w.extra) > 0 {
+		fresh.Add(w.extra...)
+	}
+	*w = *fresh
+	return nil
+}
+
+// Size is the logical canvas; the headless protocol reports it without drawing.
+func (w *World) Size() (int, int) {
+	cfg := w.eng.Config()
+	return cfg.Width, cfg.Height
+}
+
+func (w *World) FrameNumber() int { return w.frames }
+func (w *World) TotalSteps() int  { return int(w.eng.Ctx().Frame.TotalSteps) }
+
+// Renderer, Camera and World expose the pieces the capture hook needs. They are
+// accessors rather than fields because the fields are private: a demo may look,
+// not reach in and rearrange the modules.
+func (w *World) Renderer() *render.Renderer { return w.rd }
+func (w *World) Camera() *camera.Camera     { return w.cam }
+func (w *World) World() *game               { return w.g }
+
+// Module priorities. Same numbers as the other demo on purpose: a game that needs
+// a different order should be able to see the difference at a glance.
+const (
+	prioInput   = 1
+	prioWorld   = 10
+	prioBG      = 400
+	prioRender  = 500
+	prioOverlay = 600
+	prioCapture = 1200
+)
+
+// inputModule samples the map once per frame, before anything reads it.
+type inputModule struct{ m *input.Map }
+
+func (i *inputModule) Name() string       { return "input" }
+func (i *inputModule) Priority() int      { return prioInput }
+func (i *inputModule) Update(*engine.Ctx) { i.m.Update() }
+
+// headlessSprites converts the renderer's draw list into the protocol's plain
+// data. The two types are identical on purpose; the copy is the price of the rule
+// that engine subsystems do not import each other.
+func headlessSprites(in []render.SpriteInfo) []headless.Sprite {
+	out := make([]headless.Sprite, len(in))
+	for i, s := range in {
+		out[i] = headless.Sprite{
+			Name: s.Name, Layer: s.Layer, SortY: s.SortY,
+			Pos: s.Pos, Bounds: s.Bounds, Culled: s.Culled,
+		}
+	}
+	return out
+}

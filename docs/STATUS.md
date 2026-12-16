@@ -37,7 +37,7 @@
 | 音频 | WAV/OGG/MP3 按魔数嗅探解码、按名播放、BGM 交叉淡变、静音、`nil` 后端可无头跑 |
 | UI | ebitenui 包装：主题从游戏字体长出来、居中菜单（键盘 + 鼠标共享高亮）、半透明遮罩 |
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
-| AI 开发桥 | MCP over stdio，19 个工具 / 8 个 provider，9 个固定任务，抓帧 + 场景快照契约 |
+| AI 开发桥 | MCP over stdio，31 个工具 / 9 个 provider，9 个固定任务，抓帧 + 场景快照契约 + 无头控制 |
 
 做不到（有意为之，不是漏做）：
 
@@ -49,8 +49,8 @@
 
 ## 二、代码地图
 
-**35 个包**（24 个 `pkg` + 6 个 `internal` + 3 个可运行程序 + 2 个根包），约 22.1k 行 Go（含测试），
-**305 个测试函数 + 3 个基准**，`make check` 全绿。
+**40 个包**（26 个 `pkg` + 7 个 `internal` + 2 个可运行程序 + 5 个示例包），约 24k 行 Go（含测试），
+**329 个测试函数 + 3 个基准**，`make check` 全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -73,9 +73,12 @@
 | `particles` / `feedback` | 粒子池、顿帧/闪白/飘字 | 无（纯逻辑） |
 | `audio` | 解码 + 混音器，后端由使用方实现 | go-mp3 / oggvorbis |
 | `ui` | ebitenui 包装 + 菜单 + 主题 | ebitenui |
+| `headless` | 无头协议（12 命令）、会话、客户端；**只依赖 ebiten + 标准库** | ebiten |
 | `tilemap` | Tiled 加载 + 剔除渲染 | go-tiled / core |
 | `internal/atlasgen` `pakgen` | 图集打包、`.pak` 生成 | 标准库 |
-| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、19 个工具 | 标准库 |
+| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、31 个工具（9 个 provider） | 标准库 |
+| `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空 | `pkg/headless`、两个 demo |
+| `internal/headlesscheck` | 无头验收（25 条：确定性、输入、帧文件、与窗口逐字节对比） | 标准库 + `pkg/headless` |
 | `internal/archtest` | 分层规则（`go list` 真实 import 图） | 标准库 |
 | `internal/visreg` / `playtest` | 逐像素回归比对、机器人报告判定 | 标准库 |
 
@@ -96,13 +99,17 @@
 | 素材目录 / `.pak` | 7.8 MB → **840 KB**；`game.pak` **324 KB**（源的 35%） | `make pak` |
 | 视觉回归 | 3 张基线 **129600 px 完全一致** | `make visreg` |
 | playtest | 300 帧 = 535 单位 / 34 发 / 6 破坏 / 13 伤害 / 209 实体 / 49.5 fps | `make playtest` |
-| 测试 | 305 个函数 + 3 基准，`make check` ≈ 14s，35 包全绿 | `go test ./...` |
+| 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧同样相同 | `make headless-check`（25 条全过） |
+| 无头吞吐 | `step 600` ≈ 数十毫秒（命令排空，不等 60 次 tick） | `fox_headless_step` 实测 180 帧 6.1 ms |
+| 测试 | 329 个函数 + 3 基准，`make check` ≈ 7s（缓存热），40 包全绿 | `go test ./...` |
 | 数据竞争 | `make race` 35 包全 ok | `make race` |
 
 ## 四、AI 原生开发桥
 
 - `fox_frame` / `fox_zoom` / `fox_pixels` / `fox_scene`：抓一帧、放大、取像素颜色、读结构化场景快照。
 - 13 个仓库类工具：读文件、搜代码、改文件、构建、测试、git、文档检索。
+- **12 个无头工具**：`fox_headless_start/step/input/press/hold/state/sprites/frame/actions/reset/status/stop`
+  —— AI 现在能"起一个世界、快进到第 180 帧、点一下跳、读玩家的 y、抓帧看像素"，全程不用窗口。见 `docs/HEADLESS.md`。
 - 9 个任务：`shot` `shot-pak` `shot-fx` `shot-menu` `check` `atlas` `pak` `bench-render` `lint`。
 - 抓帧契约：`scene.json` 字段**只增不改名**；`FOX_CAPTURE_ON=impact` 抓"顿帧 + 火花 + 飘字"同帧；
   `FOX_MENU=1` 开着菜单启动；`FOX_HUD=0` 关面板。

@@ -91,13 +91,25 @@ func (c *Clock) Tick(rawDelta float64) {
 	}
 }
 
+// stepEpsilon absorbs the rounding error of repeated subtraction. FixedStep is
+// 1/60, which is not exact in binary: a clock fed exactly one fixed step per frame
+// falls a few picoseconds behind on every tick, and after a few hundred frames the
+// deficit crosses a step boundary. A deterministic run then reports 59 steps for
+// 70 frames, and a headless frame stops matching the frame the player saw.
+const stepEpsilon = 1e-9
+
 // NextStep reports whether another fixed step fits in the accumulator, and
 // consumes it. Use it as the condition of a for loop.
 func (c *Clock) NextStep() bool {
-	if c.accumulator < c.FixedStep {
+	if c.accumulator+stepEpsilon < c.FixedStep {
 		return false
 	}
 	c.accumulator -= c.FixedStep
+	if c.accumulator < 0 {
+		// The epsilon let a step through; do not carry a negative remainder into
+		// Alpha.
+		c.accumulator = 0
+	}
 	c.Steps++
 	c.TotalSteps++
 	return true

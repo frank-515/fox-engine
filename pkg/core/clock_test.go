@@ -86,3 +86,41 @@ func TestClockNegativeInputIsIgnored(t *testing.T) {
 		t.Fatalf("negative delta must be ignored, got dt=%f elapsed=%f", c.DeltaTime, c.Elapsed)
 	}
 }
+
+// A deterministic clock must be exact over a long run: one fixed step in, one
+// fixed step out, however many frames later. Without the epsilon in NextStep the
+// binary rounding of 1/60 makes a 70-frame run report 59 steps.
+func TestNextStepIsExactOverManyTicks(t *testing.T) {
+	c := NewClock(DefaultFixedStep)
+	for i := 0; i < 5000; i++ {
+		c.Tick(c.FixedStep)
+		steps := 0
+		for c.NextStep() {
+			steps++
+		}
+		if steps != 1 {
+			t.Fatalf("frame %d: expected exactly 1 fixed step, got %d", i+1, steps)
+		}
+		c.EndFrame()
+	}
+	if c.TotalSteps != 5000 {
+		t.Fatalf("expected 5000 total steps, got %d", c.TotalSteps)
+	}
+	if c.Alpha < 0 || c.Alpha >= 1 {
+		t.Fatalf("alpha must stay in [0,1), got %v", c.Alpha)
+	}
+}
+
+// The cap still holds: a long stall must not turn into an unbounded burst.
+func TestNextStepRespectsMaxSteps(t *testing.T) {
+	c := NewClock(DefaultFixedStep)
+	c.MaxSteps = 4
+	c.Tick(10) // a ten-second stall
+	steps := 0
+	for c.NextStep() {
+		steps++
+	}
+	if steps > 4 {
+		t.Fatalf("MaxSteps 4 must cap the burst, got %d", steps)
+	}
+}

@@ -4,6 +4,45 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.10.0-headless] - 2026-12-16
+
+第十期：给引擎装一个**可以脚本化、可以逐字节验收**的无头模式（headless mode），并让 AI 通过 MCP 完整驱动它。
+逐项验收见 `docs/ACCEPTANCE.md` 第 ⑭ 节，协议细节见 `docs/HEADLESS.md`。
+
+### Added
+- `pkg/engine`：手动步进 API。`Prepare() error`（幂等）、`Step(dt float64) (int, error)`（`dt<=0` 视为一个固定步；
+  `Deterministic` 时喂常量步长；返回本帧 fixed 步数）、`Render() *ebiten.Image`（清屏 → 所有 Drawer → 返回逻辑画布）、
+  `Buffer()`。`gameLoop` 改为这三步的薄适配，窗口与脚本共用同一套循环。5 个单测。
+- `pkg/headless`：无头协议。`World` 接口（`Name/Step/Snapshot/Sprites/Frame/SetAction/Actions/Reset`）+
+  可选 `Sized`；12 个命令 `hello ping step input press hold state sprites frame actions reset quit`；
+  `Session`（`step` 上限 20 万、panic 转错误、坏行不致死不吞 `quit`）；`Client`（按 `id` 对齐回复）+ `Raw`；
+  `writeFrame`（`.png` 结尾写文件，其余写 `frame.png` + `scene.json`）。18 个单测。
+- `cmd/fox-headless`：隐形窗口宿主。`ebiten.SetWindowVisible(false)` + 关 vsync，
+  `Update` 里**排空**全部待执行命令（`step 600` 只花几十毫秒），stdin EOF 或 `quit` 终止。
+  flags：`-game platformer|topdown`、`-auto`、`-tps`、`-visible`、`-quiet`、`-assets`、`-hud`。
+- `pkg/input.Scripted`：脚本化输入源（`Set/Clear/Down/KeyPressed/ButtonPressed/Axis`，零值可用），
+  行为与真实键盘一致（含 `JustPressed`/`JustReleased`）。3 个单测。
+- `internal/headlesscheck`：无头验收程序（25 条）。确定性（跨进程帧哈希相同）、reset 回放、点按/长按输入、
+  绘制列表、帧文件语义、坏行不致死不吞 `quit`，以及与窗口版抓帧的**逐字节对比**。
+- `internal/mcpserver`：`headless` provider，12 个 `fox_headless_*` 工具（单例会话、按需重建二进制、
+  stderr 尾巴、120 s 超时、`quit`→`Kill`）。工具总数 31，provider 9 个。
+- `Makefile`：`headless-build` / `headless` / `headless-check` / `headless-check-fast`。
+- `examples/{platformer,topdown}/game/`：两个 demo 从 `package main` 拆成可 import 的 `game` 子包，
+  `main.go` 只剩 flag + `NewWorld` + `Run`。`WorldOptions` 把 `Deterministic`/`TrackSprites`/`HotReload`/
+  `NoAudio`/`HUD` 做成显式开关，窗口抓帧与无头宿主共用同一套模块。
+
+### Changed
+- `examples/*` 的文件位置变了（`game.go` → `game/game.go` 等），`./examples/...` 的构建路径不变。
+- `pkg/core.Clock.NextStep` 加 `stepEpsilon = 1e-9`：`1/60` 在二进制里不精确，原判据会让 70 帧只跑出 59 个
+  固定步（`step 200` 实际只推进 199 步），"帧号 → 状态"不可复现。
+
+### Fixed
+- 无头"只步进不渲染"导致的残影：模块在 `Update` 里 `Push` 精灵、`Renderer` 在 `Draw` 里 `Reset` 队列，
+  于是"步进了但不画"会把 200 帧精灵全堆在队列里（`renderer.queued=4000`）。`World.Step` 现在每帧都 `Render()`。
+- `press` 对轮询式输入不可见：`SetAction(true)` 紧跟 `false` 都发生在两次采样之间。改为"排队 + 下一帧按下、
+  该帧结束松开"，并用测试钉住"第一帧 down、之后 up"。
+- HUD 零值兜底覆盖显式 `FOX_HUD=0`，导致俯视示例 38% 像素差。零值现在是"不画面板"。
+
 ## [v0.9.0-systems] - 2026-12-16
 
 第六到第九期：把 `docs/STATUS.md` 点名的 12 项缺口一次做完，并在你上手玩之后，

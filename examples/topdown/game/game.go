@@ -1,4 +1,4 @@
-package main
+package game
 
 import (
 	"errors"
@@ -227,7 +227,12 @@ type game struct {
 	// "audio/hit.wav" knows which name the mixer should replace.
 	clipPaths map[string]string
 	audioWarn bool
-	deaths    int
+
+	// noAudio keeps a capture, a CI run or a headless host silent without
+	// changing the code path: the mixer is built with a nil backend, so every
+	// Play is exercised and reported instead of skipped.
+	noAudio bool
+	deaths  int
 
 	// white is a 1x1 texture used for everything the game draws that is not art:
 	// particle squares and the white flash over a hurt crate. One texture means
@@ -740,7 +745,7 @@ func (g *game) prefabNum(template, key string, def float64) float64 {
 // code path.
 func (g *game) setupAudio() {
 	var be audio.Backend
-	if os.Getenv("FOX_NO_AUDIO") == "" {
+	if !g.noAudio {
 		be = newEbitenAudio()
 	}
 	g.au = audio.New(be)

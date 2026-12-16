@@ -1,4 +1,4 @@
-package main
+package game
 
 import (
 	"log"
@@ -30,8 +30,8 @@ type menuModule struct {
 	autoOpen bool
 }
 
-func newMenuModule(g *game, h *hud) *menuModule {
-	return &menuModule{g: g, hud: h, autoOpen: os.Getenv("FOX_MENU") == "1"}
+func newMenuModule(g *game, h *hud, autoOpen bool) *menuModule {
+	return &menuModule{g: g, hud: h, autoOpen: autoOpen}
 }
 
 func (m *menuModule) Name() string  { return "game.menu" }

@@ -385,3 +385,25 @@ g.player = g.space.Add(physics.Body{Rect: ..., StepUp: 6})
 
 为什么需要它：斜坡的脚是按**身体中心**贴到坡面的，所以走到坡顶接平台时，前缘会比脚早
 `slope × 半宽` 撞上平台的侧壁——3 px 的隐形墙。`StepUp` 把这类"物理正确、手感错误"的接缝抹平。
+
+## 七、无头测试台（`v0.10.0-headless`）
+
+细节在 `docs/HEADLESS.md`；这里只讲它和子系统之间的关系，因为这一节最容易被误解成"又一套渲染"。
+
+它不是。它是**同一套模块在一个不可见的窗口里跑**：`pkg/headless` 只定义一个 `World` 接口和一个行协议，
+真正干活的是 `examples/*/game` 里那个 `NewWorld`——窗口版和无头版调的是同一个函数，所以
+`make headless-check` 才能拿 `bytes.Equal` 比出"第 200 帧逐字节相同"。
+
+```
+pkg/engine   Prepare / Step / Render / Buffer     ← 一套循环，两个入口
+    ↑
+pkg/headless World 接口 + 12 命令 + Session + Client
+    ↑                                  ↑
+cmd/fox-headless（隐形窗口进程）      internal/mcpserver（12 个 fox_headless_* 工具）
+```
+
+三条约束值得记住：
+
+- `pkg/headless` **不 import `pkg/render`**（子系统不互引）。协议有自己的 `Sprite`，字段同名，demo 里做一次转换。
+- `World.Step` 必须"步进 + 渲染"一起做。只步进不画，模块 `Push` 的精灵会堆在队列里，画面出残影。
+- 需要确定性的三样东西必须关：热重载、声卡、帧时间 overlay。`WorldOptions` 把它们做成显式开关，零值即关。

@@ -1,4 +1,4 @@
-package main
+package game
 
 // The level's ramps are the one piece of geometry the sprite renderer cannot
 // draw: a ramp is a trapezoid, and a sprite is a rectangle. Drawing it as a

@@ -1,0 +1,597 @@
+// Package headless runs a Fox world with no player: a harness steps it, injects
+// input, reads the state and grabs the frame.
+//
+// The package is the contract half of headless mode. It knows nothing about
+// windows, processes or Ebiten loops — a World is anything that can be stepped
+// and observed, and Serve speaks a line protocol over any io.ReadWriter. That is
+// what lets the same code serve three callers: cmd/fox-headless (a real invisible
+// window), the MCP server (a child process) and a unit test (a fake world, no
+// graphics at all).
+//
+// Protocol, one JSON object per line, request then reply:
+//
+//	{"id":1,"cmd":"step","n":60}
+//	{"id":1,"ok":true,"frame":60,"steps":60,"ran":60,"ms":3.4}
+//
+// The full command table is docs/HEADLESS.md; the field names here are the
+// contract, so they are documented next to the structs rather than repeated.
+package headless
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/png"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hajimehoshi/ebiten/v2"
+)
+
+// Sized worlds can state their logical screen size, which lets hello and ping
+// answer "how big is a frame" without the cost of drawing one.
+type Sized interface {
+	Size() (int, int)
+}
+
+// Sprite is one entry of a frame's draw list.
+//
+// It mirrors pkg/render's SpriteInfo deliberately instead of importing it: engine
+// subsystems do not import each other (internal/archtest), and a headless host
+// should not drag the renderer in just to describe a rectangle. The JSON field
+// names are the contract, so a tool reads both identically.
+type Sprite struct {
+	Name   string     `json:"name"`
+	Layer  int        `json:"layer"`
+	SortY  float64    `json:"sortY"`
+	Pos    [2]float64 `json:"pos"`
+	Bounds [4]float64 `json:"bounds"`
+	Culled bool       `json:"culled"`
+}
+
+// World is the thing being tested: one game, driven by hand.
+type World interface {
+	// Name identifies the game in "hello" and in error messages.
+	Name() string
+	// Step advances one whole frame and returns how many fixed steps ran.
+	// dt <= 0 means "one fixed step".
+	Step(dt float64) (int, error)
+	// Snapshot returns the frame's scene (camera, renderer counters, game
+	// state) as JSON-able data. The demo decides the fields; the headless layer
+	// only promises to pass them through.
+	Snapshot() (any, error)
+	// Sprites is the last frame's draw list, for "what is on screen".
+	Sprites() []Sprite
+	// Frame returns the logical canvas of the last drawn frame.
+	Frame() (*ebiten.Image, error)
+	// SetAction presses or releases one named action, as the keyboard would.
+	SetAction(name string, down bool) error
+	// Actions lists the action names this world accepts.
+	Actions() []string
+	// Reset returns to the state the world started in.
+	Reset() error
+}
+
+// Request is one command line.
+type Request struct {
+	// ID is echoed back so a client can match replies. Optional.
+	ID int `json:"id,omitempty"`
+	// Cmd is the verb: hello, ping, step, input, press, hold, state, sprites,
+	// frame, actions, reset, quit.
+	Cmd string `json:"cmd"`
+	// N is the frame count for step and hold. Default 1 (step) or 0 (hold).
+	N int `json:"n,omitempty"`
+	// DT is the frame delta for step. 0 means one fixed step.
+	DT float64 `json:"dt,omitempty"`
+	// Action names an input action for input, press and hold.
+	Action string `json:"action,omitempty"`
+	// Down is the state for input; nil means "not given" (an error).
+	Down *bool `json:"down,omitempty"`
+	// Path is the output file or directory for frame.
+	Path string `json:"path,omitempty"`
+	// Limit caps the list length for sprites (0 = all).
+	Limit int `json:"limit,omitempty"`
+}
+
+// Reply is one answer line. OK=false carries Error and nothing else matters.
+type Reply struct {
+	ID    int    `json:"id"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+
+	// Game and Frame/Steps appear on every reply, so a client that lost count
+	// can resynchronise from any answer.
+	Game  string `json:"game,omitempty"`
+	Frame int    `json:"frame,omitempty"`
+	Steps int    `json:"steps,omitempty"`
+
+	// Ran is the fixed steps this command executed.
+	Ran int `json:"ran,omitempty"`
+	// MS is how long the command took.
+	MS float64 `json:"ms,omitempty"`
+
+	// State is the scene snapshot (state, hello).
+	State any `json:"state,omitempty"`
+	// Sprites is the draw list (sprites).
+	Sprites []Sprite `json:"sprites,omitempty"`
+	// Count is len(Sprites) before Limit, so truncation is visible.
+	Count int `json:"count,omitempty"`
+	// Commands lists the accepted verbs (hello).
+	Commands []string `json:"commands,omitempty"`
+	// Actions lists the accepted input names (hello, actions).
+	Actions []string `json:"actions,omitempty"`
+
+	// FramePath, Width, Height, Bytes and Hash describe a written frame.
+	FramePath string `json:"framePath,omitempty"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	Bytes     int    `json:"bytes,omitempty"`
+	Hash      string `json:"hash,omitempty"`
+}
+
+// Commands is the accepted verb list, in documentation order.
+var Commands = []string{
+	"hello", "ping", "step", "input", "press", "hold", "state", "sprites",
+	"frame", "actions", "reset", "quit",
+}
+
+// Session owns a world and serves commands against it. It is not safe for
+// concurrent use: the host serialises commands (it runs them inside its frame
+// callback), which is also what keeps a step and a frame grab ordered.
+type Session struct {
+	World World
+	// MaxStep caps one step/hold command so a typo cannot lock the host for a
+	// minute. 0 means DefaultMaxStep.
+	MaxStep int
+	// Logf, if set, receives one line per command.
+	Logf func(format string, args ...any)
+
+	// pending holds taps queued by "press" that the next step has not consumed
+	// yet. A tap cannot be delivered between two samples of a polling input map:
+	// down and up in the same instant is invisible, which is why a press must
+	// own a frame.
+	pending []string
+}
+
+// DefaultMaxStep is generous on purpose: a 60s run at 60fps is 3600 frames and
+// the platformer steps ~2000/frame/s.
+const DefaultMaxStep = 200000
+
+// Serve reads commands from r and writes replies to w until EOF, "quit", or a
+// write error.
+//
+// It reads whole lines rather than streaming through json.Decoder: a decoder that
+// has hit a syntax error can keep returning that same error without consuming
+// input, and a command loop must always make progress — one bad line, one error
+// reply, next line.
+func (s *Session) Serve(r io.Reader, w io.Writer) error {
+	in := bufio.NewReaderSize(r, 1<<16)
+	out := bufio.NewWriterSize(w, 1<<16)
+
+	for {
+		line, readErr := in.ReadBytes('\n')
+		if line = bytes.TrimSpace(line); len(line) > 0 {
+			var req Request
+			if err := json.Unmarshal(line, &req); err != nil {
+				if werr := writeReply(out, Reply{OK: false, Error: "bad request: " + err.Error()}); werr != nil {
+					return werr
+				}
+			} else {
+				rep, quit := s.handle(req)
+				if err := writeReply(out, rep); err != nil {
+					return err
+				}
+				if quit {
+					return nil
+				}
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				return nil
+			}
+			return readErr
+		}
+	}
+}
+
+// Do runs one command and returns its reply. The second result means "stop
+// serving".
+//
+// Serve is the loop; Do is the unit. A host with its own main loop (Ebiten's
+// frame callback) drives commands through Do instead of handing its stdin to
+// Serve, so world mutations and frame grabs stay on one thread.
+func (s *Session) Do(req Request) (Reply, bool) { return s.handle(req) }
+
+func writeReply(w *bufio.Writer, rep Reply) error {
+	data, err := json.Marshal(rep)
+	if err != nil {
+		data = []byte(`{"ok":false,"error":"reply is not encodable"}`)
+	}
+	if _, err := w.Write(append(data, '\n')); err != nil {
+		return err
+	}
+	return w.Flush()
+}
+
+// handle runs one command. The second result means "stop serving".
+//
+// The results are named so the recover below can replace them: with unnamed
+// results the return values are already copied out by the time a deferred
+// function runs, and a recovered panic would silently become an empty reply.
+func (s *Session) handle(req Request) (rep Reply, quit bool) {
+	start := time.Now()
+	rep = Reply{ID: req.ID}
+
+	defer func() {
+		// A panic inside a world (a nil sprite, a closed image) must come back
+		// as a failed command, not as a dead host: the whole point of driving a
+		// game from a test harness is that the harness survives it.
+		if p := recover(); p != nil {
+			rep = s.decorate(Reply{ID: req.ID, OK: false, Error: fmt.Sprintf("panic: %v", p)})
+		}
+	}()
+
+	if s.World != nil {
+		rep.Game = s.World.Name()
+	}
+	if s.Logf != nil {
+		s.Logf("headless: %s %+v", req.Cmd, req)
+	}
+
+	switch req.Cmd {
+	case "hello", "ping":
+		rep.OK = true
+		rep.Commands = Commands
+		if s.World != nil {
+			rep.Actions = s.World.Actions()
+			if req.Cmd == "hello" {
+				state, err := s.World.Snapshot()
+				if err != nil {
+					return s.fail(req, err), false
+				}
+				rep.State = state
+			}
+		}
+
+	case "step":
+		n := req.N
+		if n <= 0 {
+			n = 1
+		}
+		if max := s.maxStep(); n > max {
+			return s.fail(req, fmt.Errorf("step %d exceeds MaxStep %d", n, max)), false
+		}
+		ran, err := s.runSteps(n, req.DT)
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		rep.Ran = ran
+		rep.OK = true
+
+	case "input":
+		if req.Down == nil {
+			return s.fail(req, errors.New("input needs \"down\": true or false")), false
+		}
+		if err := s.World.SetAction(req.Action, *req.Down); err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+
+	case "press":
+		if req.Action == "" {
+			return s.fail(req, errors.New("press needs \"action\"")), false
+		}
+		// Queue it: the next step presses it for its first frame and releases it
+		// after, so "press jump; step 20" jumps on the frame the player would.
+		s.pending = append(s.pending, req.Action)
+		rep.OK = true
+
+	case "hold":
+		n := req.N
+		if n <= 0 {
+			n = 1
+		}
+		if max := s.maxStep(); n > max {
+			return s.fail(req, fmt.Errorf("hold %d exceeds MaxStep %d", n, max)), false
+		}
+		if err := s.World.SetAction(req.Action, true); err != nil {
+			return s.fail(req, err), false
+		}
+		ran, err := s.runSteps(n, req.DT)
+		rep.Ran = ran
+		if err != nil {
+			// Release even if a step failed: half a press is a stuck key.
+			_ = s.World.SetAction(req.Action, false)
+			return s.fail(req, err), false
+		}
+		// Release even if a step failed: half a press is a stuck key.
+		if err := s.World.SetAction(req.Action, false); err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+
+	case "state":
+		state, err := s.World.Snapshot()
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.State = state
+
+	case "sprites":
+		all := s.World.Sprites()
+		rep.Count = len(all)
+		if req.Limit > 0 && len(all) > req.Limit {
+			all = all[:req.Limit]
+		}
+		rep.OK = true
+		rep.Sprites = all
+
+	case "frame":
+		path, w, h, n, hash, err := s.writeFrame(req.Path)
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.FramePath, rep.Width, rep.Height, rep.Bytes, rep.Hash = path, w, h, n, hash
+
+	case "actions":
+		rep.OK = true
+		if s.World != nil {
+			rep.Actions = s.World.Actions()
+		}
+
+	case "reset":
+		if err := s.World.Reset(); err != nil {
+			return s.fail(req, err), false
+		}
+		state, err := s.World.Snapshot()
+		if err != nil {
+			return s.fail(req, err), false
+		}
+		rep.OK = true
+		rep.State = state
+
+	case "quit":
+		rep.OK = true
+		quit = true
+
+	default:
+		return s.fail(req, fmt.Errorf("unknown command %q (try hello)", req.Cmd)), false
+	}
+
+	rep = s.decorate(rep)
+	rep.MS = float64(time.Since(start).Microseconds()) / 1000.0
+	return rep, quit
+}
+
+// runSteps advances n frames, delivering queued taps on the first one.
+func (s *Session) runSteps(n int, dt float64) (int, error) {
+	if n <= 0 {
+		n = 1
+	}
+	taps := s.pending
+	s.pending = nil
+	for _, a := range taps {
+		if err := s.World.SetAction(a, true); err != nil {
+			return 0, err
+		}
+	}
+
+	ran := 0
+	var firstErr error
+	for i := 0; i < n; i++ {
+		steps, err := s.World.Step(dt)
+		ran += steps
+		if err != nil {
+			firstErr = err
+			break
+		}
+		if i == 0 {
+			// One frame down is a tap: the map saw the press, and the next sample
+			// sees the release, which is exactly what JustPressed means.
+			for _, a := range taps {
+				if rerr := s.World.SetAction(a, false); rerr != nil && firstErr == nil {
+					firstErr = rerr
+				}
+			}
+		}
+	}
+	return ran, firstErr
+}
+
+// decorate fills the fields every reply carries, so a tool never has to draw a
+// frame just to learn the name and the size of the world it is driving.
+func (s *Session) decorate(rep Reply) Reply {
+	if s.World == nil {
+		return rep
+	}
+	if rep.Game == "" {
+		rep.Game = s.World.Name()
+	}
+	if sz, ok := s.World.(Sized); ok && rep.Width == 0 {
+		rep.Width, rep.Height = sz.Size()
+	}
+	if n, ok := s.World.(interface{ FrameNumber() int }); ok {
+		rep.Frame = n.FrameNumber()
+	}
+	if n, ok := s.World.(interface{ TotalSteps() int }); ok {
+		rep.Steps = n.TotalSteps()
+	}
+	return rep
+}
+
+func (s *Session) fail(req Request, err error) Reply {
+	rep := s.decorate(Reply{ID: req.ID, OK: false, Error: err.Error()})
+	return rep
+}
+
+func (s *Session) maxStep() int {
+	if s.MaxStep > 0 {
+		return s.MaxStep
+	}
+	return DefaultMaxStep
+}
+
+// writeFrame encodes the current logical canvas. A path ending in .png is that
+// file; anything else (empty, a separator, an existing directory, a bare name) is
+// a capture directory and gets frame.png plus scene.json. The scene next to the PNG is the same JSON "state"
+// returns, so a screenshot and the numbers describing it never drift apart.
+func (s *Session) writeFrame(path string) (string, int, int, int, string, error) {
+	img, err := s.World.Frame()
+	if err != nil {
+		return "", 0, 0, 0, "", err
+	}
+	if img == nil {
+		return "", 0, 0, 0, "", errors.New("frame: the world has no drawn frame yet (step once first)")
+	}
+
+	// A path ending in .png is that file; anything else is a capture directory
+	// (frame.png + scene.json), which is what the FOX_CAPTURE hook produces too.
+	dirMode := path == "" ||
+		strings.HasSuffix(path, "/") ||
+		strings.HasSuffix(path, string(os.PathSeparator)) ||
+		!strings.EqualFold(filepath.Ext(path), ".png")
+	if !dirMode {
+		if st, err := os.Stat(path); err == nil && st.IsDir() {
+			dirMode = true
+		}
+	}
+	file := path
+	if dirMode {
+		dir := path
+		if dir == "" {
+			dir = "."
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", 0, 0, 0, "", err
+		}
+		file = filepath.Join(dir, "frame.png")
+		if err := s.writeScene(filepath.Join(dir, "scene.json")); err != nil {
+			return "", 0, 0, 0, "", err
+		}
+	} else if d := filepath.Dir(file); d != "" {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return "", 0, 0, 0, "", err
+		}
+	}
+
+	bounds := img.Bounds()
+	sum := sha256.New()
+	f, err := os.Create(file)
+	if err != nil {
+		return "", 0, 0, 0, "", err
+	}
+	defer f.Close()
+	if err := png.Encode(io.MultiWriter(f, sum), img); err != nil {
+		return "", 0, 0, 0, "", err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return "", 0, 0, 0, "", err
+	}
+	return file, bounds.Dx(), bounds.Dy(), int(st.Size()), hex.EncodeToString(sum.Sum(nil))[:16], nil
+	// ("file" is the PNG, not the directory the caller passed: a harness wants
+	// the path it can open.)
+}
+
+func (s *Session) writeScene(path string) error {
+	state, err := s.World.Snapshot()
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o644)
+}
+
+// Client is the other end: one request line, one reply line, one call at a time.
+type Client struct {
+	mu   sync.Mutex
+	in   *bufio.Reader
+	out  io.Writer
+	next int
+}
+
+// NewClient wraps the pipes of a running host.
+func NewClient(r io.Reader, w io.Writer) *Client {
+	return &Client{in: bufio.NewReaderSize(r, 1<<16), out: w}
+}
+
+// Call sends one request and reads its reply. IDs are assigned by the client
+// when the caller leaves them at zero, and a reply with a different ID is
+// skipped — that only happens if a previous call timed out, and silently
+// accepting the stale line would misattribute state.
+func (c *Client) Call(req Request) (Reply, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.next++
+	if req.ID == 0 {
+		req.ID = c.next
+	}
+	data, err := json.Marshal(req)
+	if err != nil {
+		return Reply{}, err
+	}
+	if _, err := c.out.Write(append(data, '\n')); err != nil {
+		return Reply{}, err
+	}
+	for {
+		line, err := c.in.ReadBytes('\n')
+		if err != nil {
+			return Reply{}, err
+		}
+		var rep Reply
+		if err := json.Unmarshal(line, &rep); err != nil {
+			return Reply{}, fmt.Errorf("headless: bad reply %q: %w", strings.TrimSpace(string(line)), err)
+		}
+		if rep.ID == req.ID {
+			return rep, nil
+		}
+	}
+}
+
+// Raw sends a line verbatim and returns the next reply, whatever its ID: a line
+// that does not parse carries no ID for the server to echo. It exists so that
+// tests and tools can prove malformed input is answered instead of ignored.
+func (c *Client) Raw(line string) (Reply, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if _, err := c.out.Write([]byte(strings.TrimRight(line, "\n") + "\n")); err != nil {
+		return Reply{}, err
+	}
+	data, err := c.in.ReadBytes('\n')
+	if err != nil {
+		return Reply{}, err
+	}
+	var rep Reply
+	if err := json.Unmarshal(data, &rep); err != nil {
+		return Reply{}, fmt.Errorf("headless: bad reply %q: %w", strings.TrimSpace(string(data)), err)
+	}
+	return rep, nil
+}
+
+// Image decodes a PNG written by a "frame" command, for callers that would
+// rather compare pictures than read a hash.
+func Image(path string) (image.Image, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return png.Decode(f)
+}

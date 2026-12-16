@@ -75,7 +75,7 @@ enough to orient without guessing.
 
 ## The tools
 
-Nineteen tools in eight providers. `fox_status` prints exactly this grouping, so
+Thirty-one tools in nine providers. `fox_status` prints exactly this grouping, so
 an agent can rediscover it at runtime instead of trusting a stale list.
 
 | Provider | Tool | What it does | Notable arguments |
@@ -97,6 +97,18 @@ an agent can rediscover it at runtime instead of trusting a stale list.
 | demo | `fox_zoom` | Crop a rectangle of the canvas and magnify it by an integer factor | `x`, `y`, `w`, `h`, `scale` (1–8) |
 | demo | `fox_pixels` | Dominant colours with their share, plus exact colours at sample points | `points` (`[[x,y],…]`), `top` |
 | demo | `fox_scene` | The same frame as text: camera, counters, timings, draw order, raw JSON | `frames`, `limit` |
+| headless | `fox_headless_start` | Launch `cmd/fox-headless` (one session at a time; rebuilds when the tree is newer than the binary) | `game` (`platformer`/`topdown`), `auto`, `hud`, `assets`, `rebuild`, `tps` |
+| headless | `fox_headless_step` | Advance n frames as fast as the machine allows | `n` |
+| headless | `fox_headless_input` | Hold or release an action | `action`, `down` |
+| headless | `fox_headless_press` | Queue a tap: held for the next step's first frame only | `action` |
+| headless | `fox_headless_hold` | Press, step n frames, release | `action`, `frames` |
+| headless | `fox_headless_state` | The game's own JSON snapshot (camera, player, counters) | — |
+| headless | `fox_headless_sprites` | The last frame's draw list: name, layer, position, culled | `limit`, `all` |
+| headless | `fox_headless_frame` | Grab a frame, default inline as a PNG image block | `path`, `inline` |
+| headless | `fox_headless_actions` | The action names this game exposes | — |
+| headless | `fox_headless_reset` | Rebuild the world at frame 0 | — |
+| headless | `fox_headless_status` | Session state: pid, frame, steps, queued commands, stderr tail | — |
+| headless | `fox_headless_stop` | `quit`, then kill after 5 s if the host is stuck | — |
 | tasks | `fox_tasks` | List the commands declared in `mcp/tasks.json` | — |
 | tasks | `fox_task` | Run one declared command by name | `name`, `args` |
 
@@ -121,6 +133,11 @@ Design details worth knowing:
   and a broken file mid-edit is skipped instead of producing nonsense.
 - Every tool has a 180 s deadline, and a panicking handler cannot take the
   server down: `recover` turns it into a tool error.
+- **The headless tools are a proxy, not an in-process copy.** `fox_headless_*`
+  speaks the line protocol of a separate `cmd/fox-headless` process, so the
+  windowed demo and the scripted demo run the same code and the AI drives the
+  same build a human would. See [HEADLESS.md](HEADLESS.md) for the protocol, the
+  paths, and the 25 acceptance checks.
 
 ## Extending the bridge
 
