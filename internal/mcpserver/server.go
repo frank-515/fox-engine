@@ -33,6 +33,7 @@ type Server struct {
 	version string
 	tools   map[string]*Tool
 	order   []string
+	groupOf map[string]string // tool name -> provider name
 	log     *log.Logger
 	timeout time.Duration
 }
@@ -56,6 +57,7 @@ func New(root, version string) (*Server, error) {
 		root:    abs,
 		version: version,
 		tools:   make(map[string]*Tool),
+		groupOf: make(map[string]string),
 		// stderr only: stdout is the protocol channel, and a stray log line
 		// there would corrupt the stream.
 		log:     log.New(os.Stderr, "fox-mcp: ", log.LstdFlags),
@@ -68,6 +70,41 @@ func New(root, version string) (*Server, error) {
 // Root returns the repository root every tool is confined to.
 func (s *Server) Root() string { return s.root }
 
+// registerAll loads every provider into the registry. Adding a feature means
+// adding a Provider to s.providers, nothing else.
+func (s *Server) registerAll() {
+	for _, p := range s.providers() {
+		for _, t := range p.Tools() {
+			s.registerTool(p.Name(), t)
+		}
+	}
+}
+
+// Providers returns the registered provider names in order.
+func (s *Server) Providers() []string {
+	seen := make(map[string]bool, len(s.order))
+	var out []string
+	for _, name := range s.order {
+		g := s.groupOf[name]
+		if !seen[g] {
+			seen[g] = true
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// ToolsUnder returns the tool names a provider contributed, in order.
+func (s *Server) ToolsUnder(group string) []string {
+	var out []string
+	for _, name := range s.order {
+		if s.groupOf[name] == group {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // Tools returns the registered tool names in registration order.
 func (s *Server) Tools() []string {
 	out := make([]string, len(s.order))
@@ -75,11 +112,17 @@ func (s *Server) Tools() []string {
 	return out
 }
 
-func (s *Server) register(t *Tool) {
+// registerTool adds one tool under a provider name. Duplicates panic at startup:
+// a silently shadowed tool is a bug in the server, not something to recover from.
+func (s *Server) registerTool(group string, t *Tool) {
 	if _, dup := s.tools[t.Name]; dup {
 		panic("mcpserver: duplicate tool " + t.Name)
 	}
+	if t.Handler == nil || t.Schema == nil {
+		panic("mcpserver: tool " + t.Name + " needs a schema and a handler")
+	}
 	s.tools[t.Name] = t
+	s.groupOf[t.Name] = group
 	s.order = append(s.order, t.Name)
 }
 

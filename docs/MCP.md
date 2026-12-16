@@ -70,23 +70,35 @@ built binary avoids recompiling on every start:
 ```
 
 `fox_status` is the first call to make in a new session: it returns the module
-path, the git state and the tool list, which is enough to orient without
-guessing.
+path, the git state, the tools grouped by provider and the declared tasks —
+enough to orient without guessing.
 
 ## The tools
 
-| Tool | What it does | Notable arguments |
-| --- | --- | --- |
-| `fox_status` | Module path, git describe/log/status, Go version, package count, tool list | — |
-| `fox_tree` | Directory listing with sizes, `.git` / `dist` skipped | `path`, `depth` (1–6, default 2) |
-| `fox_read` | Text file with line numbers | `path`, `startLine`, `maxLines` (default 400, cap 2 MB read) |
-| `fox_write` | Create or overwrite a file (creates directories) | `path`, `content` |
-| `fox_grep` | Regular-expression search across the tree | `pattern`, `glob`, `ignoreCase`, `maxResults` (default 80) |
-| `fox_go` | One of a closed set of Go tasks | `task`: `build`, `vet`, `test`, `test-race`, `test-verbose`, `bench`, `tidy`, `fmt-check`, `fmt`; `packages` |
-| `fox_git` | Read-only git | `action`: `status`, `log`, `diff`, `describe`, `show`, `branch`; `args` |
-| `fox_docs` | Search README / PLAN / CHANGELOG / `docs/`, reports the nearest heading | `query`, `maxResults` |
-| `fox_frame` | Render one frame of `examples/topdown` and return the PNG | `frames` (default 45) |
-| `fox_scene` | Same frame, text only: camera, counters, timings, draw order, raw `scene.json` | `frames`, `limit` |
+Nineteen tools in eight providers. `fox_status` prints exactly this grouping, so
+an agent can rediscover it at runtime instead of trusting a stale list.
+
+| Provider | Tool | What it does | Notable arguments |
+| --- | --- | --- | --- |
+| status | `fox_status` | Module, git describe/log/status, Go version, packages, tools per provider, declared tasks | — |
+| repo | `fox_tree` | Directory listing with sizes; skips `.git`, `dist`, `node_modules`, `bin` | `path`, `depth` (1–6, default 2) |
+| repo | `fox_read` | Text file with line numbers and a window | `path`, `startLine`, `maxLines` (default 400, 2 MB cap) |
+| repo | `fox_stat` | Kind, size, mode, mtime, entry count — look before you read | `path` |
+| repo | `fox_grep` | Regex search across the tree | `pattern`, `glob`, `ignoreCase`, `maxResults` (default 80) |
+| repo | `fox_symbol` | Go declarations by name: function signatures (bodies never printed), types, consts, vars; methods match their receiver's type too | `name`, `kind` (`any`/`func`/`type`/`const`/`var`), `tests`, `maxResults` |
+| repo | `fox_todo` | TODO / FIXME / XXX / HACK markers with counts — the repository's own backlog | `glob`, `maxResults` |
+| edit | `fox_write` | Create or overwrite a whole file (creates directories) | `path`, `content` |
+| edit | `fox_apply` | Up to 32 search-and-replace edits, validated before anything is written | `edits[]{path, find, replace, expect}` |
+| build | `fox_go` | Closed set of Go tasks | `task`: `build`, `vet`, `test`, `test-race`, `test-verbose`, `bench`, `tidy`, `fmt-check`, `fmt`; `packages` |
+| build | `fox_deps` | Direct vs indirect requirements from `go.mod`, module-graph size | — |
+| git | `fox_git` | Read-only git | `action`: `status`, `log`, `diff`, `describe`, `show`, `branch`; `args` |
+| docs | `fox_docs` | Search PLAN / DECISIONS / ADRs / CHANGELOG / README, reports the nearest heading | `query`, `maxResults` |
+| demo | `fox_frame` | Render one frame of `examples/topdown`, return the PNG | `frames` (default 45) |
+| demo | `fox_zoom` | Crop a rectangle of the canvas and magnify it by an integer factor | `x`, `y`, `w`, `h`, `scale` (1–8) |
+| demo | `fox_pixels` | Dominant colours with their share, plus exact colours at sample points | `points` (`[[x,y],…]`), `top` |
+| demo | `fox_scene` | The same frame as text: camera, counters, timings, draw order, raw JSON | `frames`, `limit` |
+| tasks | `fox_tasks` | List the commands declared in `mcp/tasks.json` | — |
+| tasks | `fox_task` | Run one declared command by name | `name`, `args` |
 
 Design details worth knowing:
 
@@ -99,8 +111,83 @@ Design details worth knowing:
   `git log -1` works. There is no path to `git commit`, `git push` or a shell.
 - **Writes refuse `.git`.** Committing is the human's decision; the server does
   not stage or commit anything.
+- **`fox_apply` is transactional.** Every edit in the call is checked first —
+  file exists, the `find` text is present, the occurrence count matches `expect`
+  — and only then is anything written. A rejected batch leaves the tree exactly
+  as it was, which is what makes it safe for an agent to send a dozen edits at
+  once. `expect` defaults to 1; pass `0` to mean "any number".
+- **`fox_symbol` parses, it does not grep.** It walks the packages with
+  `go/parser`, so a function listing is the real signature with the body removed,
+  and a broken file mid-edit is skipped instead of producing nonsense.
 - Every tool has a 180 s deadline, and a panicking handler cannot take the
   server down: `recover` turns it into a tool error.
+
+## Extending the bridge
+
+Two ways in, one for data and one for code. Both are additive: neither touches
+the protocol layer.
+
+### 1. Declared tasks (`mcp/tasks.json`)
+
+Anything beyond build/test that the project needs — asset packing, codegen, a
+benchmark sweep — is a task, not a new tool:
+
+```json
+{
+  "tasks": [
+    {
+      "name": "shot",
+      "description": "Render one frame into dist/capture/.",
+      "command": ["make", "shot"],
+      "env": { "FOX_CAPTURE_FRAME": "45" },
+      "timeoutSeconds": 120
+    }
+  ]
+}
+```
+
+Rules, all enforced in `loadTasks`:
+
+- `name` is `^[a-z][a-z0-9_-]{0,31}$`.
+- `command` is an argv array, never a shell string, and `command[0]` must be one
+  of `go`, `gofmt`, `make`, `git`, `golangci-lint`, `staticcheck`. Adding a
+  binary is a deliberate edit to `taskBinaries` in the server.
+- `timeoutSeconds` is 0–300; 0 means the default of 120.
+- Extra arguments passed to `fox_task` must match `^[A-Za-z0-9._/:=@%,+-]{1,120}$`.
+
+The manifest is re-read on every call, so an agent can add a task with
+`fox_write` and run it on the next call — no restart. That is the whole
+data-driven extension story, and it is why the server never needs a shell.
+
+### 2. A new provider (Go)
+
+A tool that needs real logic becomes a `Provider`:
+
+```go
+type Provider interface {
+	Name() string      // groups tools in fox_status
+	Tools() []*Tool    // definitions; handlers live on *Server or your own type
+}
+```
+
+Add one method set, then list it in `Server.providers()`:
+
+```go
+func (s *Server) providers() []Provider {
+	return []Provider{
+		&statusProvider{s}, &repoProvider{s}, &editProvider{s},
+		&buildProvider{s}, &gitProvider{s}, &docsProvider{s},
+		&demoProvider{s}, &taskProvider{s},
+		&myAtlasProvider{s}, // <- new
+	}
+}
+```
+
+`registerTool` rejects a duplicate name, a nil schema or a nil handler at
+startup, so a mistake in a provider fails loudly on launch rather than when a
+model happens to call it. Tool schemas are plain `map[string]any` built with
+`objSchema` / `strProp` / `intProp` / `boolProp`, which keeps `tools/list`
+output honest without a reflection layer.
 
 ## The capture contract
 
@@ -157,6 +244,9 @@ capture; that is the demo running, not a bug.
 ## Limits
 
 - **macOS only**, like the rest of the project.
+- The pixel tools (`fox_frame`, `fox_zoom`, `fox_pixels`, `fox_scene`) all run
+  the demo, so each call costs about a second of game clock plus a `go run`.
+  Batch your questions instead of calling them in a loop.
 - `fox_frame` needs a usable window/GL context. Over SSH with no display the demo
   cannot start; `fox_scene` has the same requirement because it takes the same
   path.

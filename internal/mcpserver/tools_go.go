@@ -37,7 +37,13 @@ func (s *Server) toolStatus(ctx context.Context, _ map[string]any) (*callResult,
 			fmt.Fprintf(&b, "           %s\n", strings.TrimPrefix(p, modulePath(s.root)+"/"))
 		}
 	}
-	fmt.Fprintf(&b, "tools      %s\n", strings.Join(s.Tools(), " "))
+	fmt.Fprintf(&b, "tools      %d in %d providers\n", len(s.Tools()), len(s.Providers()))
+	for _, group := range s.Providers() {
+		fmt.Fprintf(&b, "           %-8s %s\n", group, strings.Join(s.ToolsUnder(group), " "))
+	}
+	if tasks := declaredTaskNames(s); tasks != "" {
+		fmt.Fprintf(&b, "tasks      %s\n", tasks)
+	}
 	return textResult("%s", b.String()), nil
 }
 

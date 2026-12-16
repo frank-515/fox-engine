@@ -1,11 +1,15 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -163,4 +167,162 @@ func summarize(sc *sceneFile, limit int) string {
 		fmt.Fprintf(&b, "  ... %d more drawn sprites\n", sc.Renderer.Drawn-shown)
 	}
 	return b.String()
+}
+
+// captureImage is capture plus a decoded PNG, for the tools that inspect pixels
+// rather than print numbers.
+func (s *Server) captureImage(ctx context.Context, frames int) (img image.Image, runLog string, err error) {
+	dir, _, runLog, err := s.capture(ctx, frames)
+	defer os.RemoveAll(dir)
+	if err != nil {
+		return nil, runLog, err
+	}
+	f, oerr := os.Open(filepath.Join(dir, "frame.png"))
+	if oerr != nil {
+		return nil, runLog, oerr
+	}
+	defer f.Close()
+	decoded, derr := png.Decode(f)
+	if derr != nil {
+		return nil, runLog, derr
+	}
+	return decoded, runLog, nil
+}
+
+// toolZoom crops and magnifies part of a frame. Checking a 6x view of one
+// sprite's feet is how a depth-sorting change gets verified, and doing that by
+// hand was the old workflow.
+func (s *Server) toolZoom(ctx context.Context, args map[string]any) (*callResult, error) {
+	x, y := argInt(args, "x", 0), argInt(args, "y", 0)
+	w, h := argInt(args, "w", 160), argInt(args, "h", 90)
+	scale := argInt(args, "scale", 4)
+	if scale < 1 {
+		scale = 1
+	}
+	if scale > 8 {
+		scale = 8
+	}
+	if w < 1 || h < 1 {
+		return errorResult("w and h must be at least 1 canvas pixel"), nil
+	}
+
+	img, runLog, err := s.captureImage(ctx, argInt(args, "frames", 45))
+	if err != nil {
+		return errorResult("capture failed: %v\n%s", err, runLog), nil
+	}
+	b := img.Bounds()
+	if x < 0 || y < 0 || x+w > b.Dx() || y+h > b.Dy() {
+		return errorResult("crop [%d, %d, %dx%d] is outside the %dx%d canvas", x, y, w, h, b.Dx(), b.Dy()), nil
+	}
+
+	crop := image.NewNRGBA(image.Rect(0, 0, w*scale, h*scale))
+	for dy := 0; dy < h*scale; dy++ {
+		for dx := 0; dx < w*scale; dx++ {
+			src := img.At(b.Min.X+x+dx/scale, b.Min.Y+y+dy/scale)
+			crop.Set(dx, dy, src)
+		}
+	}
+
+	var out bytes.Buffer
+	if err := png.Encode(&out, crop); err != nil {
+		return errorResult("encode crop: %v", err), nil
+	}
+	caption := fmt.Sprintf("crop [%d, %d, %dx%d] at %dx, canvas %dx%d",
+		x, y, w, h, scale, b.Dx(), b.Dy())
+	return imageResult(caption, out.Bytes()), nil
+}
+
+// toolPixels answers colour questions without a picture: dominant colours with
+// their share, plus named sample points.
+func (s *Server) toolPixels(ctx context.Context, args map[string]any) (*callResult, error) {
+	img, runLog, err := s.captureImage(ctx, argInt(args, "frames", 45))
+	if err != nil {
+		return errorResult("capture failed: %v\n%s", err, runLog), nil
+	}
+	top := argInt(args, "top", 6)
+	if top < 1 {
+		top = 6
+	}
+	b := img.Bounds()
+
+	hist := make(map[uint32]int, 256)
+	transparent := 0
+	for py := b.Min.Y; py < b.Max.Y; py++ {
+		for px := b.Min.X; px < b.Max.X; px++ {
+			r, g, bl, a := img.At(px, py).RGBA()
+			if a == 0 {
+				transparent++
+				continue
+			}
+			key := (r>>8)<<24 | (g>>8)<<16 | (bl>>8)<<8 | (a >> 8)
+			hist[key]++
+		}
+	}
+	keys := make([]uint32, 0, len(hist))
+	for k := range hist {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return hist[keys[i]] > hist[keys[j]] })
+
+	total := b.Dx()*b.Dy() - transparent
+	var out strings.Builder
+	fmt.Fprintf(&out, "canvas %dx%d, %d opaque pixels", b.Dx(), b.Dy(), total)
+	if transparent > 0 {
+		fmt.Fprintf(&out, ", %d transparent", transparent)
+	}
+	out.WriteString("\ndominant colours\n")
+	for i, k := range keys {
+		if i >= top {
+			break
+		}
+		share := float64(hist[k]) / float64(total) * 100
+		fmt.Fprintf(&out, "  %s  %5.1f%%  (%d px)\n", hexOf(k), share, hist[k])
+	}
+
+	points, perr := parsePoints(args["points"])
+	if perr != nil {
+		return errorResult("%v", perr), nil
+	}
+	if len(points) > 0 {
+		out.WriteString("samples\n")
+		for _, p := range points {
+			if p[0] < b.Min.X || p[0] >= b.Max.X || p[1] < b.Min.Y || p[1] >= b.Max.Y {
+				fmt.Fprintf(&out, "  (%d, %d) outside the canvas\n", p[0], p[1])
+				continue
+			}
+			r, g, bl, a := img.At(p[0], p[1]).RGBA()
+			fmt.Fprintf(&out, "  (%3d, %3d)  #%02x%02x%02x  alpha %3d\n",
+				p[0], p[1], r>>8, g>>8, bl>>8, a>>8)
+		}
+	}
+	return textResult("%s", out.String()), nil
+}
+
+func hexOf(key uint32) string {
+	return fmt.Sprintf("#%02x%02x%02x", key>>24&0xff, key>>16&0xff, key>>8&0xff)
+}
+
+// parsePoints accepts [[x, y], ...] as JSON numbers.
+func parsePoints(raw any) ([][2]int, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("points must be an array of [x, y] pairs")
+	}
+	out := make([][2]int, 0, len(list))
+	for i, item := range list {
+		pair, ok := item.([]any)
+		if !ok || len(pair) != 2 {
+			return nil, fmt.Errorf("points[%d] must be a [x, y] pair", i)
+		}
+		x, okx := pair[0].(float64)
+		y, oky := pair[1].(float64)
+		if !okx || !oky {
+			return nil, fmt.Errorf("points[%d] must contain two numbers", i)
+		}
+		out = append(out, [2]int{int(x), int(y)})
+	}
+	return out, nil
 }

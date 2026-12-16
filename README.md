@@ -58,8 +58,9 @@ wireframe layer, `Esc` quits. Walk into a wall to feel the shake.
 | Camera: zoom, level bounds, smooth follow, screen shake, pick/unproject | done |
 | Chinese/Japanese/Korean text with cached glyphs (Fusion Pixel 12px) | done |
 | Debug wireframe layer (boxes, lines, crosses) | done, `F2` |
-| AI development bridge: MCP server with read/write/build/test/git/docs tools | done, [docs/MCP.md](docs/MCP.md) |
-| Frame capture: one PNG + one scene dump per run, for humans and machines | done, `fox_frame` / `fox_scene` |
+| AI development bridge: MCP server, 19 tools in 8 providers | done, [docs/MCP.md](docs/MCP.md) |
+| Frame capture and inspection: PNG, zoom, colour sampling, scene dump | done, `fox_frame` / `fox_zoom` / `fox_pixels` / `fox_scene` |
+| Extending the bridge: `Provider` in Go, `mcp/tasks.json` for commands | done |
 | ECS, physics, assets, UI, audio | phase 3 onward |
 
 ## Design in one screen

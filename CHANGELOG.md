@@ -4,6 +4,42 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.4.0-toolkit] - 2026-12-16
+
+The bridge grows from ten tools to nineteen and gains an extension story, so the
+tool set can follow the project instead of being frozen in the server.
+
+### Added
+- `Provider` interface in `internal/mcpserver`: tools now arrive in named
+  bundles (status, repo, edit, build, git, docs, demo, tasks). Adding a feature
+  means implementing two methods and listing the provider in `providers()`;
+  `registerTool` rejects duplicate names and nil schemas/handlers at startup.
+- `mcp/tasks.json` + `fox_tasks` / `fox_task`: declared project commands, re-read
+  on every call, with an argv allowlist (go, gofmt, make, git, golangci-lint,
+  staticcheck), 0-300 s timeouts and validated extra arguments. This is how the
+  set extends without a shell and without recompiling.
+- `fox_apply`: up to 32 search-and-replace edits in one call, fully validated
+  before the first write, so a rejected batch changes nothing.
+- `fox_symbol`: declarations from `go/parser` — real signatures without bodies,
+  types, consts, vars; a method also matches its receiver's type.
+- `fox_todo`: TODO / FIXME / XXX / HACK markers with counts and locations.
+- `fox_deps`: direct versus indirect requirements from `go.mod`, plus the size of
+  the module graph.
+- `fox_stat`: kind, size, mode, mtime and entry count for one path.
+- `fox_zoom`: crop a canvas rectangle and magnify it 1-8x, returning just that
+  crop — the manual 6x check from phase 2 as a tool.
+- `fox_pixels`: dominant colours with their share, plus exact colours at named
+  points, so a tint or a flash can be asserted without a human looking.
+- `fox_status` now prints tools grouped by provider and the declared task names.
+- Tests for every new tool, including apply's transactionality, symbol's
+  receiver matching, the task manifest's validation and `parsePoints`.
+
+### Changed
+- `internal/mcpserver/tools.go` replaced by `providers.go`; handlers moved into
+  `tools_edit.go`, `tools_ast.go`, `tools_deps.go` and `tools_tasks.go`.
+- `fox_deps` deliberately does not shell out to `go mod why`: it downloads
+  modules, turning a one-second question into a network call.
+
 ## [v0.3.0-mcp] - 2026-12-16
 
 Phase 2.5 — the AI bridge. No engine feature is added here; instead the engine
