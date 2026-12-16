@@ -117,8 +117,9 @@ func (g *game) Inspect() *inspect.Registry {
 	})
 
 	a := r.Object("world/anim", "the animation the fox is playing")
-	a.Text("clip", "current clip name (idle, run)", func() string { return g.state.Clip() }, nil)
-	a.Num("frame", "frame inside the clip", func() float64 { return float64(g.state.Index()) }, nil, 0, 0)
+	a.Text("clip", "current clip name (idle, run, jump, fall, hurt)", func() string { return g.machine.Clip() }, nil)
+	a.Num("frame", "frame inside the clip", func() float64 { return float64(g.machine.Index()) }, nil, 0, 0)
+	a.Text("state", "state machine node", func() string { return g.machine.State() }, nil)
 
 	s := r.Object("world/save", "what persists between runs")
 	s.Text("level", "saved level name", func() string { return g.save.Level }, nil)

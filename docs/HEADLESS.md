@@ -132,6 +132,7 @@ type World interface {
 | `advance` | — | 说话键再按一次：先补完打字机，再前进；节点在等选择时**拒绝**（替玩家回答问题是错的） |
 | `choose` | `index`（0 起） | 按 `dialogue.choices` 的下标作答；和 `ui` 里的 `dlg.choice.N` 同一个编号。选择不是前进，打字中也能选 |
 | `overlay` | `visible`、`details`（都可省） | 读或拨 F1/F3 调试浮层：省参数 = 只读（`overlayShown`/`overlayDetail`/`overlay[]`）；给了开关就改，改完补跑一帧让文字与本帧一致；demo 没编进浮层时**改**会报错，**读**答"隐藏、0 行" |
+| `anim` | `key`、`value`（都可省） | 动画状态机：省参数 = 只读（`anim`：`state`、`time`、`clip`、`index`、`fading`、`params[]`、`samples[]`、`nodes[]`、`arrows[]`、`recent[]`）；给了 `key`/`value` 就写参数（数值与 `true`/`false` 按声明解释，其余当 trigger 拉一下），并补跑一帧让箭头真的走 |
 | `inspect` | — | 活状态的检视树：`tree[]`（类型、名字、字段）+ `paths[]`（可写的路径）+ `undoDepth` |
 | `get` | `key`（路径） | 活状态里某个字段的值；路径错**报错并列出同级字段**，不回 null |
 | `set` | `key`、`value` | 改活状态；`value` 是字符串（`"140"`），类型按字段本身的类型解；可 `undo` |
@@ -264,7 +265,7 @@ fmt.Println(rep.Hash, rep.Width, rep.Height, rep.Bytes)
 
 ### 给 AI（MCP）
 
-`internal/mcpserver/tools_headless.go` 暴露 28 个工具，一个回合大概长这样：
+`internal/mcpserver/tools_headless.go` 暴露 29 个工具，一个回合大概长这样：
 
 ```
 fox_headless_start   game=platformer auto=true     # 起子进程（必要时先 go build）

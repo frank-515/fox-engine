@@ -42,6 +42,12 @@ type Overlay struct {
 	Details bool
 	// Left is the offset from the canvas origin.
 	Left, Top int
+	// Frozen replaces the timing numbers with fixed text. Set it when a run must
+	// be reproducible — a captured baseline, a headless/window parity check — so
+	// the picture does not encode how long this machine took to draw it. The
+	// panel keeps its shape (same lines, same width) so the screenshot still
+	// proves the panel draws; it just stops proving how fast the box is.
+	Frozen bool
 
 	sections []Section
 
@@ -106,6 +112,19 @@ func (o *Overlay) Dump() []string {
 
 // timings is the always-on half of the panel.
 func (o *Overlay) timings() []string {
+	if o.Frozen {
+		// Same seven lines, same columns, no clock. The dashing is deliberate: a
+		// number here would be a lie that changes run to run.
+		return []string{
+			"FPS  60.0   steps 1",
+			"fixed      -- ms",
+			"update     -- ms",
+			"draw       -- ms",
+			"present    -- ms",
+			"alpha 0.00   scale 3x",
+			"F1 hide   F3 " + map[bool]string{true: "less", false: "detail"}[o.Details],
+		}
+	}
 	f := engine.FrameStats{}
 	if o.last != nil {
 		f = *o.last

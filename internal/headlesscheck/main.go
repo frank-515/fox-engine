@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/frank-515/fox-engine/pkg/anim"
 	"github.com/frank-515/fox-engine/pkg/headless"
 )
 
@@ -58,6 +59,7 @@ func main() {
 	checkWindows()
 	checkDiorama()
 	checkOverlay()
+	checkAnim()
 	checkStory()
 	checkEdit()
 	checkInspect()
@@ -1253,6 +1255,73 @@ func checkParity(game string, frames int, env map[string]string, demoFlags []str
 // checkOverlay proves the debug panel is readable as data: a tool can turn F1/F3
 // on and get the same lines a player sees, without a screenshot or a vision
 // model. It also proves the panel is honest when the demo was built without one.
+// checkAnim drives the animation state machine over the wire: read it, write a
+// parameter, and confirm the machine refused an undeclared one. It is the R4
+// acceptance in protocol terms: "set a parameter, step once, read the state".
+func checkAnim() {
+	h := start("anim", "-game", "platformer")
+	defer h.stop()
+
+	rep := h.cmd(headless.Request{Cmd: "anim"})
+	if !ok("anim: reads a state", rep.OK && rep.Anim != nil, rep.Error) {
+		return
+	}
+	a := rep.Anim
+	ok("anim: starts in idle", a.State == "idle", a.State)
+	ok("anim: five nodes", len(a.Nodes) == 5, fmt.Sprint(a.Nodes))
+	ok("anim: four parameters", len(a.Params) == 4, fmt.Sprint(a.Params))
+	ok("anim: lists its arrows", len(a.Arrows) >= 10, fmt.Sprint(len(a.Arrows)))
+	ok("anim: reports the sprite it is drawing", len(a.Samples) == 1 && a.Samples[0].Clip == "idle",
+		fmt.Sprint(a.Samples))
+
+	// A trigger written over the wire enters the hurt state on the next frame.
+	h.cmd(headless.Request{Cmd: "anim", Key: "hurt", Value: "fire"})
+	h.cmd(headless.Request{Cmd: "step", N: 1})
+	rep = h.cmd(headless.Request{Cmd: "anim"})
+	if ok("anim: the trigger enters hurt", rep.OK && rep.Anim != nil && rep.Anim.State == "hurt",
+		fmt.Sprint(rep.Anim)) {
+		ok("anim: the trigger was consumed", !pending(rep.Anim, "hurt"), fmt.Sprint(rep.Anim.Params))
+		ok("anim: the arrow is in the history", len(rep.Anim.History) > 0 &&
+			rep.Anim.History[len(rep.Anim.History)-1].To == "hurt", fmt.Sprint(rep.Anim.History))
+	}
+
+	// An undeclared parameter is an error, not a silently created one.
+	bad := h.cmd(headless.Request{Cmd: "anim", Key: "nope", Value: "1"})
+	ok("anim: an undeclared parameter is refused", !bad.OK && strings.Contains(bad.Error, "no parameter"),
+		bad.Error)
+
+	// Let the flinch finish first: hurt holds for ExitTime 0.7 of a 0.333s clip
+	// (~14 frames) and takes no jump input, so holding jump right after the trigger
+	// would only prove that hurt is sticky. 40 frames is comfortably past it.
+	h.cmd(headless.Request{Cmd: "step", N: 40})
+
+	// Holding jump takes the machine through the air states. The exact node at the
+	// end depends on where the fox is in the level, so the check is "it left the
+	// ground states", which is what a state machine is for.
+	h.cmd(headless.Request{Cmd: "hold", Action: "jump", N: 12})
+	rep = h.cmd(headless.Request{Cmd: "anim"})
+	if rep.OK && rep.Anim != nil {
+		seen := map[string]bool{}
+		for _, ev := range rep.Anim.History {
+			seen[ev.To] = true
+		}
+		ok("anim: jumping reached an air state", seen["jump"] || seen["fall"], fmt.Sprint(rep.Anim.History))
+	}
+}
+
+// pending reports whether a trigger parameter is still waiting to be consumed.
+func pending(s *anim.Snapshot, name string) bool {
+	if s == nil {
+		return false
+	}
+	for _, p := range s.Params {
+		if p.Name == name {
+			return p.Pending
+		}
+	}
+	return false
+}
+
 func checkOverlay() {
 	// A demo built without the overlay still answers a read (hidden, no lines),
 	// but refuses to be switched on: "no such panel" must be an error, not a

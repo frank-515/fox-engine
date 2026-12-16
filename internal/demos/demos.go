@@ -246,6 +246,13 @@ var shots = []Shot{
 			"FOX_SETTINGS_TAB=audio", "FOX_LOCALE=en",
 			"FOX_CONFIG_DIR=dist/capture-config/settings-audio")},
 	{Name: "platformer-story", Dir: "./examples/platformer", Frame: 20, Args: []string{"-story", "owl"}, Env: Deterministic},
+	// R4's F3 block: the fox mid-run with the state machine's panel open. Frame 150
+	// is where the last five arrows include a jump and a fall, which is the point of
+	// the picture — a panel showing only "idle" proves nothing.
+	// FOX_FSM= turns the hot-reload watch off so a file on the developer's disk
+	// cannot change what the baseline recorded.
+	{Name: "platformer-anim", Dir: "./examples/platformer", Frame: 150, Args: []string{"-f3"},
+		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run", "FOX_FSM=")},
 	{Name: "crates", Dir: "./examples/crates", Frame: 240, Env: []string{"FOX_WIRE=1"}},
 	{Name: "uilab", Dir: "./examples/uilab", Frame: 20, Env: Deterministic},
 	{Name: "uilab-chat", Dir: "./examples/uilab", Frame: 20, Args: []string{"-tab", "3"}, Env: Deterministic},

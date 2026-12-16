@@ -1047,7 +1047,7 @@ make playtest           # 300 帧 "the run still plays"
 export CGO_ENABLED=0
 make check              # 61 包 / 639 测试函数 / 48 工具 / 14 基线（doccheck 全对）
 make visreg             # 14 张基线一致（3 张 3D 已按新管线重拍）
-make headless-check     # 157 条，含 checkDiorama 的 3D 断言
+make headless-check     # 168 条，含 checkDiorama 的 3D 断言
 go test ./pkg/gfx3d -run XXX -bench . -benchtime 2s -count 2
 #   480x270  1.56–1.61 ms/帧 ；960x540  5.82–6.13 ms/帧
 make gltf               # 重新生成 examples/diorama/assets/lantern.glb
@@ -1606,7 +1606,7 @@ export CGO_ENABLED=0
 go test ./pkg/audio -count=1 -v                # 含 bus/duck/stream/burst 四组
 go run ./internal/doccheck                     # 799 tests / 17 baselines
 make visreg                                    # 17 张基线（含 settings-en / settings-audio）
-make headless-check                            # 无头协议 157 条
+make headless-check                            # 无头协议 168 条
 
 # 音频页与电平表的真人路径（有声音的机器上）
 go run ./examples/topdown
@@ -1627,4 +1627,68 @@ FOX_DET=1 FOX_DEBUG=0 FOX_HUD=0 FOX_AUTO=run FOX_SETTINGS=1 FOX_SETTINGS_TAB=aud
 ```go
 f, _ := os.Open("bgm.ogg")          // 44.1kHz；循环由 reader 负责
 sys.OpenMusic(f, audio.FormatOGG)   // Streamer 后端下内存恒为 ~88KB
+```
+
+## ㊲ R4：动画状态机、混合树、FSM 热重载
+
+### 保证
+
+- **谁播什么由数据决定，不由 `if` 决定**：`anim.Machine` 拿一张 `FSM`（节点 + 箭头 + 参数）跑。
+  平台示例里没有一行"如果速度大于 40 就播 run"：`Update` 每帧只写 `speed/vy/ground/hurt` 四个参数，
+  节点 `idle/run/jump/fall/hurt` 与 13 条箭头全在数据里（`examples/platformer/game/fsm.go`
+  与 `assets/anim/player.fsm.json` 是同一张表的两种写法）。
+- **参数是三种，按声明解释**：`float` / `bool` / `trigger`。未声明的名字写进去会被拒（`ErrNoParam`），
+  `SetAny` 按声明把字符串转成对应的类型——所以无头协议与 MCP 只传字符串也不会写错类型。
+- **trigger 只被"赢的那条"吃掉**：同一 tick 多条箭头条件都成立时，取列表**第一条**（列表顺序就是优先级），
+  trigger 只在胜出的那条里 `Consume`。两条箭头共用同一个 trigger 时，败者不吃（D-364）。
+- **`ExitTime` / `Duration` / `Interrupt` 三件套**：`ExitTime` 要等当前片段播到比例才放行
+  （hurt 单帧 3 fps、`ExitTime 0.7` → 约 0.23s 才走得掉），`Duration` 是淡变时长（落到样本权重上），
+  `Interrupt` 跳过 `ExitTime` 立即切。`AnyState` 的箭头不看当前节点（受伤从任何状态都能进）。
+- **过渡期间的权重互补**：淡变中 `Sample()` 返回两条带权样本，权重和恒为 1，和 `Mixer.Fade`
+  同一个曲线（`FadeProducesTwoWeightedSamples` 钉住）；出场的那条**不再发事件帧**。
+- **混合树两种**：1D 在 `Points` 的 X 轴上取相邻两点按距离 lerp；2D simple 用三角形重心权重
+  （三角形中心三条各 1/3 ± 0.01，边上第三点权重为 0，三角形外用最近点）。
+  节点里 N 条片段**同时前进**，所以一条淡出到 0 再淡回来时接着原处播，不会跳帧。
+- **FSM 是文件，改完存盘 500ms 内生效**：`player.fsm.json` 被 watch（watch 的是**父目录**，
+  编辑器 rename 保存也看得见），坏 JSON **保留旧定义**并把错误显示在 F3（D-362/D-363）。
+  `FOX_FSM=` 空值关掉监视（基线抓帧用），`FOX_FSM=/path/x.json` 换一个文件。
+- **事件帧跨过渡只触发一次**：`run` 片段的脚步事件在 `idle→run` 淡变中不会因为两条都在播而响两遍。
+- **F3 有一段 `[anim]`**：当前节点与已播时长、四个参数、最近 5 条过渡（`fall->hurt hurt->run …`）。
+  基线 `docs/img/baselines/platformer-anim.png`（480×270，帧 150，`-f3`）就是证据。
+- **无头与 MCP 都能读、都能写**：协议命令 `{"cmd":"anim"}` 读（`state/time/clip/index/fading/params/samples/nodes/arrows/recent`），
+  带 `key`/`value` 写参数并补跑一帧；MCP 工具 `fox_anim` 是同一件事的可读版本。
+
+### 不保证
+
+见 `docs/DECISIONS.md` 三十九节末尾：不是骨骼动画状态机（无骨骼/蒙皮/root motion）、
+没有子状态机嵌套、2D 只有 simple 重心混合、热重载只重载 FSM 不重载片段与图集。
+
+### 复跑
+
+```sh
+cd /Users/frank515/Desktop/fox-engine
+export CGO_ENABLED=0
+
+go test ./pkg/anim -count=1 -v                 # 含 sm_test 11 + tree_test 5
+go test ./examples/platformer/game -run FSM -count=1   # 热重载 500ms 内到达、坏文件被送达
+make check                                     # 824 tests / 49 tools / 18 baselines
+make headless-check                            # 含 checkAnim：五节点、四参数、起搏与触发
+
+# 真人路径：看状态机自己跑
+FOX_AUTO=run go run ./examples/platformer      # F3 → [anim] 段随狐狸跳/落/受伤变
+# 改文件看热重载：编辑 examples/platformer/assets/anim/player.fsm.json
+#   把 run 的 speed 阈值从 40 改成 0 → 500ms 内狐狸不再跑而是滑行
+FOX_FSM=examples/platformer/assets/anim/player.fsm.json go run ./examples/platformer
+
+# 无头：读状态机
+go run ./cmd/fox-headless -game platformer -auto run
+#   {"cmd":"anim"}
+#   {"cmd":"anim","key":"hurt","value":"fire"}
+```
+
+基线单张重拍：
+
+```sh
+FOX_DET=1 FOX_DEBUG=0 FOX_HUD=0 FOX_AUTO=run FOX_FSM= \
+  go run ./examples/platformer -capture dist/cap-anim -capture-frame 150 -f3
 ```

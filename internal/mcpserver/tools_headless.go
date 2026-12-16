@@ -126,6 +126,19 @@ func (p *headlessProvider) Tools() []*Tool {
 			Handler: s.toolHeadlessOverlay,
 		},
 		{
+			Name:  "fox_anim",
+			Title: "Read or drive the animation state machine",
+			Description: "The running game's animation state machine: current node, its parameters, what is blending, the arrows " +
+				"and the last five transitions taken. With param/value it writes one parameter first (a number for a float, " +
+				"true/false for a bool, fire/clear for a trigger), then reports. This is how a bug becomes reproducible: " +
+				"set the fact, step one frame, read the state.",
+			Schema: objSchema(map[string]any{
+				"param": strProp("parameter to write before reading (omit to only read)"),
+				"value": strProp("value for that parameter: 3.5, true, false, fire, clear"),
+			}),
+			Handler: s.toolAnim,
+		},
+		{
 			Name:        "fox_headless_state",
 			Title:       "Read the world state",
 			Description: "The scene document of the current frame — camera, renderer counters, game state — as JSON.",
@@ -1104,6 +1117,90 @@ func (s *Server) toolHeadlessOverlay(_ context.Context, args map[string]any) (*c
 	}
 	return textResult("visible=%v details=%v — frame %d\n%s",
 		rep.OverlayShown, rep.OverlayDetail, rep.Frame, strings.Join(rep.Overlay, "\n")), nil
+}
+
+func (s *Server) toolAnim(_ context.Context, args map[string]any) (*callResult, error) {
+	sess := s.headless()
+	if sess == nil {
+		return errorResult("no game is running: call fox_headless_start first"), nil
+	}
+	req := headless.Request{Cmd: "anim"}
+	if v, ok := args["param"].(string); ok && v != "" {
+		req.Key = v
+		val, _ := args["value"].(string)
+		req.Value = val
+	}
+	rep, err := callWithTimeout(sess, req)
+	if err != nil {
+		return s.headlessFailure(sess, "anim", err), nil
+	}
+	if !rep.OK {
+		return errorResult("anim refused: %s", rep.Error), nil
+	}
+	if rep.Anim == nil {
+		return textResult("frame %d: the game reported no animation state", rep.Frame), nil
+	}
+	a := rep.Anim
+	var b strings.Builder
+	fmt.Fprintf(&b, "frame %d: state %s", rep.Frame, a.State)
+	if a.Prev != "" && a.Fade > 0 {
+		fmt.Fprintf(&b, " (fading in from %s, %d%%)", a.Prev, int(a.Fade*100+0.5))
+	}
+	fmt.Fprintf(&b, "  t=%.2fs  clip %s\n", a.Time, a.Clip)
+	if len(a.Params) > 0 {
+		b.WriteString("params: ")
+		for i, p := range a.Params {
+			if i > 0 {
+				b.WriteString("  ")
+			}
+			switch p.Kind {
+			case "bool":
+				fmt.Fprintf(&b, "%s=%t", p.Name, p.Bool)
+			case "trigger":
+				v := "-"
+				if p.Pending {
+					v = "fired"
+				}
+				fmt.Fprintf(&b, "%s=%s", p.Name, v)
+			default:
+				fmt.Fprintf(&b, "%s=%.2f", p.Name, p.Value)
+			}
+		}
+		b.WriteString("\n")
+	}
+	if len(a.Samples) > 1 {
+		b.WriteString("blend: ")
+		for i, sm := range a.Samples {
+			if i > 0 {
+				b.WriteString(" + ")
+			}
+			fmt.Fprintf(&b, "%s %d%%", sm.Clip, int(sm.Weight*100+0.5))
+		}
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "nodes: %s\n", strings.Join(a.Nodes, ", "))
+	fmt.Fprintf(&b, "arrows: %d\n", len(a.Arrows))
+	for _, tr := range a.Arrows {
+		fmt.Fprintf(&b, "  %s -> %s", tr.From, tr.To)
+		if len(tr.When) > 0 {
+			fmt.Fprintf(&b, " [%s]", strings.Join(tr.When, " && "))
+		}
+		if tr.ExitTime > 0 {
+			fmt.Fprintf(&b, " @%d%%", int(tr.ExitTime*100))
+		}
+		b.WriteString("\n")
+	}
+	if len(a.History) > 0 {
+		b.WriteString("recent: ")
+		for i, h := range a.History {
+			if i > 0 {
+				b.WriteString(" ")
+			}
+			fmt.Fprintf(&b, "%s->%s", h.From, h.To)
+		}
+		b.WriteString("\n")
+	}
+	return textResult("%s", strings.TrimRight(b.String(), "\n")), nil
 }
 
 func (s *Server) toolHeadlessStatus(_ context.Context, _ map[string]any) (*callResult, error) {

@@ -75,7 +75,7 @@ enough to orient without guessing.
 
 ## The tools
 
-48 tools in 10 providers. `fox_status` prints exactly this grouping, so
+49 tools in 10 providers. `fox_status` prints exactly this grouping, so
 an agent can rediscover it at runtime instead of trusting a stale list.
 
 | Provider | Tool | What it does | Notable arguments |
@@ -123,6 +123,7 @@ an agent can rediscover it at runtime instead of trusting a stale list.
 | headless | `fox_edit` | Read and write the running game's content documents by path; refused edits change nothing | `verb` (`list`/`get`/`set`/`insert`/`delete`/`save`/`revert`/`json`), `doc`, `path`, `value`, `index` |
 | crash | `fox_crash` | Recent crash bundles under `dist/crash`, newest first: panic, phase, saved scene/frame, last commands | `limit` |
 | headless | `fox_headless_actions` | The action names this game exposes | — |
+| headless | `fox_anim` | The animation state machine: current node, how far through, every parameter, the blended samples, the node list, the arrows and the last transitions. Read; `key`/`value` writes a parameter (numbers and `true`/`false` by declaration, anything else for a trigger) and steps one frame so the arrow fires | `key`, `value`, `step` |
 | headless | `fox_headless_reset` | Rebuild the world at frame 0 | — |
 | headless | `fox_headless_status` | Session state: pid, frame, steps, queued commands, stderr tail | — |
 | headless | `fox_headless_stop` | `quit`, then kill after 5 s if the host is stuck | — |

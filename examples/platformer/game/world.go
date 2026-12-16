@@ -179,13 +179,24 @@ func NewWorld(opts WorldOptions) *World {
 		if opts.DebugPanel {
 			w.dbg.Details = true
 		}
+		// A captured frame must not encode this machine's timings: the baseline
+		// would go red on a faster or busier box for no reason anyone cares about.
+		w.dbg.Frozen = opts.Deterministic
 		eng.Add(w.dbg)
 		g.dbg = w.dbg
+		// The animation block comes first: it is the section that changes while you
+		// watch, and a 480x270 panel shows about twelve lines before it runs off the
+		// bottom. The world counters are stable and can wait below.
+		w.dbg.AddSection(debug.Section{Title: "anim", Lines: g.debugAnim})
 		w.dbg.AddSection(debug.Section{Title: "world", Lines: g.debugWorld})
 		w.dbg.AddSection(debug.Section{Title: "zones", Lines: g.debugZones})
 		w.dbg.AddSection(debug.Section{Title: "actors", Lines: g.debugActors})
 		w.dbg.AddSection(debug.Section{Title: "docs", Lines: g.debugDocs})
 	}
+	// A live FSM file is a development convenience, so the path travels to Init,
+	// which is where the clip set exists. A player's build has no file and never
+	// notices.
+	g.fsmRequest = fsmPathFromEnv()
 	return w
 }
 
@@ -312,8 +323,15 @@ func (w *World) Reset() error {
 	return nil
 }
 
-// Close releases what the world opened: every module, in reverse Init order.
-func (w *World) Close() error { return w.eng.Close() }
+// Close releases what the world opened: every module, in reverse Init order, and
+// the FSM watcher, which owns a goroutine and an OS watch that outlive the game.
+func (w *World) Close() error {
+	if w.g != nil && w.g.fsmWatch != nil {
+		w.g.fsmWatch.Close()
+		w.g.fsmWatch = nil
+	}
+	return w.eng.Close()
+}
 
 // Size is the logical canvas; the headless protocol reports it without drawing.
 func (w *World) Size() (int, int) {

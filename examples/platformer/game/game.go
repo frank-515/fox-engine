@@ -8,7 +8,6 @@ package game
 
 import (
 	"fmt"
-	"image"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -195,14 +194,25 @@ type game struct {
 	space  *physics.Space
 	player physics.BodyID
 
-	white *ebiten.Image
-	strip *ebiten.Image
-	sky   *ebiten.Image
-	hill  *ebiten.Image
-	tree  *ebiten.Image
-	par   *parallax.System
-	clips *anim.Set
-	state *anim.State
+	white   *ebiten.Image
+	strip   *ebiten.Image
+	sky     *ebiten.Image
+	hill    *ebiten.Image
+	tree    *ebiten.Image
+	par     *parallax.System
+	clips   *anim.Set
+	machine *anim.Machine
+	// fsmRequest is where a JSON definition would be, set before Init; fsmPath is
+	// the one actually loaded and watched (empty when the built-in is running).
+	// fsmErr is the last refused reload, shown in F3 rather than logged: an edit
+	// that does not parse must say so where the person is looking.
+	fsmRequest string
+	fsmPath    string
+	fsmWatch   *fsmWatcher
+	fsmErr     string
+	// landVy is the downward speed on the frame before the feet found ground, so
+	// a hard landing can be told from a step down a kerb.
+	landVy float64
 
 	trans *scene.Transition
 
@@ -310,15 +320,15 @@ func (g *game) Init(*engine.Ctx) error {
 	g.strip = foxStrip(p)
 	idle, run := animClips()
 	g.clips = anim.NewSet()
-	g.clips.Add(anim.Clip{Name: "idle", Frames: []image.Rectangle{idle}, FPS: 4, Loop: true})
 	// The run cycle is four frames; the contact frames are 1 and 3, so a foot
 	// lands twice per cycle. The dust is the event's product: nothing polls
 	// "which frame is it".
-	runClip := anim.Clip{Name: "run", Frames: run, FPS: 12, Loop: true}
-	runClip.At(1, "step").At(3, "step")
-	g.clips.Add(runClip)
-	g.state = anim.NewState(g.clips)
-	g.state.Play("idle")
+	fsmClips(idle, run, g.clips)
+	m, err := newMachine(g.clips)
+	if err != nil {
+		return err
+	}
+	g.machine = m
 
 	// Progress: an autosave slot, three hand slots, and the single file older
 	// builds wrote. The old file is adopted into the first empty slot rather than
@@ -396,6 +406,9 @@ func (g *game) Init(*engine.Ctx) error {
 		g.dlg.Skip()
 		g.syncBox()
 	}
+	// The machine exists by now, so the file (if the developer has one) can
+	// replace the built-in table and start being watched.
+	g.openFSM(g.fsmRequest)
 	return nil
 }
 
@@ -643,15 +656,24 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 		g.save.Best = body.X
 	}
 
-	// Animation follows velocity, and only switches clips when the state changes:
-	// Play is idempotent, so calling it every step is safe.
-	if g.ground && abs(body.Vel.X) > 8 {
-		g.state.Play("run")
-	} else if g.ground {
-		g.state.Play("idle")
+	// The animation is a state machine now: the game writes facts (speed, the air,
+	// the fall that just ended) and the machine decides which clip that means. The
+	// if-else that used to live here could not express jump, fall or hurt without
+	// growing a fourth and fifth branch that every other demo copied badly.
+	if g.ground && g.landVy > landHard {
+		_ = g.machine.Fire("hurt")
 	}
+	g.landVy = 0
+	if !g.ground {
+		g.landVy = body.Vel.Y
+	}
+	_ = g.machine.SetFloat("speed", abs(body.Vel.X))
+	_ = g.machine.SetFloat("vy", body.Vel.Y)
+	_ = g.machine.SetBool("ground", g.ground)
+	g.drainFSM()
+
 	g.animEvents = g.animEvents[:0]
-	for _, ev := range g.state.Update(dt) {
+	for _, ev := range g.machine.Update(dt) {
 		line := ev.Name
 		if ev.Arg != "" {
 			line += "@" + ev.Arg
@@ -811,15 +833,30 @@ func (g *game) Update(c *engine.Ctx) {
 
 	g.drawActors()
 
-	sp := render.Sprite{
-		Name:  "fox",
-		Image: g.strip,
-		Src:   g.state.Frame(),
-		Pos:   core.Vec2{X: body.X, Y: body.Y},
-		SortY: body.Bottom(),
-		FlipX: g.facing < 0,
+	// A blended state draws more than one sprite. Weight goes into the colour
+	// scale's alpha rather than into a second draw mode: at a 0.08s fade the fox is
+	// two half-transparent poses for five frames, which is what a crossfade means
+	// on pixel art when the poses differ.
+	hurt := g.machine.State() == "hurt"
+	for _, sm := range g.machine.Sample() {
+		sp := render.Sprite{
+			Name:  "fox",
+			Image: g.strip,
+			Src:   sm.Rect,
+			Pos:   core.Vec2{X: body.X, Y: body.Y},
+			SortY: body.Bottom(),
+			FlipX: g.facing < 0,
+		}
+		if sm.Weight < 1 {
+			sp.Color.ScaleAlpha(float32(sm.Weight))
+		}
+		if hurt {
+			// The flinch reads as a hit, not as a slow frame: red, and only the
+			// body that was hit.
+			sp.Color.Scale(1, 0.55, 0.55, 1)
+		}
+		g.rd.Push(sp)
 	}
-	g.rd.Push(sp)
 }
 
 // tinted paints a geometry sprite in the level palette, with the top row of a

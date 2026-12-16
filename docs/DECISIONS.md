@@ -592,3 +592,27 @@ R1 把设置里的音量接到了 `SetMaster`，那是**一个**旋钮。可玩�
 - **没有 3D 位置音**：`ambient` 总线存在，但没有听者、距离衰减、遮挡。
 - **流式只走 BGM 一条路**：一次性音效仍整段解码（半秒以内的素材，本来就没有收益）。
 - **Duck 只由 voice 自动触发**：BGM 压 SFX、BGM 在下潜/上浮菜单里压，都要调用方自己写。
+
+## 三十九、R4：动画从"谁在播"到"谁来决定播什么"
+
+`pkg/anim` 早就有 `Mixer`——它能淡入淡出、能按参数在两条片段之间插值。可它不会自己决定
+该播哪一条：平台游戏的 `if speed > 40 && ground { play(run) }` 写在示例里，写得越长越像
+一张手搓的状态机，而且每加一个动作就要改一次游戏循环。R4 把这层判断搬进 `pkg/anim`：
+节点、箭头、参数、混合树、热重载，外部只剩"写参数"和"画样本"。
+
+| # | 决定 | 为什么 | 代价 |
+| --- | --- | --- | --- |
+| D-360 | 混合树**不复用 `Band`**，另起 `TreePoint{Clip,X,Y}` + `Tree{Kind,Param,ParamX,ParamY,Points}` | 计划原文写的是"1D 复用 Band"，但 `Band.UpTo` 是**上界选择**：`Mixer.Blend1D` 用它挑一条最像的片段，权重是"和另一条的淡变"。混合树要的是另一件事——把参数坐标化成点集，取相邻两点按距离分权。同一 struct 背两种语义，第一个读代码的人就会算错 | 两套权重代码（`blend1D`/`blend2D` 对 `Mixer.Blend1D`）；`Band` 保持原样，`Mixer` 的既有测试一条没改 |
+| D-361 | `Machine` **自己**维护 `cur/prev *nodeRun` 与 `weight map[string]float64`，复用 `Mixer` 的淡变曲线语义与"出场轨道不发事件"规则，但**不复用 `Mixer` 对象** | `Mixer` 的 base 是**一个** `State`；混合树的节点是 N 个 `State` 同时带权。把 N 个塞进一个 base 要么改 `Mixer` 的类型（把 R3 之前的所有调用点都拖进来），要么在 `Machine` 里再包一层假装成一个 `State`（假得连自己都骗不过）。另写 40 行比改一个有 20 个测试的公开类型便宜 | 淡变曲线有两份实现，得靠测试钉住"两条路同一个手感"（`FadeProducesTwoWeightedSamples` 对着 `Mixer.Fade` 的断言写）；`pkg/headless` 因此新增一条 import 边 `pkg/headless->pkg/anim`，在 archtest 里显式声明 |
+| D-362 | FSM 热重载**不复用** `pkg/assets.Watcher`，用同一个 fsnotify 依赖 + 同款 60ms debounce，**watch 父目录**而不是文件 | `assets.Watcher` 绑 manifest：它要知道"这个文件是哪个素材、加载器是谁"，而 platformer 全程序化、没有 assets 目录、没有 loader，硬塞进去等于给一个不存在的 manifest 编故事。**watch 父目录**是因为多数编辑器保存走 rename（临时文件 → 换名），inotify 对旧 inode 的监听在第一次保存后就死了——这是 R3 之前踩过的坑，这次直接绕开 | 多一个 ~90 行的 watcher 文件和一个 fsnotify 直接依赖（本来就在 go.mod 里）；平台示例的 `Close()` 要显式关它 |
+| D-363 | goroutine 只把**字节**投进 buffered channel，`Machine.Reload` 在游戏线程的 `Update` 里调 | `Machine` 是单线程对象（`states`/`weight` 都是 map）：在 watcher goroutine 里直接 Reload，等于让玩家在淡变到一半时被另一个线程改权重。坏 JSON、缺文件都不崩：`Reload` 返回错误，`g.fsmErr` 显示在 F3 | 重载最多晚一帧；`drainFSM()` 必须在 `machine.Update` 之前调，顺序写进了注释 |
+| D-364 | 条件求值里，bool 参数的**空 Op 是 "is true"**；trigger 只在**胜出的那条** transition 里消费 | 两条都是被测试抓出来的真 bug。① 第一版把空 Op 当 `b == false`，于是所有 `stop=false` 的箭头立刻成立，状态机一上来就跳走；② 求值阶段就 `Consume` trigger，两条箭头共用一个 trigger 时第二条永远看不见它——"同一 tick 取列表第一条"这条规则会静默失效 | 求值必须是纯函数；`Consume` 挪到 `take()` 里，`LosingTransitionDoesNotEatTheTrigger` 钉住 |
+| D-365 | 平台示例的 `landHard` 从 330 提到 400（终端速度 420） | 330 意味着 autopilot 每次从平台跳下都触发受伤，五节点状态机在基线里看起来像坏了；400 只在真正坠到底速时才受伤，"跳下平台"不再等于"摔伤" | 高台坠落的手感差一点；`hurt` 的 ExitTime 0.7 × 0.333s ≈ 0.23s 仍够看清 |
+
+### 不保证（R4 边界）
+
+- **不是骨骼动画状态机**：没有骨骼、没有蒙皮、没有 root motion，节点播的是帧片段。
+- **没有子状态机嵌套**：一个 `Machine` 一层节点，没有"状态里的状态"。
+- **没有 1D 之外的连续混合**：2D 只有 simple（三角形重心），没有 freeform directional / Cartesian。
+- **热重载只重载 FSM**：换片段（`player.anim.json`）还得改代码；也不重载图集。
+- **混合树权重没有"钳制归一化"以外的手感调节**：没有曲线、没有阈值、没有时间缩放混合。

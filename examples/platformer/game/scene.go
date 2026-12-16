@@ -20,7 +20,7 @@ var SnapshotKeys = []string{
 	"camera.pos", "camera.view", "camera.zoom", "frame", "renderer.culled",
 	"renderer.drawn", "renderer.queued", "screen.h", "screen.scale", "screen.w",
 	"stats.fixedMs", "stats.fps", "world.anim", "world.anim_events",
-	"world.anim_frame", "world.bodies", "world.clears", "world.dlg.choices",
+	"world.anim_frame", "world.anim_state", "world.bodies", "world.clears", "world.dlg.choices",
 	"world.dlg.node", "world.dlg.open", "world.dlg.script", "world.dlg.speaker",
 	"world.dlg.text", "world.dlg.typing", "world.dust", "world.fade",
 	"world.grounded", "world.level", "world.player", "world.save",
@@ -59,6 +59,7 @@ type platformScene struct {
 		SaveNote  string     `json:"save"`
 		Anim      string     `json:"anim"`
 		AnimFrame int        `json:"anim_frame"`
+		AnimState string     `json:"anim_state"`
 		Fade      float64    `json:"fade"`
 		Dust      int        `json:"dust"`
 		// AnimEvents is what the animation fired this frame: "step", or "step@left"
@@ -114,8 +115,9 @@ func platformSceneOf(frame int, ctx *engine.Ctx, rd *render.Renderer, cam *camer
 	d.World.Ground = g.space.Len()
 	d.World.Clears = g.clears
 	d.World.SaveNote = g.saveNote
-	d.World.Anim = g.state.Clip()
-	d.World.AnimFrame = g.state.Index()
+	d.World.Anim = g.machine.Clip()
+	d.World.AnimFrame = g.machine.Index()
+	d.World.AnimState = g.machine.State()
 	d.World.Fade = g.trans.Alpha()
 	d.World.Dust = len(g.dust)
 	d.World.AnimEvents = g.animEvents

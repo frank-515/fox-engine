@@ -36,6 +36,7 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
+	"github.com/frank-515/fox-engine/pkg/anim"
 	"github.com/frank-515/fox-engine/pkg/edit"
 )
 
@@ -198,6 +199,8 @@ type Reply struct {
 	Diff *Diff `json:"diff,omitempty"`
 	// Dialogue is the conversation state (talk, advance, choose).
 	Dialogue *DialogueState `json:"dialogue,omitempty"`
+	// Anim is the animation state machine's state (anim).
+	Anim *anim.Snapshot `json:"anim,omitempty"`
 	// Overlay is the debug panel as lines, and its two switches (overlay).
 	Overlay       []string `json:"overlay,omitempty"`
 	OverlayShown  bool     `json:"overlayShown"`
@@ -239,6 +242,7 @@ var Commands = []string{
 	"ui", "click", "hover", "drag", "scroll", "type", "overlay",
 	"inspect", "get", "set", "call", "undo", "edit",
 	"talk", "advance", "choose",
+	"anim",
 }
 
 // Session owns a world and serves commands against it. It is not safe for
@@ -437,6 +441,9 @@ func (s *Session) handle(req Request) (rep Reply, quit bool) {
 		}
 		rep.OK = true
 		rep.State = state
+
+	case "anim":
+		return s.handleAnim(req, &rep)
 
 	case "overlay":
 		ov, ok := As[Overlay](s.World)
