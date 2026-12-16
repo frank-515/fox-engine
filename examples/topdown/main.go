@@ -17,9 +17,11 @@ import (
 	"flag"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/frank-515/fox-engine/examples/topdown/game"
+	"github.com/frank-515/fox-engine/internal/demohost"
 )
 
 func main() {
@@ -57,14 +59,35 @@ func main() {
 	defer w.Close()
 
 	// Optional capture hook: writes frame.png + scene.json and exits, off unless
-	// FOX_CAPTURE is set. This is what the MCP server drives.
-	if c := game.NewCapture(w.Renderer(), w.Camera(), w.Game(), w.Menu()); c != nil {
-		w.Add(c)
+	// FOX_CAPTURE is set. This is what the MCP server drives. The hook itself is
+	// shared (internal/demohost); a demo only chooses when its shutter opens.
+	if dir := envString("FOX_CAPTURE", ""); dir != "" {
+		w.Renderer().TrackLastFrame = true
+		opts := []demohost.Option{demohost.WithSettle(topdownSettle)}
+		if envString("FOX_CAPTURE_ON", "") == "impact" {
+			opts = append(opts, demohost.WithShutter(w.Impact))
+		}
+		w.Add(demohost.NewCapture(w, dir, envInt("FOX_CAPTURE_FRAME", 45), opts...))
 	}
 
 	if err := w.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// topdownSettle waits a second of game clock: the audio and renderer counters in
+// a scene dump are meaningless before that.
+const topdownSettle = 1.0
+
+// envInt is envString for numbers: a capture frame is passed through the
+// environment by tooling and through a flag by a human.
+func envInt(key string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
 }
 
 // envString reads an environment variable, falling back to def when it is unset

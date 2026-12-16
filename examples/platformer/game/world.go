@@ -7,7 +7,6 @@ package game
 // drift. The only difference is who calls Step: Ebiten's loop, or a harness.
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -131,12 +130,17 @@ func (w *World) Name() string { return "platformer" }
 // Step advances one frame and draws it. dt <= 0 means one fixed step, which is
 // what a deterministic harness wants.
 //
-// Drawing every step is not wasted work, it is the contract: modules push sprites
-// during Update and the renderer sorts and clears them during Draw, so a Step
-// without a Draw leaves this frame's sprites in the queue to be drawn again next
-// time. A harness that stepped 200 times and drew once would get 200 ghosts of the
-// fox — which is exactly the bug this comment exists to prevent.
-func (w *World) Step(dt float64) (int, error) {
+
+// Render draws the current frame into the logical canvas again. Used after a
+// Reset, and by tools that want the picture without stepping.
+func (w *World) Render() *ebiten.Image { return w.eng.Render() }
+
+// Advance steps the engine and draws one frame.
+//
+// Drawing every step is the contract, not wasted work: modules push sprites
+// during Update and the renderer clears the queue during Draw, so a step without
+// a draw would leave this frame's sprites to be drawn again with the next one.
+func (w *World) Advance(dt float64) (int, error) {
 	steps, err := w.eng.Step(dt)
 	if err != nil {
 		return 0, err
@@ -146,16 +150,8 @@ func (w *World) Step(dt float64) (int, error) {
 	return steps, nil
 }
 
-// Render draws the current frame into the logical canvas again. Used after a
-// Reset, and by tools that want the picture without stepping.
-func (w *World) Render() *ebiten.Image { return w.eng.Render() }
-
-func (w *World) Frame() (*ebiten.Image, error) {
-	if img := w.eng.Buffer(); img != nil {
-		return img, nil
-	}
-	return nil, errors.New("platformer: no logical canvas")
-}
+// Buffer is the canvas the last Advance drew into.
+func (w *World) Buffer() *ebiten.Image { return w.eng.Buffer() }
 
 // Sprites is the draw list of the last step.
 func (w *World) Sprites() []headless.Sprite { return headlessSprites(w.rd.Snapshot()) }

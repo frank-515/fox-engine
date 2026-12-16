@@ -1,0 +1,162 @@
+package demohost
+
+import (
+	"encoding/json"
+	"image/png"
+	"log"
+	"os"
+	"path/filepath"
+
+	"github.com/hajimehoshi/ebiten/v2"
+
+	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/headless"
+	"github.com/frank-515/fox-engine/pkg/ui"
+)
+
+// Source is what a capture needs from the thing it photographs.
+type Source interface {
+	Name() string
+	Snapshot() (any, error)
+}
+
+type sizedSource interface {
+	Size() (int, int)
+}
+
+type sceneSource interface {
+	Scene() *ui.Scene
+}
+
+// Document is scene.json. The type lives in pkg/headless because the protocol's
+// frame command writes the same file: one shape, two writers, no chance of the
+// screenshot and the tool disagreeing about what a capture is.
+type Document = headless.SceneFile
+
+// Capture writes frame.png and scene.json when the frame is right, then exits.
+//
+// It replaces five near-identical copies. The differences between those copies
+// were three things — how long to wait for the clock, which frame counts as "the
+// one", and whether to wait for a moment instead of a frame — and all three are
+// options now.
+type Capture struct {
+	src    Source
+	dir    string
+	at     int
+	settle float64
+	hold   func() bool
+	giveUp int
+	frame  int
+	said   bool
+}
+
+// Option adjusts a capture.
+type Option func(*Capture)
+
+// WithSettle waits for the game clock as well as the frame count. Ebiten's
+// measured FPS is meaningless in the first frames, so a scene that reports it
+// needs about a second before the numbers mean anything.
+func WithSettle(seconds float64) Option {
+	return func(c *Capture) { c.settle = seconds }
+}
+
+// WithShutter keeps the shutter closed until hold reports true, and gives up
+// after four times the requested frame with one log line.
+//
+// This is for captures that must show a moment rather than a frame: a hitstop
+// slows the world down, so "frame 118" is not the same moment on every machine,
+// while "a frame with a live freeze and a spark" is.
+func WithShutter(hold func() bool) Option {
+	return func(c *Capture) { c.hold = hold }
+}
+
+// NewCapture builds the hook. at <= 0 means frame 30.
+func NewCapture(src Source, dir string, at int, opts ...Option) *Capture {
+	if at <= 0 {
+		at = 30
+	}
+	c := &Capture{src: src, dir: dir, at: at, giveUp: at * 4}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
+}
+
+// Name and Priority put it last: it captures the frame after everything drew.
+func (c *Capture) Name() string  { return "dev.capture" }
+func (c *Capture) Priority() int { return 1200 }
+
+func (c *Capture) Update(*engine.Ctx) { c.frame++ }
+
+// Draw writes both artefacts for the chosen frame, then exits the process. A
+// capture run is a tool invocation, not a game session.
+func (c *Capture) Draw(ctx *engine.Ctx, dst *ebiten.Image) {
+	if dst == nil || c.frame < c.at || ctx.Clock.Elapsed < c.settle {
+		return
+	}
+	if c.hold != nil && !c.hold() {
+		if c.frame > c.giveUp {
+			if !c.said {
+				c.said = true
+				log.Printf("capture: condition never held by frame %d, dumping anyway", c.frame)
+			}
+		} else {
+			return
+		}
+	}
+	doc, err := c.Document(ctx)
+	if err != nil {
+		log.Fatalf("capture: state: %v", err)
+	}
+	if err := c.Write(dst, doc); err != nil {
+		log.Fatalf("capture: %v", err)
+	}
+	log.Printf("capture: wrote %s after %d frames (%.2fs)", c.dir, c.frame, ctx.Clock.Elapsed)
+	os.Exit(0)
+}
+
+// Document builds scene.json for the current frame. Exported so a test can build
+// one without a window, an exit or a file.
+func (c *Capture) Document(ctx *engine.Ctx) (Document, error) {
+	var doc Document
+	doc.Game = c.src.Name()
+	doc.Frame = c.frame
+	if s, ok := c.src.(sizedSource); ok {
+		doc.Screen.W, doc.Screen.H = s.Size()
+	}
+	if ctx != nil {
+		doc.Screen.Scale = ctx.Config.WindowScale
+	}
+	if s, ok := c.src.(sceneSource); ok {
+		doc.UI = Nodes(s.Scene())
+	}
+	state, err := c.src.Snapshot()
+	if err != nil {
+		return doc, err
+	}
+	doc.State = state
+	return doc, nil
+}
+
+// Write puts the picture and its description on disk.
+func (c *Capture) Write(dst *ebiten.Image, doc Document) error {
+	if err := os.MkdirAll(c.dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(filepath.Join(c.dir, "frame.png"))
+	if err != nil {
+		return err
+	}
+	if err := png.Encode(f, dst); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(c.dir, "scene.json"), append(raw, '\n'), 0o644)
+}

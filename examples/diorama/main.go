@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/frank-515/fox-engine/examples/diorama/game"
+	"github.com/frank-515/fox-engine/internal/demohost"
 )
 
 // fontPath is the same pixel font the other demos use: the layout is designed
@@ -53,7 +54,7 @@ func main() {
 	defer w.Close()
 
 	if *capture != "" {
-		w.Add(game.NewCapture(w, *capture, *frame))
+		w.Add(demohost.NewCapture(w, *capture, *frame))
 	}
 	if err := w.Run(); err != nil {
 		log.Fatal(err)

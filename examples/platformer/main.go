@@ -24,9 +24,14 @@ import (
 	"strings"
 
 	"github.com/frank-515/fox-engine/examples/platformer/game"
+	"github.com/frank-515/fox-engine/internal/demohost"
 )
 
 func main() {
+	// platformerSettle keeps a capture from reporting nonsense: Ebiten's measured FPS
+	// is meaningless in the first frames, so a capture waits for a settled clock.
+	const platformerSettle = 0.6
+
 	var (
 		capture = flag.String("capture", envString("FOX_CAPTURE", ""), "write frame.png + scene.json here and exit")
 		frame   = flag.Int("capture-frame", envInt("FOX_CAPTURE_FRAME", 60), "frame to capture")
@@ -42,7 +47,8 @@ func main() {
 		Deterministic: *capture != "" || envString("FOX_DET", "") == "1",
 	})
 	if *capture != "" {
-		w.Add(game.NewCapture(w.Renderer(), w.Camera(), w.World(), *capture, *frame))
+		w.Renderer().TrackLastFrame = true
+		w.Add(demohost.NewCapture(w, *capture, *frame, demohost.WithSettle(platformerSettle)))
 	}
 	defer w.Close()
 	if err := w.Run(); err != nil {

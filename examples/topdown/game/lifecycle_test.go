@@ -37,7 +37,7 @@ func TestResetReleasesTheWatcher(t *testing.T) {
 	defer w.Close()
 
 	// Warm up: the first world allocates the goroutines that are not per-reset.
-	if _, err := w.Step(0); err != nil {
+	if _, err := w.Advance(0); err != nil {
 		t.Fatalf("step: %v", err)
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -48,7 +48,7 @@ func TestResetReleasesTheWatcher(t *testing.T) {
 		if err := w.Reset(); err != nil {
 			t.Fatalf("reset %d: %v", i, err)
 		}
-		if _, err := w.Step(0); err != nil {
+		if _, err := w.Advance(0); err != nil {
 			t.Fatalf("step after reset %d: %v", i, err)
 		}
 	}
@@ -67,7 +67,7 @@ func TestResetReleasesTheWatcher(t *testing.T) {
 // TestCloseIsIdempotent: a defer and an explicit call must not double-close.
 func TestCloseIsIdempotent(t *testing.T) {
 	w := newTestWorld(t)
-	if _, err := w.Step(0); err != nil {
+	if _, err := w.Advance(0); err != nil {
 		t.Fatalf("step: %v", err)
 	}
 	if err := w.Close(); err != nil {

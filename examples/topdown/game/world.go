@@ -213,10 +213,25 @@ func openSource(dir, pakPath string) (assets.Source, func(), error) {
 
 func (w *World) Name() string { return "topdown" }
 
-// Step advances one frame and draws it: modules push sprites during Update and
-// the renderer clears the queue during Draw, so a frame that is stepped but never
-// drawn would leave its sprites to be drawn again with the next one.
-func (w *World) Step(dt float64) (int, error) {
+// Render draws the current frame again, for a caller that wants the picture
+// without stepping.
+func (w *World) Render() *ebiten.Image { return w.eng.Render() }
+
+// Snapshot is the scene document: the same one the capture hook writes, so a
+// harness sees exactly what a screenshot is made of.
+func (w *World) Snapshot() (any, error) {
+	if err := w.eng.Prepare(); err != nil {
+		return nil, err
+	}
+	return sceneDumpOf(w.frames, w.eng.Ctx(), w.rd, w.cam, w.g, w.menu), nil
+}
+
+// Advance steps the engine and draws one frame.
+//
+// Drawing every step is the contract, not wasted work: modules push sprites
+// during Update and the renderer clears the queue during Draw, so a step without
+// a draw would leave this frame's sprites to be drawn again with the next one.
+func (w *World) Advance(dt float64) (int, error) {
 	steps, err := w.eng.Step(dt)
 	if err != nil {
 		return 0, err
@@ -226,24 +241,14 @@ func (w *World) Step(dt float64) (int, error) {
 	return steps, nil
 }
 
-// Render draws the current frame again, for a caller that wants the picture
-// without stepping.
-func (w *World) Render() *ebiten.Image { return w.eng.Render() }
+// Buffer is the canvas the last Advance drew into.
+func (w *World) Buffer() *ebiten.Image { return w.eng.Buffer() }
 
-func (w *World) Frame() (*ebiten.Image, error) {
-	if img := w.eng.Buffer(); img != nil {
-		return img, nil
-	}
-	return nil, fmt.Errorf("topdown: no logical canvas")
-}
-
-// Snapshot is the scene document: the same one the capture hook writes, so a
-// harness sees exactly what a screenshot is made of.
-func (w *World) Snapshot() (any, error) {
-	if err := w.eng.Prepare(); err != nil {
-		return nil, err
-	}
-	return sceneDumpOf(w.frames, w.eng.Ctx(), w.rd, w.cam, w.g, w.menu), nil
+// Impact reports whether this frame is worth keeping as "a hit": a live freeze,
+// a spark and a floating number at once. A capture asks for the moment, not the
+// frame number, because a hitstop makes frame N a different moment per machine.
+func (w *World) Impact() bool {
+	return w.g.hitstop.Active() && w.g.fx.Len() > 0 && w.g.nums.Len() > 0
 }
 
 func (w *World) Sprites() []headless.Sprite { return headlessSprites(w.rd.Snapshot()) }

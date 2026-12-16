@@ -28,7 +28,6 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/vector"
 
 	"github.com/frank-515/fox-engine/pkg/engine"
-	"github.com/frank-515/fox-engine/pkg/headless"
 	"github.com/frank-515/fox-engine/pkg/text"
 	"github.com/frank-515/fox-engine/pkg/ui"
 )
@@ -479,7 +478,7 @@ func (w *World) UIType(s string) error {
 func (w *World) Actions() []string { return w.actions }
 
 // ---------------------------------------------------------------------------
-// headless.World
+// demohost.Game / demohost.UI
 
 // Name identifies the demo in the protocol.
 func (w *World) Name() string { return "uilab" }
@@ -487,14 +486,85 @@ func (w *World) Name() string { return "uilab" }
 // Size is the logical canvas.
 func (w *World) Size() (int, int) { return viewW, viewH }
 
-// Step advances one frame and draws it: the headless host has no Ebiten loop of
-// its own, so a step that skipped drawing would leave Frame() one frame behind.
-func (w *World) Step(dt float64) (int, error) {
-	in := w.pend
-	in.Mouse = w.pointer
-	w.pend = ui.Input{}
-	w.Apply(in)
+// SnapshotDoc is this demo's scene document.
+//
+// Typed on purpose: with a bare map, renaming a field here and forgetting the
+// reader on the other side returned 0 in silence. A struct plus SnapshotKeys
+// plus one test makes that a compile or test failure instead.
+type SnapshotDoc struct {
+	Tab     string  `json:"tab"`
+	Modal   bool    `json:"modal"`
+	Master  float64 `json:"master"`
+	Music   float64 `json:"music"`
+	Sfx     float64 `json:"sfx"`
+	Shake   bool    `json:"shake"`
+	Pixel   bool    `json:"pixel"`
+	Vsync   bool    `json:"vsync"`
+	Res     string  `json:"res"`
+	Lang    string  `json:"lang"`
+	Theme   string  `json:"theme"`
+	Last    string  `json:"last"`
+	Clicks  int     `json:"clicks"`
+	Frame   int     `json:"frame"`
+	Focused string  `json:"focused"`
+	Msgs    int     `json:"msgs"`
+	Input   string  `json:"input"`
+	Contact int     `json:"contact"`
+	Bag     int     `json:"bag"`
+}
 
+// SnapshotKeys is the promise the document makes to tools, sorted. A test
+// marshals SnapshotDoc and compares; docs and agents read the same list.
+var SnapshotKeys = []string{
+	"bag", "clicks", "contact", "focused", "frame", "input", "lang", "last",
+	"master", "modal", "msgs", "music", "pixel", "res", "sfx", "shake", "tab",
+	"theme", "vsync",
+}
+
+// Snapshot is the state an agent reads after a click.
+func (w *World) Snapshot() (any, error) { return w.snapshotDoc(), nil }
+
+func (w *World) snapshotDoc() SnapshotDoc {
+	return SnapshotDoc{
+		Tab:     tabNames[w.tab],
+		Modal:   w.modal,
+		Master:  w.master,
+		Music:   w.music,
+		Sfx:     w.sfx,
+		Shake:   w.shake,
+		Pixel:   w.pixel,
+		Vsync:   w.vsync,
+		Res:     resNames[w.resIdx],
+		Lang:    langNames[w.langIdx],
+		Theme:   themeNames[w.themeIdx],
+		Last:    w.last,
+		Clicks:  w.clicks,
+		Frame:   w.frames,
+		Focused: w.focusedName(),
+		Msgs:    len(w.chat),
+		Input:   w.input,
+		Contact: w.contact,
+		Bag:     w.bagSel,
+	}
+}
+
+// Scene is the widget tree the dump and the gestures work on.
+func (w *World) Scene() *ui.Scene { return w.scene }
+
+// TakeInput returns the edges collected since the last frame and clears them, so
+// a key pressed between two steps is applied exactly once.
+func (w *World) TakeInput() ui.Input {
+	in := w.pend
+	w.pend = ui.Input{}
+	return in
+}
+
+// Push feeds one frame of intent; Apply already remembers the pointer.
+func (w *World) Push(in ui.Input) *ui.Node { return w.Apply(in) }
+
+// Advance steps the engine and draws: the headless host has no loop of its own,
+// so a step that skipped drawing would leave the canvas one frame behind.
+func (w *World) Advance(dt float64) (int, error) {
 	steps, err := w.eng.Step(dt)
 	if err != nil {
 		return steps, err
@@ -506,37 +576,8 @@ func (w *World) Step(dt float64) (int, error) {
 	return steps, nil
 }
 
-// Frame is the last drawn canvas.
-func (w *World) Frame() (*ebiten.Image, error) { return w.eng.Buffer(), nil }
-
-// Sprites is empty on purpose: this demo draws widgets, not sprites. The UI
-// commands are the interface, which is exactly the split the engine promises.
-func (w *World) Sprites() []headless.Sprite { return nil }
-
-// Snapshot is the state an agent reads after a click.
-func (w *World) Snapshot() (any, error) {
-	return map[string]any{
-		"tab":     tabNames[w.tab],
-		"modal":   w.modal,
-		"master":  w.master,
-		"music":   w.music,
-		"sfx":     w.sfx,
-		"shake":   w.shake,
-		"pixel":   w.pixel,
-		"vsync":   w.vsync,
-		"res":     resNames[w.resIdx],
-		"lang":    langNames[w.langIdx],
-		"theme":   themeNames[w.themeIdx],
-		"last":    w.last,
-		"clicks":  w.clicks,
-		"frame":   w.frames,
-		"focused": w.focusedName(),
-		"msgs":    len(w.chat),
-		"input":   w.input,
-		"contact": w.contact,
-		"bag":     w.bagSel,
-	}, nil
-}
+// Buffer is the canvas the last Advance drew into.
+func (w *World) Buffer() *ebiten.Image { return w.eng.Buffer() }
 
 // Reset rebuilds the whole screen, defaults included.
 func (w *World) Reset() error {
@@ -551,89 +592,6 @@ func (w *World) Reset() error {
 
 // Close releases the engine's modules.
 func (w *World) Close() error { return w.eng.Close() }
-
-// ---------------------------------------------------------------------------
-// the UI layer as a protocol surface
-
-// UINodes lists the widgets in draw order.
-func (w *World) UINodes() []headless.UINode {
-	focused := w.focusedName()
-	hovered := w.scene.Hovered()
-	out := make([]headless.UINode, 0, 32)
-	order := 0
-	parent := ""
-	w.scene.WalkDepth(func(n *ui.Node, abs image.Rectangle, depth int) {
-		if n.Parent != nil {
-			parent = n.Parent.Name
-		} else {
-			parent = ""
-		}
-		out = append(out, headless.UINode{
-			Order:     order,
-			Name:      n.Name,
-			Kind:      string(n.Kind),
-			Parent:    parent,
-			Depth:     depth,
-			Rect:      [4]float64{float64(abs.Min.X), float64(abs.Min.Y), float64(abs.Dx()), float64(abs.Dy())},
-			Text:      n.Text,
-			Value:     n.Summary(),
-			Scroll:    int(n.Scroll),
-			Focused:   n.Name == focused && focused != "",
-			Hovered:   n == hovered,
-			Enabled:   !n.Disabled,
-			Focusable: n.Focusable(),
-		})
-		order++
-	})
-	return out
-}
-
-// UIClick presses at a canvas point.
-func (w *World) UIClick(x, y float64) (string, error) {
-	w.pointer = image.Pt(int(x), int(y))
-	hit := w.Apply(ui.Input{Mouse: w.pointer, Pressed: true, Down: true, Released: true})
-	if hit == nil {
-		return "", nil
-	}
-	if w.last == "" {
-		w.last = "点击 " + hit.Name
-	}
-	return hit.Name, nil
-}
-
-// UIHover moves the pointer.
-func (w *World) UIHover(x, y float64) error {
-	w.pointer = image.Pt(int(x), int(y))
-	w.scene.Hover(x, y)
-	return nil
-}
-
-// UIDrag presses, moves through three frames and releases, so the gesture crosses
-// the drag threshold. Two points and no motion frames would read as a click.
-func (w *World) UIDrag(x1, y1, x2, y2 float64) (string, error) {
-	from := image.Pt(int(x1), int(y1))
-	to := image.Pt(int(x2), int(y2))
-	w.Apply(ui.Input{Mouse: from, Pressed: true, Down: true})
-	for i := 1; i <= 3; i++ {
-		w.Apply(ui.Input{Mouse: image.Pt(
-			from.X+(to.X-from.X)*i/4,
-			from.Y+(to.Y-from.Y)*i/4), Down: true})
-	}
-	w.pointer = to
-	hit := w.Apply(ui.Input{Mouse: to, Released: true})
-	if hit == nil {
-		return "", nil
-	}
-	return hit.Name, nil
-}
-
-// UIScroll turns the wheel at a canvas point, one frame. Positive dy scrolls a
-// list down, which is the direction a mouse reports for wheel-away.
-func (w *World) UIScroll(x, y, dy float64) error {
-	w.pointer = image.Pt(int(x), int(y))
-	w.Apply(ui.Input{Mouse: w.pointer, Wheel: dy})
-	return nil
-}
 
 func (w *World) focusedName() string {
 	if n := w.scene.Focused(); n != nil {
@@ -700,13 +658,6 @@ func (w *World) Add(modules ...engine.Module) { w.eng.Add(modules...) }
 
 // Run opens the window and blocks. The window build sets Options.Devices.
 func (w *World) Run() error { return w.eng.Run() }
-
-// snapshotMap is Snapshot without the interface wrapper, for the capture hook.
-func (w *World) snapshotMap() map[string]any {
-	s, _ := w.Snapshot()
-	m, _ := s.(map[string]any)
-	return m
-}
 
 // ---------------------------------------------------------------------------
 // the fourth page: a chat window

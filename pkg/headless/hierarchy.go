@@ -112,7 +112,7 @@ func (s *Session) hierarchy() (Hierarchy, error) {
 	if s.World == nil {
 		return Hierarchy{}, errors.New("hierarchy: no world")
 	}
-	h, ok := s.World.(Hierarchical)
+	h, ok := As[Hierarchical](s.World)
 	if !ok {
 		return Hierarchy{}, errors.New("hierarchy: this world cannot describe its draw order")
 	}

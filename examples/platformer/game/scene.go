@@ -1,76 +1,26 @@
 package game
 
-// Capture for the platformer: one finished frame as a PNG plus a small scene dump.
+// The scene document. It used to live in capture.go, next to the writer; the
+// writer is shared now (internal/demohost), so the document stays where it is
+// read: beside the world that fills it.
 //
-// The top-down demo's dump is the MCP contract and carries everything the shooter
-// tracks. This one is deliberately shorter — it exists so visual regression has
-// something to compare and so a tool can see where the fox is — but it keeps the
-// same top-level field names for the parts both games share (frame, screen,
-// camera, renderer, world), because "two demos, two dialects" is how a contract
-// rots.
+// Field names are part of the protocol (docs/HEADLESS.md): tools read them, so
+// renaming one is a breaking change.
 
 import (
-	"encoding/json"
-	"image/png"
-	"log"
-	"os"
-	"path/filepath"
-
-	"github.com/hajimehoshi/ebiten/v2"
-
 	"github.com/frank-515/fox-engine/pkg/camera"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/render"
 )
 
-type capture struct {
-	dir   string
-	at    int
-	frame int
-
-	rd    *render.Renderer
-	cam   *camera.Camera
-	world *game
-}
-
-// settleSeconds keeps a capture from reporting nonsense: Ebiten's measured FPS is
-// meaningless in the first few frames.
-const settleSeconds = 0.6
-
-func NewCapture(rd *render.Renderer, cam *camera.Camera, g *game, dir string, at int) *capture {
-	rd.TrackLastFrame = true
-	return &capture{dir: dir, at: at, rd: rd, cam: cam, world: g}
-}
-
-func (c *capture) Name() string  { return "dev.capture" }
-func (c *capture) Priority() int { return prioCapture }
-
-func (c *capture) Update(*engine.Ctx) { c.frame++ }
-
-func (c *capture) Draw(ctx *engine.Ctx, dst *ebiten.Image) {
-	if dst == nil || c.frame < c.at || ctx.Clock.Elapsed < settleSeconds {
-		return
-	}
-	if err := os.MkdirAll(c.dir, 0o755); err != nil {
-		log.Fatalf("capture: %v", err)
-	}
-	if err := c.writePNG(dst); err != nil {
-		log.Fatalf("capture: png: %v", err)
-	}
-	if err := c.writeScene(ctx); err != nil {
-		log.Fatalf("capture: scene: %v", err)
-	}
-	log.Printf("capture: wrote %s after %d frames (%.2fs)", c.dir, c.frame, ctx.Clock.Elapsed)
-	os.Exit(0)
-}
-
-func (c *capture) writePNG(dst *ebiten.Image) error {
-	f, err := os.Create(filepath.Join(c.dir, "frame.png"))
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return png.Encode(f, dst)
+// SnapshotKeys is the promise this document makes to tools, sorted, with nested
+// objects flattened into dotted paths. schema_test.go compares it to the struct.
+var SnapshotKeys = []string{
+	"camera.pos", "camera.view", "camera.zoom", "frame", "renderer.culled",
+	"renderer.drawn", "renderer.queued", "screen.h", "screen.scale", "screen.w",
+	"stats.fixedMs", "stats.fps", "world.anim", "world.anim_frame",
+	"world.bodies", "world.clears", "world.fade", "world.grounded", "world.level",
+	"world.player", "world.save",
 }
 
 // platformScene is the machine-readable half. Field names shared with the top-down
@@ -78,7 +28,9 @@ func (c *capture) writePNG(dst *ebiten.Image) error {
 type platformScene struct {
 	Frame  int `json:"frame"`
 	Screen struct {
-		W, H, Scale int
+		W     int `json:"w"`
+		H     int `json:"h"`
+		Scale int `json:"scale"`
 	} `json:"screen"`
 	Camera struct {
 		Pos  [2]float64 `json:"pos"`
@@ -105,15 +57,6 @@ type platformScene struct {
 		AnimFrame int        `json:"anim_frame"`
 		Fade      float64    `json:"fade"`
 	} `json:"world"`
-}
-
-func (c *capture) writeScene(ctx *engine.Ctx) error {
-	d := platformSceneOf(c.frame, ctx, c.rd, c.cam, c.world)
-	data, err := json.MarshalIndent(d, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(c.dir, "scene.json"), append(data, '\n'), 0o644)
 }
 
 // platformSceneOf is the one place a platformer scene document is built. The

@@ -639,10 +639,70 @@ make pak          # dist/game.pak 324 KB
 ```bash
 export CGO_ENABLED=0
 make check                       # 47 包 / 458 测试函数，包含上面全部断言
-make headless-build && make headless-check   # 102 条，含 12 条 chat
+make headless-build && make headless-check   # 107 条，含 12 条 chat、5 条 scene.json
 make visreg                      # 9 张基线（新增 uilab-chat.png）逐像素一致
 CGO_ENABLED=0 go run ./examples/uilab -tab 3   # 用眼睛看：打字、Enter 发送、滚联系人、点背包格
 ```
 
 已知边界（写在明面上）：字段无光标移动/选段（D-219）；`Span` 只有颜色（D-216）；网格格子不能单独聚焦
 （D-218）；禁则用"推出"所以某行可能少一个字（D-214）。
+
+---
+
+## ㉑ 止血收束：一套示例胶水、一份 scene.json（`v0.17.0-dedup`）
+
+这一期不加功能，只收掉两处"AI 友好型陷阱"：示例层抄了五遍的胶水，和一份没有 schema 的快照。
+
+### 抄了五遍的胶水
+
+`diff examples/uilab/game/capture.go examples/enchant/game/capture.go` 改造前只差 1 行注释（全文 77 行，diff 4 行）；
+`UINodes`/`UIClick`/`UIHover`/`UIDrag`/`UIScroll` + `snapshotMap` 在三个 UI 示例的 `world.go` 里各写一遍；
+`headless.World` 的 8 个方法每个示例重抄。加一个示例要改 5 处（`cmd/fox-headless` 的 flag/switch、MCP 白名单、
+Makefile 17 处、headlesscheck main + per-demo、parity 列表）。
+
+现在：`internal/demohost` 一个包。
+
+- `Host` 实现 `headless.World`：`Step` = 先 `TakeInput` → 塞指针 → `Push`，再 `Advance`；`Frame` 在没画布时报
+  `<name>: no logical canvas`，不是空图。
+- `UIHost`（`Host` + 五个手势）**只在游戏有控件时**由 `New()` 返回。所以"这个世界没有 UI 层"这句话重新成立——
+  改造中一度变成"有 UI 层但零控件"，`ui: a sprite-only world refuses to list widgets` 直接变红，加了
+  `TestWidgetlessHostIsNotInteractive` 钉住。
+- 可选能力走 `headless.Unwrapper` + `As[T]`：`Host.Unwrap()` 把 demo 交回协议，`Interactive`/`Dragger`/
+  `Scroller`/`Typer`/`Hierarchical`/`FrameNumber` 都从链条上找。这是这一期最值钱的一小块：以后加一个可选接口，
+  不需要改任何适配器。
+- `Capture` 一份：`WithSettle`（等时钟）、`WithShutter`（等到"那一刻"，4× 帧号后放弃并记一行日志）；
+  `Document`/`Write` 单独导出，可测。
+
+每个示例现在只写 `Advance`/`Buffer`/`Snapshot`/`SetAction`/`Actions`/`Reset`（UI 示例加 `Scene`/`TakeInput`/`Push`），
+五份 `capture.go` 全删。
+
+### 快照：类型 + 一份形状
+
+- 五个示例的快照都是**类型化 struct**（`platformScene`、`sceneDump`、`SnapshotDoc`…），并各有一份
+  `SnapshotKeys` 清单 + `TestSnapshotSchema`：`demohost.Keys(<Struct>{})` 必须与清单 `slices.Equal`。
+  改字段名而忘改承诺 = 单测红，而不是 MCP 拿到 0。
+- `scene.json` 的两个写手（协议 `frame` 命令、游戏自己的抓帧钩子）现在写同一个类型
+  `headless.SceneFile`，形状 `{game, frame, screen{w,h,scale}, ui?, …快照字段平铺}`。快照平铺而不是塞进
+  `"state"`，因为验收文档里写着 `scene.json["world"]["level"]`——文档里的路径读不到正是这一期要消灭的静默失败。
+  保留键 `game/frame/screen/ui` 优先，快照伪造不了信封（`TestDocumentShape` 里放了一个 `"frame":999` 的贼）。
+
+### 复跑
+
+```bash
+export CGO_ENABLED=0
+gofmt -l pkg examples cmd internal          # 空
+go vet ./...                                # 空
+go test ./...                               # 472 函数，48 包
+make headless-build && make headless-check  # 107 条全过
+make visreg                                 # 9 张基线逐像素 129600 px 一致
+make playtest                               # 300 帧 "the run still plays"
+grep -rn "capture.go" examples/ | wc -l     # 0：五份抓帧钩子已不存在
+grep -rn "snapshotMap" examples/ | wc -l    # 0：裸 map 快照已不存在
+```
+
+### 已知边界
+
+- `scene.json` 的 `screen` 现在是 `{w,h,scale}` 小写键（此前平台示例是 `{W,H,Scale}`，示例之间本就不一致）。
+  读 `world` 的路径没变；读 `screen` 大写键的外部脚本要改一行。
+- `uilab` 的 `frame` 在快照里自带帧号，协议信封拿不到 `FrameNumber` 时以快照的为准（`frame: 0` 才回填）。
+

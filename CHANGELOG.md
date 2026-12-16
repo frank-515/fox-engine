@@ -4,6 +4,35 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.17.0-dedup] - 2026-12-16
+
+第十七期：**止血收束**。不加功能，只收掉两处会让 AI 与人都栽跟头的重复与空洞：示例层抄了五遍的胶水，
+以及一份没有 schema 的 `scene.json`。验收见 `docs/ACCEPTANCE.md` 第 ㉑ 节。
+
+### Added
+- `internal/demohost`：一套示例胶水。`Host` 实现 `headless.World`（Step 先喂输入再画），`UIHost` 只在游戏有
+  控件时提供 `UINodes`/`UIClick`/`UIHover`/`UIDrag`/`UIScroll`；`Capture` 一份替代五份抓帧钩子
+  （`WithSettle` 等时钟、`WithShutter` 等"那一刻"、4× 帧号后放弃）；`Nodes()` 树 dump、`Keys()` 快照键清单。
+- `pkg/headless`：`Unwrapper` + `As[T]` 能力链——适配器不必重声明每个可选接口；`Interactive`/`Dragger`/
+  `Scroller`/`Typer`/`Hierarchical`/`FrameNumber`/`TotalSteps` 一律走链。
+- `pkg/headless.SceneFile`（`scene.json` 的类型）：`{game, frame, screen{w,h,scale}, ui?, …快照字段平铺}`，
+  `MarshalJSON` 负责合并，保留键 `game/frame/screen/ui` 优先。
+- `Session.WindowScale`：宿主把窗口倍率告诉协议，`scene.json` 里的 `screen.scale` 不再是猜的。
+- 五个示例各有 `SnapshotKeys` + `schema_test.go`（`TestSnapshotSchema`）。
+- `internal/headlesscheck`：`ui` 拒绝、能力链、`scene.json` 信封 5 条断言；总数 102 → **107**。
+
+### Changed
+- 五个示例的 `world.go` 只实现 `Advance`/`Buffer`/`Snapshot`/`SetAction`/`Actions`/`Reset`（UI 示例加
+  `Scene`/`TakeInput`/`Push`）；`platformer`/`topdown` 新增 `scene.go`（快照结构 + 构造器），`uilab`/`enchant`/
+  `diorama` 用 `SnapshotDoc` 结构体取代裸 map。
+- `cmd/fox-headless`：五个 case 都缩成 `demohost.New(w)`；会话带 `WindowScale: 3`。
+- `scene.json` 的 `screen` 统一为小写 `{w,h,scale}`（此前示例之间本就不一致）。
+
+### Removed
+- 五份 `examples/*/game/capture.go`（`uilab` 与 `enchant` 的两份仅差 1 行注释）。
+- 三个 UI 示例里各自复制的 `UINodes`/`UIClick`/`UIHover`/`UIDrag`/`UIScroll`/`snapshotMap`。
+
+
 ## [v0.16.0-ui2] - 2026-12-16
 
 第十六期：**让 UI 到"可用"水平**。三件被对话/背包场景卡住的事——文本换行与富文本、列表虚拟化、布局器——

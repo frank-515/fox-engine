@@ -360,6 +360,22 @@ func checkFrameFiles() {
 	_, err := os.Stat(filepath.Join(dir, "scene.json"))
 	ok("frame: a directory path also writes scene.json", err == nil, fmt.Sprint(err))
 
+	// The game's own capture hook writes the same file, so both writers must
+	// agree on the envelope: game, frame, screen, and the snapshot flat on top
+	// (docs read scene.json["world"]["level"], so a "state" wrapper would break
+	// them silently).
+	scene := decodeScene(filepath.Join(dir, "scene.json"))
+	ok("frame: scene.json names the game", scene["game"] == "platformer", fmt.Sprintf("game=%v", scene["game"]))
+	ok("frame: scene.json carries the frame number", scene["frame"] != nil, fmt.Sprintf("frame=%v", scene["frame"]))
+	if screen, isMap := scene["screen"].(map[string]any); ok("frame: scene.json states the canvas", isMap,
+		fmt.Sprintf("screen=%v", scene["screen"])) {
+		ok("frame: canvas has w/h/scale", screen["w"] == 480.0 && screen["h"] == 270.0 && screen["scale"] == 3.0,
+			fmt.Sprint(screen))
+	}
+	_, nested := scene["state"]
+	_, flat := scene["world"]
+	ok(`frame: the snapshot is flat, not under "state"`, !nested && flat, fmt.Sprintf("state=%v world=%v", nested, flat))
+
 	ok("frame: a digest identifies the picture", len(rep.Hash) == 16, rep.Hash)
 }
 
@@ -1010,4 +1026,18 @@ func ok(name string, cond bool, detail string) bool {
 func fail(name, detail string) {
 	failures++
 	fmt.Printf("FAIL  %s\n      %s\n", name, detail)
+}
+
+// decodeScene reads scene.json as a plain object; nil means unreadable, and the
+// assertions that use it then simply fail with the value they saw.
+func decodeScene(path string) map[string]any {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil
+	}
+	return m
 }

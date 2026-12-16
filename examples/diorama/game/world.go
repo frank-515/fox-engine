@@ -20,7 +20,6 @@ import (
 
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/gfx3d"
-	"github.com/frank-515/fox-engine/pkg/headless"
 	"github.com/frank-515/fox-engine/pkg/text"
 	"github.com/frank-515/fox-engine/pkg/ui"
 )
@@ -722,33 +721,6 @@ func (w *World) SetAction(name string, down bool) error {
 // Actions lists the accepted names.
 func (w *World) Actions() []string { return w.actions }
 
-// ---------------------------------------------------------------------------
-// headless.World
-
-// Name identifies the demo in the protocol.
-func (w *World) Name() string { return "diorama" }
-
-// Size is the logical canvas.
-func (w *World) Size() (int, int) { return viewW, viewH }
-
-// Step advances one frame and draws it.
-func (w *World) Step(dt float64) (int, error) {
-	in := w.pend
-	in.Mouse = w.pointer
-	w.pend = ui.Input{}
-	w.Apply(in)
-
-	steps, err := w.eng.Step(dt)
-	if err != nil {
-		return steps, err
-	}
-	if w.eng.Render() == nil {
-		return steps, fmt.Errorf("diorama: render failed: %w", w.eng.Err())
-	}
-	w.frames++
-	return steps, nil
-}
-
 // advance moves everything that depends on time: the fade, the menu's slow turn,
 // the statue, the embers, the icon spins. Called once per frame from the module,
 // never from two places.
@@ -788,42 +760,110 @@ func (w *World) animate(dt float64) {
 	}
 }
 
-// Frame is the last drawn canvas.
-func (w *World) Frame() (*ebiten.Image, error) { return w.eng.Buffer(), nil }
+// ---------------------------------------------------------------------------
+// demohost.Game / demohost.UI
 
-// Sprites is empty: this demo's interface is the widget tree and a 3D world.
-func (w *World) Sprites() []headless.Sprite { return nil }
+// Name identifies the demo in the protocol.
+func (w *World) Name() string { return "diorama" }
+
+// Size is the logical canvas.
+func (w *World) Size() (int, int) { return viewW, viewH }
+
+// SnapshotDoc is this demo's scene document.
+//
+// A struct, not a map: the field names are a promise to tools, and SnapshotKeys
+// plus one test turns a rename into a failure instead of a silent zero.
+type SnapshotDoc struct {
+	Mode       string  `json:"mode"`
+	Yaw        float64 `json:"yaw"`
+	Pitch      float64 `json:"pitch"`
+	Dist       float64 `json:"dist"`
+	Light      float64 `json:"light"`
+	Ambient    float64 `json:"ambient"`
+	Spin       bool    `json:"spin"`
+	Embers     bool    `json:"embers"`
+	Objects    int     `json:"objects"`
+	Tris       int     `json:"tris"`
+	Drawn      int     `json:"drawn"`
+	Culled     int     `json:"culled"`
+	Subdivided int     `json:"subdivided"`
+	Batches    int     `json:"batches"`
+	Selected   string  `json:"selected"`
+	Last       string  `json:"last"`
+	Clicks     int     `json:"clicks"`
+	Frame      int     `json:"frame"`
+	Fade       float64 `json:"fade"`
+}
+
+// SnapshotKeys is the promise the document makes to tools, sorted.
+var SnapshotKeys = []string{
+	"ambient", "batches", "clicks", "culled", "dist", "drawn", "embers", "fade",
+	"frame", "last", "light", "mode", "objects", "pitch", "selected", "spin",
+	"subdivided", "tris", "yaw",
+}
 
 // Snapshot is the state an agent reads after a click or a drag.
-func (w *World) Snapshot() (any, error) {
+func (w *World) Snapshot() (any, error) { return w.snapshotDoc(), nil }
+
+func (w *World) snapshotDoc() SnapshotDoc {
 	name := ""
 	if w.selected >= 0 && w.selected < len(exhibits) {
 		name = exhibits[w.selected]
 	}
-	return map[string]any{
-		"mode":       w.mode.String(),
-		"yaw":        round3(w.yaw),
-		"pitch":      round3(w.pitch),
-		"dist":       round3(w.dist),
-		"light":      round3(w.light),
-		"ambient":    round3(w.ambient),
-		"spin":       w.spin,
-		"embers":     w.embers,
-		"objects":    w.hall.Count(),
-		"tris":       w.stats.Tris,
-		"drawn":      w.stats.Drawn,
-		"culled":     w.stats.Culled,
-		"subdivided": w.stats.Subdivided,
-		"batches":    w.stats.Batches,
-		"selected":   name,
-		"last":       w.last,
-		"clicks":     w.clicks,
-		"frame":      w.frames,
-		"fade":       round3(w.fade),
-	}, nil
+	return SnapshotDoc{
+		Mode:       w.mode.String(),
+		Yaw:        round3(w.yaw),
+		Pitch:      round3(w.pitch),
+		Dist:       round3(w.dist),
+		Light:      round3(w.light),
+		Ambient:    round3(w.ambient),
+		Spin:       w.spin,
+		Embers:     w.embers,
+		Objects:    w.hall.Count(),
+		Tris:       w.stats.Tris,
+		Drawn:      w.stats.Drawn,
+		Culled:     w.stats.Culled,
+		Subdivided: w.stats.Subdivided,
+		Batches:    w.stats.Batches,
+		Selected:   name,
+		Last:       w.last,
+		Clicks:     w.clicks,
+		Frame:      w.frames,
+		Fade:       round3(w.fade),
+	}
 }
 
-// round3 keeps a float readable in a state dump.
+// Scene is the widget tree the dump and the gestures work on.
+func (w *World) Scene() *ui.Scene { return w.scene }
+
+// TakeInput returns the edges collected since the last frame and clears them.
+func (w *World) TakeInput() ui.Input {
+	in := w.pend
+	w.pend = ui.Input{}
+	return in
+}
+
+// Push feeds one frame of intent; Apply already remembers the pointer.
+func (w *World) Push(in ui.Input) *ui.Node { return w.Apply(in) }
+
+// Advance steps the engine and draws one frame.
+func (w *World) Advance(dt float64) (int, error) {
+	steps, err := w.eng.Step(dt)
+	if err != nil {
+		return steps, err
+	}
+	if w.eng.Render() == nil {
+		return steps, fmt.Errorf("diorama: render failed: %w", w.eng.Err())
+	}
+	w.frames++
+	return steps, nil
+}
+
+// Buffer is the canvas the last Advance drew into.
+func (w *World) Buffer() *ebiten.Image { return w.eng.Buffer() }
+
+// round3 keeps a float readable in JSON: three decimals is more precision than a
+// camera orbit needs and far less than a float64 prints.
 func round3(v float64) float64 { return math.Round(v*1000) / 1000 }
 
 // Reset rebuilds the screen's state, the visible mode included.
@@ -849,82 +889,6 @@ func (w *World) Close() error { return w.eng.Close() }
 
 // ---------------------------------------------------------------------------
 // the UI layer as a protocol surface
-
-// UINodes lists the widgets in draw order, with their tree position.
-func (w *World) UINodes() []headless.UINode {
-	focused := ""
-	if n := w.scene.Focused(); n != nil {
-		focused = n.Name
-	}
-	hovered := w.scene.Hovered()
-	out := make([]headless.UINode, 0, 48)
-	order := 0
-	w.scene.WalkDepth(func(n *ui.Node, abs image.Rectangle, depth int) {
-		parent := ""
-		if n.Parent != nil {
-			parent = n.Parent.Name
-		}
-		out = append(out, headless.UINode{
-			Order:     order,
-			Name:      n.Name,
-			Kind:      string(n.Kind),
-			Parent:    parent,
-			Depth:     depth,
-			Rect:      [4]float64{float64(abs.Min.X), float64(abs.Min.Y), float64(abs.Dx()), float64(abs.Dy())},
-			Text:      n.Text,
-			Value:     n.Summary(),
-			Scroll:    int(n.Scroll),
-			Focused:   n.Name == focused && focused != "",
-			Hovered:   n == hovered,
-			Enabled:   !n.Disabled && !n.Hidden,
-			Focusable: n.Focusable(),
-		})
-		order++
-	})
-	return out
-}
-
-// UIClick presses at a canvas point.
-func (w *World) UIClick(x, y float64) (string, error) {
-	w.pointer = image.Pt(int(x), int(y))
-	hit := w.Apply(ui.Input{Mouse: w.pointer, Pressed: true, Down: true, Released: true})
-	if hit == nil {
-		return "", nil
-	}
-	return hit.Name, nil
-}
-
-// UIHover moves the pointer.
-func (w *World) UIHover(x, y float64) error {
-	w.pointer = image.Pt(int(x), int(y))
-	w.scene.Hover(x, y)
-	return nil
-}
-
-// UIDrag presses at the first point, moves through three frames and releases at
-// the second: the same gesture a hand makes, which is what an orbit needs.
-func (w *World) UIDrag(x1, y1, x2, y2 float64) (string, error) {
-	from := image.Pt(int(x1), int(y1))
-	to := image.Pt(int(x2), int(y2))
-	w.Apply(ui.Input{Mouse: from, Pressed: true, Down: true})
-	for i := 1; i <= 3; i++ {
-		p := image.Pt(from.X+(to.X-from.X)*i/4, from.Y+(to.Y-from.Y)*i/4)
-		w.Apply(ui.Input{Mouse: p, Down: true})
-	}
-	w.pointer = to
-	hit := w.Apply(ui.Input{Mouse: to, Released: true})
-	if hit == nil {
-		return "", nil
-	}
-	return hit.Name, nil
-}
-
-// UIScroll turns the wheel at a canvas point, one frame.
-func (w *World) UIScroll(x, y, dy float64) error {
-	w.pointer = image.Pt(int(x), int(y))
-	w.Apply(ui.Input{Mouse: w.pointer, Wheel: dy})
-	return nil
-}
 
 // ---------------------------------------------------------------------------
 // engine module
@@ -1023,10 +987,3 @@ func (w *World) Add(modules ...engine.Module) { w.eng.Add(modules...) }
 
 // Run opens the window and blocks. The window build sets Options.Devices.
 func (w *World) Run() error { return w.eng.Run() }
-
-// snapshotMap is Snapshot without the interface wrapper, for the capture hook.
-func (w *World) snapshotMap() map[string]any {
-	s, _ := w.Snapshot()
-	m, _ := s.(map[string]any)
-	return m
-}

@@ -1,122 +1,19 @@
 package game
 
-import (
-	"encoding/json"
-	"fmt"
-	"image/png"
-	"log"
-	"os"
-	"path/filepath"
-	"strconv"
+// The scene document. It used to live in capture.go, next to the writer; the
+// writer is shared now (internal/demohost), so the document stays where it is
+// read: beside the world that fills it.
+//
+// Field names are part of the MCP contract (docs/MCP.md): tools parse them, so
+// renaming one is a breaking change.
 
-	"github.com/hajimehoshi/ebiten/v2"
+import (
+	"fmt"
 
 	"github.com/frank-515/fox-engine/pkg/camera"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/render"
 )
-
-// capture dumps one finished frame and then quits. It exists so a tool (or an
-// AI agent) can see what the game actually looks like without a human watching
-// a window:
-//
-//	FOX_CAPTURE=/tmp/frame FOX_CAPTURE_FRAME=45 go run ./examples/topdown
-//
-// writes /tmp/frame/frame.png and /tmp/frame/scene.json. Off unless
-// FOX_CAPTURE is set, so a normal run pays nothing.
-type capture struct {
-	dir   string
-	at    int
-	on    string
-	frame int
-
-	// overdue stops the "wait for the right frame" loop from hanging forever.
-	overdue bool
-
-	rd    *render.Renderer
-	cam   *camera.Camera
-	world *game
-	menu  *menuModule
-}
-
-// NewCapture returns nil when capturing is not requested.
-func NewCapture(rd *render.Renderer, cam *camera.Camera, g *game, menu *menuModule) *capture {
-	dir := os.Getenv("FOX_CAPTURE")
-	if dir == "" {
-		return nil
-	}
-	at, err := strconv.Atoi(os.Getenv("FOX_CAPTURE_FRAME"))
-	if err != nil || at <= 0 {
-		at = 45 // long enough for the camera to settle and glyphs to be cached
-	}
-	// The snapshot is what makes scene.json worth reading, and it costs one
-	// allocation per frame, so it is enabled only here.
-	rd.TrackLastFrame = true
-	return &capture{
-		dir:   dir,
-		at:    at,
-		on:    os.Getenv("FOX_CAPTURE_ON"),
-		rd:    rd,
-		cam:   cam,
-		world: g,
-		menu:  menu,
-	}
-}
-
-func (c *capture) Name() string  { return "dev.capture" }
-func (c *capture) Priority() int { return 1200 }
-
-func (c *capture) Update(_ *engine.Ctx) { c.frame++ }
-
-// settleSeconds keeps a capture from reporting nonsense: Ebiten's measured FPS
-// is meaningless in the first few frames, so a capture waits both for the
-// requested frame count and for one second of game clock.
-const settleSeconds = 1.0
-
-// Draw runs after every other module, so both artefacts describe a finished frame.
-func (c *capture) Draw(ctx *engine.Ctx, dst *ebiten.Image) {
-	if dst == nil || c.frame < c.at || ctx.Clock.Elapsed < settleSeconds {
-		return
-	}
-	if !c.want() {
-		return
-	}
-	if err := os.MkdirAll(c.dir, 0o755); err != nil {
-		log.Fatalf("capture: %v", err)
-	}
-	if err := c.writePNG(dst); err != nil {
-		log.Fatalf("capture: png: %v", err)
-	}
-	if err := c.writeScene(ctx); err != nil {
-		log.Fatalf("capture: scene: %v", err)
-	}
-	log.Printf("capture: wrote %s after %d frames (%.2fs)", c.dir, c.frame, ctx.Clock.Elapsed)
-	os.Exit(0)
-}
-
-// want reports whether this is the frame to keep.
-//
-// FOX_CAPTURE_ON=impact holds the shutter until a frame with a live freeze, a
-// spark and a floating number. Captures run against real time and a hitstop
-// slows the world down, so "frame 118" is not the same moment on every machine;
-// asking for the moment instead of the frame number is the only way to get a
-// picture of an impact twice in a row.
-func (c *capture) want() bool {
-	if c.on != "impact" {
-		return true
-	}
-	if c.world.hitstop.Active() && c.world.fx.Len() > 0 && c.world.nums.Len() > 0 {
-		return true
-	}
-	if c.frame > c.at*4 {
-		if !c.overdue {
-			c.overdue = true
-			log.Printf("capture: no impact by frame %d, dumping anyway", c.frame)
-		}
-		return true
-	}
-	return false
-}
 
 // audioLine summarises the mixer in one field: a scene dump is read by a tool, so
 // it gets a string it can print, not a nested object it has to walk.
@@ -134,13 +31,18 @@ func audioLine(g *game) string {
 	return fmt.Sprintf("music %s %d%% sfx %d live", st.Music, int(st.MusicVol*100), st.SfxLive)
 }
 
-func (c *capture) writePNG(dst *ebiten.Image) error {
-	f, err := os.Create(filepath.Join(c.dir, "frame.png"))
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return png.Encode(f, dst)
+// SnapshotKeys is the promise this document makes to tools, sorted, with nested
+// objects flattened into dotted paths. schema_test.go compares it to the struct.
+var SnapshotKeys = []string{
+	"camera.pos", "camera.view", "camera.zoom", "clock.alpha", "clock.elapsed",
+	"frame", "renderer.culled", "renderer.drawn", "renderer.queued", "screen.h",
+	"screen.scale", "screen.w", "sprites", "stats.drawMs", "stats.fixedMs",
+	"stats.fps", "stats.presentMs", "stats.steps", "stats.updateMs",
+	"world.assets", "world.audio", "world.bodies", "world.bullets",
+	"world.contacts", "world.crates", "world.damage", "world.deaths",
+	"world.destroyed", "world.entities", "world.hits", "world.hitstopMs",
+	"world.numbers", "world.particles", "world.player", "world.reloads",
+	"world.ui",
 }
 
 // sceneDump is the machine-readable half of a capture. Field names are part of
@@ -200,15 +102,6 @@ type sceneDump struct {
 		UI        string  `json:"ui"`
 	} `json:"world"`
 	Sprites []render.SpriteInfo `json:"sprites"`
-}
-
-func (c *capture) writeScene(ctx *engine.Ctx) error {
-	d := sceneDumpOf(c.frame, ctx, c.rd, c.cam, c.world, c.menu)
-	data, err := json.MarshalIndent(d, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(c.dir, "scene.json"), data, 0o644)
 }
 
 // sceneDumpOf is the one place a shooter scene document is built. The capture

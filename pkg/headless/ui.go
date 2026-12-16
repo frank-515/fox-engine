@@ -89,7 +89,7 @@ type Typer interface {
 }
 
 func (s *Session) uiType(text string) error {
-	t, ok := s.World.(Typer)
+	t, ok := As[Typer](s.World)
 	if !ok {
 		return fmt.Errorf("this world has no typing support (it does not implement headless.Typer)")
 	}
@@ -106,7 +106,7 @@ func (s *Session) uiType(text string) error {
 // interactive returns the world's UI hook, or an error naming the reason there is
 // none. The error is what an agent reads when it asks a sprite world to click.
 func (s *Session) interactive() (Interactive, error) {
-	ui, ok := s.World.(Interactive)
+	ui, ok := As[Interactive](s.World)
 	if !ok {
 		return nil, fmt.Errorf("this world has no UI layer (it does not implement headless.Interactive)")
 	}
@@ -149,7 +149,7 @@ func (s *Session) uiClick(x, y float64) (string, error) {
 // release. The world owns the frames because only it knows how to feed its own
 // scene; this end just checks that it can.
 func (s *Session) uiDrag(x1, y1, x2, y2 float64) (string, error) {
-	d, ok := s.World.(Dragger)
+	d, ok := As[Dragger](s.World)
 	if !ok {
 		return "", fmt.Errorf("this world has no drag support (it does not implement headless.Dragger)")
 	}
@@ -165,7 +165,7 @@ func (s *Session) uiDrag(x1, y1, x2, y2 float64) (string, error) {
 
 // uiScroll turns the wheel at a canvas point.
 func (s *Session) uiScroll(x, y, dy float64) error {
-	sc, ok := s.World.(Scroller)
+	sc, ok := As[Scroller](s.World)
 	if !ok {
 		return fmt.Errorf("this world has no scroll support (it does not implement headless.Scroller)")
 	}

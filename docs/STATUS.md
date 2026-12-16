@@ -1,6 +1,6 @@
 # Fox Engine 现状与下一步
 
-- 版本：`v0.16.0-ui2`
+- 版本：`v0.17.0-dedup`
 - 日期：2026-12-16
 - 用途：一页看懂"现在有什么、缺什么、下一步做什么"。细节在 `docs/SUBSYSTEMS.md`（API）、
   `docs/ACCEPTANCE.md`（12 项验收，逐项证据+命令）、`docs/DEPENDENCIES.md`（依赖）、
@@ -40,7 +40,7 @@
 | UI 数据量 | **变高列表**（换行行高不一，滚动按像素，1000 行只遍历可见的 ≤12 行）、**虚拟网格**（216 格背包不是 216 个节点）、**单行输入框**（打字/退格/MaxLen/Hint）；布局助手 `Place`/`VBox`/`HBox`/`Theme.Inset`（九宫锚点，不写死坐标） |
 | **3D** | `pkg/gfx3d` 软件光栅：盒子/平面/棱台/OBJ 网格、透视相机 + 轨道、平行光 + 环境光、背面剔除、近平面裁剪、屏幕空间自适应细分、画家排序、纹理合批、billboard；**同一渲染器能画满屏场景，也能画进 UI 里 110×94 的转台**（`ui.Custom` + `OnDraw`） |
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
-| AI 开发桥 | MCP over stdio，40 个工具 / 9 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** |
+| AI 开发桥 | MCP over stdio，41 个工具 / 9 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** |
 
 做不到（有意为之，不是漏做）：
 
@@ -52,8 +52,8 @@
 
 ## 二、代码地图
 
-**47 个包**（26 个 `pkg` + 7 个 `internal` + 3 个 `cmd` + 11 个示例包），约 38.8k 行 Go（含测试），
-**458 个测试函数 + 3 个基准**，`make check` 全绿。
+**48 个包**（27 个 `pkg` + 8 个 `internal` + 2 个 `cmd` + 11 个示例包），约 39.1k 行 Go（含测试），
+**472 个测试函数 + 3 个基准**，`make check` 全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -77,12 +77,13 @@
 | `audio` | 解码 + 混音器，后端由使用方实现 | go-mp3 / oggvorbis |
 | `ui` | 单 API 控件层（含 `Custom` 节点：`OnDraw(dst, rect)` 把任意绘制挂进布局树）：`node.go`（树/控件语义）、`scene.go`（拾取/输入/拖放/物理/焦点）、`control.go`（控件）、`chrome.go`（包装）、`draw.go`（绘制）、`menu.go`、`theme.go`、`input.go` | ebiten text/v2 |
 | `gfx3d` | 简单 3D：数学/相机/网格/基本体/软光栅/OBJ | ebiten |
-| `headless` | 无头协议（21 命令）、会话、客户端、控件拾取/拖放/滚动；**只依赖 ebiten + 标准库** | ebiten |
+| `headless` | 无头协议（22 命令、`As[T]` 能力链）、会话、客户端、控件拾取/拖放/滚动；**只依赖 ebiten + 标准库** | ebiten |
 | `tilemap` | Tiled 加载 + 剔除渲染 | go-tiled / core |
 | `internal/atlasgen` `pakgen` | 图集打包、`.pak` 生成 | 标准库 |
-| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、40 个工具（9 个 provider） | 标准库 |
-| `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空 | `pkg/headless`、两个 demo |
-| `internal/headlesscheck` | 无头验收（75 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、与窗口逐字节对比） | 标准库 + `pkg/headless` |
+| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、41 个工具（9 个 provider） | 标准库 |
+| `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空；五个 demo 都只调 `demohost.New` | `pkg/headless`、`internal/demohost` |
+| `internal/headlesscheck` | 无头验收（107 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、与窗口逐字节对比） | 标准库 + `pkg/headless` |
+| `internal/demohost` | **示例胶水**：一套 `Host`/`UIHost` 顶替 5 份 `capture.go` + 3 份 UI 适配器；抓帧文档 `scene.json` 只有一个形状 | `pkg/headless`、`pkg/ui` |
 | `internal/archtest` | 分层规则（`go list` 真实 import 图） | 标准库 |
 | `internal/visreg` / `playtest` | 逐像素回归比对、机器人报告判定 | 标准库 |
 
@@ -112,9 +113,9 @@
 | 3D 场景 | 10 物体 / 512 三角形 / 剔除 146 / 细分 1682 / 绘制 1933 / 合批 171（480×270，第 20 帧） | `fox_headless_state` |
 | 视觉回归 | 9 张基线（`topdown`/`platformer`/`crates`/`uilab`/`uilab-chat`/`enchant` 的 bag、table、light 三态 + `diorama`）**129600 px 完全一致** | `make visreg` |
 | playtest | 300 帧 = 535 单位 / 34 发 / 6 破坏 / 13 伤害 / 209 实体 / 49.5 fps | `make playtest` |
-| 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧、UI 页第 20 帧、附魔台第 20 帧（背包开着）、陈列室第 20 帧（木箱展品）同样相同 | `make headless-check`（**102 条全过**） |
+| 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧、UI 页第 20 帧、附魔台第 20 帧（背包开着）、陈列室第 20 帧（木箱展品）同样相同 | `make headless-check`（**107 条全过**） |
 | 无头吞吐 | `step 600` ≈ 数十毫秒（命令排空，不等 60 次 tick） | `fox_headless_step` 实测 180 帧 6.1 ms |
-| 测试 | 458 个函数 + 3 基准，`make check` ≈ 9s（缓存热），47 包全绿 | `go test ./...` |
+| 测试 | 472 个函数 + 3 基准，`make check` ≈ 9s（缓存热），48 包全绿 | `go test ./...` |
 | 数据竞争 | `make race` 31 包全 ok（无 DATA RACE） | `make race` |
 
 ## 四、AI 原生开发桥

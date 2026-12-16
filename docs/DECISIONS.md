@@ -294,6 +294,19 @@
 | D-222 | 聊天页是 `uilab` 的**第四个页签**，不是第七个示例 | 一个示例证明一整套 UI：同一棵 `Scene`、同一套主题、同一份布局代码。再开一个示例，就会有两个"演示 UI"的入口，改一处要改两处。代价：`uilab/world.go` 变长（约 850 行），但它是示例，不是库 |
 | D-223 | `go mod tidy` 清掉 `ebitenui`、`frustra/bbcode`、`golang.org/x/exp` 的直接依赖 | 它们在 v0.14 合并 API 之后就没有 import 了，但还挂在 `require` 里。一个引擎的 `go.mod` 应当等于"真正用到的东西"，否则依赖审计文档是假的。`go-text/typesetting` 与 `box2d-go` 同时从 indirect 升为 direct（现在直接用了） |
 
+## 二十、P17：止血收束（一套示例胶水、一份 scene.json）
+
+| # | 决定 | 理由（与代价） |
+| --- | --- | --- |
+| D-224 | 示例胶水收进 `internal/demohost` 一个包，**不是**"共享 util" | 五份 `capture.go` 里两份的 diff 只有 1 行注释，三个 UI 示例各抄一遍五个手势。"参考实现"这种说法在这里是假的：复制粘贴的代码会各自漂移（`uilab` 曾经漏了 `UIDrag`/`UIScroll`，无头拒绝服务，谁都没发现）。放一个包，漂移只有一个地方可能发生 |
+| D-225 | 可选能力用 `headless.Unwrapper` + `As[T]` 从**链条**上找，而不是让适配器重声明每个接口 | Go 的方法集是静态的：`Host` 一旦写了 `UINodes()`，对"没有控件的世界"也会成立，于是 `ui` 命令返回"0 个控件"而不是"没有 UI 层"。静态重声明还有第二个代价——每加一个可选接口，所有适配器都要改。`As[T]` 让能力成为链的属性：以后加接口，零改动（`FrameNumber`/`TotalSteps` 也顺手归到这条链上） |
+| D-226 | `New()` 按 `Game` 是否实现 `UI` 返回 `*UIHost` 或 `*Host` | 这是 D-225 的另一半：`Interactive` 的"存在"必须等价于"这个 demo 有控件"。代价：调用方拿到的是 `headless.World` 接口值，要手势就得 `headless.As[Interactive]` 或断言 `*UIHost`——多一步，但这步正是"先问有没有" |
+| D-227 | 快照必须是**类型化 struct**，每个 demo 附 `SnapshotKeys` + `TestSnapshotSchema` | `map[string]any` 的键名是字符串字面量：打错不报错、返回 0，MCP 侧再乘以 225 个摸取点。类型化 + 键清单单测把"静默 0"变成"编译错"或"测试红"。代价：每个 demo 多一份 20 行的键清单，改字段要同步 |
+| D-228 | `scene.json` 的快照字段**平铺在顶层**，不裹 `"state"`；`game/frame/screen/ui` 保留键优先 | 文档里已经在读 `scene.json["world"]["level"]`（`ACCEPTANCE.md`、`ASSETS.md`）。包一层是"更好看"的形状，代价是所有已写下的读法静默失效——正是本期要消灭的失败模式。代价：快照里叫 `game`/`frame`/`screen`/`ui` 的字段会被信封遮住，所以有单测放一个 `"frame":999` 的贼来证伪 |
+| D-229 | `SceneFile` 放在 `pkg/headless`，`internal/demohost` 只做类型别名 | 写 `scene.json` 的有两个：协议 `frame` 命令和游戏自己的抓帧钩子。两个写手各有一份形状，就是上一期"五份 capture.go"的翻版。类型放在协议包里，胶水包引用它——依赖方向也对（demo 依赖协议，协议不依赖 demo） |
+| D-230 | `Session.WindowScale` 是**会话字段**，不是世界能力 | 窗口倍率是宿主的事实（无头也是 3×），demo 不该为了写一个数字去实现一个接口。代价：不设时 `scene.json` 写 `scale: 0`（"不知道"），不猜 |
+| D-231 | 演示层不再实现 `Step`/`Frame`/`Sprites`，只留 `Advance`/`Buffer`/`Snapshot` 等七件事 | `Step` 的语义是"先喂输入再画"——这是宿主的职责，五个 demo 各写一遍就有五种细微不同的顺序（`diorama` 曾经帧号双计）。`Sprites` 留给有精灵的 demo（可选接口），UI demo 不实现它本身就是答案 |
+
 ## 变更日志
 
 - 2026-12-16 建立，来自四轮问卷
@@ -309,3 +322,4 @@
 - 2026-12-16 追加第十七节（P14：一套 UI API、浮动窗口、主题令牌、拖放与滚动，D-192…D-198）
 - 2026-12-16 追加第十八节（P15：简单 3D、软件光栅、`Custom` 嵌 3D，D-199…D-211）
 - 2026-12-16 追加第十九节（P16：断行与禁则、富文本、虚拟列表、布局器、输入框，D-212…D-223）
+- 2026-12-16 追加第二十节（P17：示例胶水收束、能力链、类型化快照与一份 scene.json，D-224…D-231）

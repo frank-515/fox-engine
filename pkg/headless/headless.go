@@ -194,6 +194,10 @@ type Session struct {
 	// MaxStep caps one step/hold command so a typo cannot lock the host for a
 	// minute. 0 means DefaultMaxStep.
 	MaxStep int
+	// WindowScale is the window multiplier the host opened, written into
+	// scene.json so the numbers next to a picture say how big it was shown.
+	// 0 means "not known"; the scene file then says scale 0 rather than guessing.
+	WindowScale int
 	// Logf, if set, receives one line per command.
 	Logf func(format string, args ...any)
 
@@ -573,10 +577,10 @@ func (s *Session) decorate(rep Reply) Reply {
 	if sz, ok := s.World.(Sized); ok && rep.Width == 0 {
 		rep.Width, rep.Height = sz.Size()
 	}
-	if n, ok := s.World.(interface{ FrameNumber() int }); ok {
+	if n, ok := As[interface{ FrameNumber() int }](s.World); ok {
 		rep.Frame = n.FrameNumber()
 	}
-	if n, ok := s.World.(interface{ TotalSteps() int }); ok {
+	if n, ok := As[interface{ TotalSteps() int }](s.World); ok {
 		rep.Steps = n.TotalSteps()
 	}
 	return rep
@@ -672,11 +676,11 @@ func (s *Session) writeFrame(path string, clip *Clip) (string, int, int, int, st
 }
 
 func (s *Session) writeScene(path string) error {
-	state, err := s.World.Snapshot()
+	doc, err := s.sceneOf()
 	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(state, "", "  ")
+	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err
 	}
