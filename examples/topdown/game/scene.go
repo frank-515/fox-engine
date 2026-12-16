@@ -43,6 +43,7 @@ var SnapshotKeys = []string{
 	"world.contacts", "world.crates", "world.damage", "world.deaths",
 	"world.destroyed", "world.entities", "world.hits", "world.hitstopMs",
 	"world.numbers", "world.particles", "world.player", "world.reloads",
+	"world.scriptCalls", "world.scriptEmits", "world.scripts",
 	"world.ui", "world.uiNodes",
 }
 

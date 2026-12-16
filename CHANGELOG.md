@@ -4,6 +4,39 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第三十一期：**发行链路（R8）**。上期把脚本层换成了 Lua 模块；这期解决"别人拿到手怎么跑"——
+一个能双击的 `.app`、一个 `.dmg`、一个能回答"这是哪次构建"的版本行，以及崩溃和日志终于落在
+用户机器上该落的地方（`~/Library`），而不是进程的工作目录。详见 `docs/DECISIONS.md` 四十四、
+`docs/ACCEPTANCE.md` ㊶、`docs/RELEASING.md`。
+
+### Added
+- `pkg/buildinfo`（新包）：`Version`/`Commit`/`Date` 三个 `-ldflags -X` 变量；`Tag()`/`Release()`/
+  `String()`；没注入时诚实地报 `dev`。
+- `pkg/appdir`（新包）：`Support()`/`Logs()`/`Resources()`/`CrashRoot()`/`CrashDir()`/`OpenLog()`；
+  三个环境变量 `FOX_APP_SUPPORT`/`FOX_LOGS`/`FOX_RESOURCES`；macOS 走 `~/Library`，其它平台退 XDG。
+- `pkg/appdir.OpenLog`：开档时轮转，保留 N 份（默认 3）；`keep=1` 直接删而不是改名。
+- `internal/appbundle`（新工具）：把二进制 + `game.pak` + `icon.icns` + `modules/` 装进
+  `Fox.app`，生成 `Info.plist`（含 `FoxCommit`/`FoxBuildDate` 可追溯字段）。
+- `internal/iconmk`（新工具）：`sips` 十个槽 + `iconutil` → `dist/icon.icns`；源图 `docs/img/icon.png`。
+- `internal/version`（新工具）：打印 `buildinfo.String()`，`make version` 用它。
+- `Makefile`：`version`/`icon`/`app`/`sign`/`dmg`/`notarize`/`release` 七个目标；`VERSION` 来自
+  `git describe --tags`，`LDFLAGS` 注入三个变量，`SIGN` 为空时 ad-hoc。
+- `docs/RELEASING.md`：从 `make app` 到"别人右键打开"的完整流程与失败处理。
+- `.github/workflows/nightly.yml`：`bundle` 作业（macOS，`fetch-depth: 0`）——`make app dmg` +
+  从 `/` 跑一次自带资源冒烟 + 产物上传。
+
+### Changed
+- `examples/topdown`：`-assets`/`-pak`/`-modules` 的默认值优先取 `.app` 内的 `Contents/Resources`
+  （`pickDir`/`pickFile`），双击启动不再依赖工作目录；新增 `-version`。
+- `internal/demohost`：日志写到 `~/Library/Logs/Fox/fox.log`（抓帧与 `FOX_HIDDEN` 运行不写）；
+  崩溃包落到 `~/Library/Application Support/Fox/crash`（`FOX_CRASH_DIR` 仍可覆盖）。
+
+### Fixed
+- 日志轮转在 `keep=1` 时留下 `fox.log.1`：原来的"先转活文件、再从旧挪到新"顺序让 `.1` 落在
+  循环之外。改为三步定序（清理超界 → 从旧到新挪 → 活文件转 `.1`）。
+- 双击 `.app` 时资产/模块找不到（cwd 为 `/`）：见上面的默认值改动。
+- `dist/crash` 在 cwd 为 `/` 时 `MkdirAll` 静默失败：崩溃落点改到 `~/Library`。
+
 第三十期：**从"能跑"到"敢给别人"**。六轮打磨（R1–R6：假闭环收口、本地化、音频总线、
 动画状态机、着色器多 pass、2D 光照）之后是第七轮 **R7：Lua 模块**——模块隔离 + 指令级预算 +
 失败隔离，并把自研的 `pkg/vm` 退役。详见 `docs/DECISIONS.md` 四十三、`docs/ACCEPTANCE.md` ㊵。

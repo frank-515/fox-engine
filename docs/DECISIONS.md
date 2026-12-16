@@ -693,3 +693,19 @@ R1 把设置里的音量接到了 `SetMaster`，那是**一个**旋钮。可玩�
 | D-384 | **`pkg/vm` 删除**（连同 17 个测试、`docs` 里㉚那一节改为"已退役"） | 两套脚本实现 = 两套语法、两套错误、两套预算，而其中一套在用、一套没人用。留着的成本不是磁盘，是"下次写功能时该往哪边加"的每一次犹豫 | 删掉的东西不能原地复活；旧文档里的 `go test ./pkg/vm` 命令不再有效，在 DECISIONS/ACCEPTANCE 里写明 |
 | D-385 | 模块的 **`state` 表跨 reload 存活**，但普通全局量不跨 | reload 会重建整个环境（新 chunk、新 env），`state` 是宿主在每次 build 前创好再注入的那一张表。这样"热重载一个脚本"不会把它的计时器、计数清零，也不需要引擎替脚本序列化任何东西 | 脚本作者必须知道：想活下来的值放 `state`，放 `local` 里就是"重新开始"；`state` 里塞函数会在 reload 后指向旧环境（文档里写清，不检测） |
 | D-386 | 画面开关一律默认关，`FOX_LUA` 与 `-lua` 同名 | 和 D-368 / D-376 同一条纪律：一个模块能 spawn 箱子，就等于能改画面，默认开着会让 23 张基线全部重拍。无头侧同一个 env 由 `internal/demos` 转发，避免 D-378 那种"窗口有、宿主没有"的假开关 | 想要脚本得显式开；demo 的第一眼画面里没有脚本的痕迹 |
+
+---
+
+## 四十四、R8：发行链路（从"能跑"到"能双击"）
+
+一句话：**双击的那一下，工作目录是 `/`，而终端里的那个 `.` 不是。**
+
+| # | 决定 | 为什么 | 代价 |
+| --- | --- | --- | --- |
+| D-387 | **运行时资源一律从可执行文件反推**：`appdir.Resources()` = `<exe>/../../Resources`（macOS `.app` 的固定形状），`examples/topdown/main.go` 先看 `Resources/assets`、`Resources/game.pak`、`Resources/modules`，存在就用，不存在退回源码树的相对路径 | 之前 `-pak`/`-assets`/`-modules` 的默认值全是相对 cwd 的路径。`go run` 从仓库根启动时能用，**双击 `.app` 时 cwd 是 `/`**，于是资产找不到、模块找不到，表现是"能开窗、白屏、没有箱子"——一个只有终端用户碰不到的错误。实测：`cd / && dist/Fox.app/Contents/MacOS/fox` 现在打印 `assets: …/Contents/Resources/game.pak (15 files, packed)`，Lua 模块自动从 `Resources/modules` 起来 | `pickDir`/`pickFile` 两个函数各多一条分支；打包时忘了带 `Resources/modules` 不会报错，只会悄悄退回源码树（在有源码的机器上"看着正常"） |
+| D-388 | 版本是 **ldflags 注入**的三个变量（`Version`/`Commit`/`Date`）+ 一个 `-version` 开关，`make version`、`Fox -version`、`About` 页读的是同一份 `buildinfo.String()` | 版本号手写进源码，早晚与 tag 不一致；而"这个 DMG 是什么时候的"这种问题只能靠三个地方各自维护的字符串回答。`git describe --tags` 是唯一的真相源，`-dirty` 后缀顺带说明了"这一份不是 tag 上的那一份" | `go build` 不加 `-ldflags` 时版本是 `dev`（这是对的：手编的二进制不该冒充发布版）；浅克隆的 CI 会得到 `v0.0.0-1-gXXXX`，所以打包作业必须 `fetch-depth: 0` |
+| D-389 | 崩溃落点 `~/Library/Application Support/Fox/crash`，日志 `~/Library/Logs/Fox/fox.log`（**开档时轮转，保留 3 份**）；抓帧 / `FOX_HIDDEN` 的运行**既不写日志也不轮转** | 双击启动的游戏没有 stderr，`dist/crash` 里的包没人找得到（而且 cwd 是 `/` 时那行 `MkdirAll("dist/crash")` 直接失败）。日志必须按会话切开：一个开了三天的窗口，一个 2 GB 的文本文件，崩溃前那一行还是被冲掉了。工具运行不写日志是 D-379 的同一条（自动跑的东西不许留垃圾） | 用户机器上多了两个目录；`FOX_CRASH_DIR` 仍可覆盖（工具和测试要它）；日志**故意不 Close**——panic 路径上 Close 本身会 panic |
+| D-390 | 签名默认 **ad-hoc**（`codesign -s -`），公证（notarize）在缺 `APPLE_ID`/`APPLE_TEAM_ID`/`APPLE_PASSWORD` 时**跳过而不是失败** | 没有付费开发者账号时，构建不该因为一个每年 $99 的外部条件而红。ad-hoc 的签名在本机能直接跑，"拷给别人"要走右键 → 打开（或 `xattr -dr com.apple.quarantine`），这一点必须写进文档而不是让用户自己撞 | 别人的机器上第一次打开会弹"无法验证开发者"；`make release` 在没配 secret 的机器上产出的不是可分发包，只是"可验证的包" |
+| D-391 | 日志轮转是**三步定序**：① 删 `keep` 及以上的残留 → ② 从旧到新 `.N → .N+1` → ③ 活文件转 `.1`（`keep==1` 时直接删） | 一开始写成"先转 `.1`，再从 `keep-1` 往前挪"，`keep=1` 时第二步整个跳过，于是 `.1` 永远是活的旧文件——**测试就是这么红的**（`keep=1 left a rotated file behind`）。真正的原因不是循环边界，而是"先转活文件"这个顺序本身让 `.1` 落在了循环看不见的位置 | 三段循环，读起来比一段长；好处是 `keep` 变小（3 → 1）时旧的多余文件会被收拾掉 |
+| D-392 | 打包作业放在 **nightly**（macOS runner），不放 `ci.yml`（Linux）：`make app dmg` + 从 `/` 跑一次自带资源的冒烟 + 产物作为 artifact 上传 | `.app` 只在 macOS 上存在，而 Linux gate 的意义是"每个 PR 二十分钟内出结论"；打包失败是"今天的包坏了"，不是"这个 PR 不能合"。冒烟**必须 `cd /` 再跑**：从仓库根跑的话，任何被漏掉的 cwd 相对路径都会"碰巧通过"，这个测试就废了 | 打包坏了要等到第二天早上；`SIGN` 从 secret 来，fork 上为空 → 自动 ad-hoc |
+| D-393 | 图标是 `docs/img/icon.png`（1536²，生成的美术）→ `sips -z` 十个槽 → `iconutil -c icns` → `dist/icon.icns`，`dist/` 不进版本库 | 一个没有图标的 `.app` 在 Dock 里是一个白纸方块，用户第一眼就判定"没做完"。而 `.icns` 是派生文件：源图进库，产物进 `dist/`，改图只需重跑 `make icon` | 需要 macOS 的 `sips`/`iconutil`（Linux CI 不做这一步）；1536² 的源图进了仓库（约 1.4 MB） |

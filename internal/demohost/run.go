@@ -3,12 +3,21 @@ package demohost
 import (
 	"fmt"
 	"image"
+	"io"
+	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
+	"github.com/frank-515/fox-engine/pkg/appdir"
+	"github.com/frank-515/fox-engine/pkg/buildinfo"
 	"github.com/frank-515/fox-engine/pkg/crash"
 )
+
+// LogKeep is how many sessions of fox.log are kept. Three is enough to answer
+// "did this happen before?" without turning a log directory into an archive.
+const LogKeep = 3
 
 // Runnable is a demo's window-side world: it owns the loop and can describe
 // itself. Every example's World type already satisfies it, so a main does not
@@ -21,6 +30,28 @@ type Runnable interface {
 
 // Asked reports whether this process is a capture (FOX_CAPTURE is set).
 func Asked() bool { return EnvString("FOX_CAPTURE", "") != "" }
+
+// crashParent is where crash bundles land:
+//
+//	FOX_CRASH_DIR                      an explicit wish (a tool, a test)
+//	~/Library/Application Support/Fox/crash    the shipped answer
+//	dist/crash                         when the home directory is unusable
+//
+// A bundle in the working directory is a bundle nobody finds: a double-clicked app
+// has cwd "/", so the old default wrote to "/dist/crash" and failed silently.
+func crashParent() string {
+	if v := os.Getenv("FOX_CRASH_DIR"); v != "" {
+		if err := os.MkdirAll(v, 0o755); err == nil {
+			return v
+		}
+	}
+	if dir, err := appdir.CrashRoot(buildinfo.App); err == nil {
+		return dir
+	}
+	dir := filepath.Join("dist", "crash")
+	_ = os.MkdirAll(dir, 0o755)
+	return dir
+}
 
 // Run starts the window and turns a crash into a bundle plus a readable error.
 //
@@ -56,7 +87,21 @@ func Run(w Runnable) error {
 	// player chose last time. Without this line a demo ignored the settings file
 	// entirely and a language picked in one demo was lost in the next.
 	ApplySettings(LoadSettings())
-	return crash.Guard(w.Name(), "", func() any {
+	// A shipped game's stderr goes nowhere: a double-clicked .app has no terminal,
+	// so "it crashed" would leave a bundle with no story of how it got there. The
+	// log is opened for a real session and skipped for a capture, whose only job is
+	// to write a frame and exit (D-379's cousin: a tool run does not leave litter).
+	if !Asked() && !EnvBool("FOX_HIDDEN", false) {
+		if f, err := appdir.OpenLog(buildinfo.App, "fox", LogKeep); err == nil {
+			log.SetOutput(io.MultiWriter(os.Stderr, f))
+			// Deliberately not closed: the process is about to end and closing it
+			// on a panic path can itself panic. The OS closes it.
+		} else {
+			fmt.Fprintf(os.Stderr, "fox: log file unavailable: %v\n", err)
+		}
+	}
+	log.Printf("%s", buildinfo.String())
+	return crash.Guard(w.Name(), crashParent(), func() any {
 		scene, err := w.Snapshot()
 		if err != nil {
 			return map[string]string{"error": err.Error()}

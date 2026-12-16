@@ -22,6 +22,24 @@ SDK ?= $(shell xcrun --sdk macosx --show-sdk-path 2>/dev/null)
 BOX2D ?= github.com/oliverbestmann/box2d-go
 EXAMPLE ?= ./examples/topdown
 
+# Release identity. `git describe` gives v0.30.0 on a tag and v0.30.0-3-gabc1234
+# after it, which is exactly the question a bug report asks. The fallback keeps
+# `make app` working in a fresh clone with no tags.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo v0.0.0-dev)
+COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
+BUILT   ?= $(shell date -u +%Y-%m-%d)
+MODULE   = github.com/frank-515/fox-engine
+LDFLAGS  = -X $(MODULE)/pkg/buildinfo.Version=$(VERSION) \
+           -X $(MODULE)/pkg/buildinfo.Commit=$(COMMIT) \
+           -X $(MODULE)/pkg/buildinfo.Date=$(BUILT)
+
+# Bundle identity and the codesign identity. SIGN empty means ad-hoc: the app runs
+# on this machine and on a friend's after "right-click → open", and nowhere else.
+APP      ?= dist/Fox.app
+BUNDLEID ?= com.frank515.fox
+SIGN     ?=
+DMG      ?= dist/Fox.dmg
+
 .PHONY: help
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -31,10 +49,60 @@ run: ## Run the top-down demo
 	$(GO) run $(EXAMPLE)
 
 .PHONY: build
-build: ## Build every package and the demo binary
+build: ## Build every package and the demo binary (version stamped)
 	$(GO) build ./...
 	mkdir -p dist
-	$(GO) build -o dist/fox-topdown $(EXAMPLE)
+	$(GO) build -ldflags "$(LDFLAGS)" -o dist/fox-topdown $(EXAMPLE)
+
+.PHONY: version
+version: ## Print the version line the binary will report
+	@$(GO) run -ldflags "$(LDFLAGS)" ./internal/version
+
+.PHONY: icon
+icon: ## docs/img/icon.png -> dist/icon.icns (needs sips + iconutil)
+	$(GO) run ./internal/iconmk -in docs/img/icon.png -out dist/icon.icns
+
+.PHONY: app
+app: build pak icon ## Build dist/Fox.app (binary + plist + pak + icon), ad-hoc signed
+	$(GO) run ./internal/appbundle -bin dist/fox-topdown -out $(APP) \
+		-pak dist/game.pak -icon dist/icon.icns -modules examples/topdown/modules \
+		-id $(BUNDLEID) -version "$(VERSION)" -build $(COMMIT)
+	$(MAKE) sign
+
+.PHONY: sign
+sign: ## Codesign the bundle: $SIGN identity if given, otherwise ad-hoc
+	@if [ -z "$(SIGN)" ]; then \
+		codesign --force --deep --sign - $(APP); \
+		echo "sign: ad-hoc (this build runs here and after right-click → open elsewhere)"; \
+	else \
+		codesign --force --deep --options runtime --timestamp --sign "$(SIGN)" $(APP); \
+		echo "sign: $(SIGN) with hardened runtime"; \
+	fi
+	codesign --verify --verbose=2 $(APP)
+
+.PHONY: dmg
+dmg: app ## Pack dist/Fox.app into a compressed DMG with an /Applications link
+	rm -rf dist/dmg && mkdir -p dist/dmg
+	cp -R $(APP) dist/dmg/Fox.app
+	ln -s /Applications dist/dmg/Applications
+	hdiutil create -volname "Fox" -srcfolder dist/dmg -ov -format UDZO $(DMG)
+	@echo "dmg: $(DMG)"
+
+.PHONY: notarize
+notarize: app ## Notarize + staple $DMG (needs APPLE_ID / APPLE_TEAM_ID / APPLE_PASSWORD)
+	@if [ -z "$$APPLE_ID" ] || [ -z "$$APPLE_TEAM_ID" ] || [ -z "$$APPLE_PASSWORD" ]; then \
+		echo "notarize: skipped (set APPLE_ID, APPLE_TEAM_ID, APPLE_PASSWORD to notarize)"; \
+		exit 0; \
+	fi
+	@test -f $(DMG) || { echo "notarize: build the dmg first (make dmg)"; exit 1; }
+	xcrun notarytool submit $(DMG) --apple-id "$$APPLE_ID" --team-id "$$APPLE_TEAM_ID" \
+		--password "$$APPLE_PASSWORD" --wait
+	xcrun stapler staple $(DMG)
+	@echo "notarize: $(DMG) is stapled"
+
+.PHONY: release
+release: dmg notarize ## app + dmg + notarize-if-possible: the whole ship line
+	@echo "release: $(VERSION) -> $(DMG)"
 
 .PHONY: test
 test: ## Run the full test suite

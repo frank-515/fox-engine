@@ -47,3 +47,54 @@ jobs:
           path: dist/capture-visreg
           if-no-files-found: ignore
           retention-days: 7
+
+  # The shipping shape: a double-clickable .app and a .dmg, built the same way a
+  # release is. This exists because `make app` is the one target whose failure
+  # only shows up on a machine that is not this one — a stale Info.plist key, an
+  # icon that sips refuses, a pak the bundle forgot to carry. Uploaded as an
+  # artifact so a broken bundle can be downloaded and opened instead of guessed at.
+  #
+  # fetch-depth: 0 because the version string comes from `git describe --tags`;
+  # a shallow clone reports "v0.0.0-1-g<hash>" and the version on the About screen
+  # would be a lie on every nightly.
+  bundle:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: bundle
+        env:
+          # Empty on a fork: `make sign` then falls back to ad-hoc, which is the
+          # honest answer for a build nobody is going to distribute.
+          SIGN: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: make app dmg
+
+      - name: smoke (bundled binary resolves its own Resources)
+        # Run from / so a relative path in the bundle cannot accidentally work:
+        # the packaged assets are only reachable through Contents/Resources.
+        run: |
+          cd /
+          FOX_NO_AUDIO=1 FOX_HIDDEN=1 FOX_CAPTURE="$RUNNER_TEMP/smoke" FOX_CAPTURE_FRAME=30 \
+            "$GITHUB_WORKSPACE/dist/Fox.app/Contents/MacOS/fox" -version
+          FOX_NO_AUDIO=1 FOX_HIDDEN=1 FOX_CAPTURE="$RUNNER_TEMP/smoke" FOX_CAPTURE_FRAME=30 \
+            "$GITHUB_WORKSPACE/dist/Fox.app/Contents/MacOS/fox" -lua
+          test -s "$RUNNER_TEMP/smoke/frame.png"
+
+      - name: upload bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fox-dmg
+          path: |
+            dist/Fox.dmg
+            ${{ runner.temp }}/smoke/frame.png
+          if-no-files-found: warn
+          retention-days: 7

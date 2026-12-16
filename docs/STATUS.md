@@ -1,6 +1,6 @@
 # Fox Engine 现状与下一步
 
-- 版本：`v0.20.0-story`
+- 版本：`v0.20.0-story`（工作区已到 R8：Lua 模块 + 发行链路）
 - 日期：2026-12-16
 - 用途：一页看懂"现在有什么、缺什么、下一步做什么"。细节在 `docs/SUBSYSTEMS.md`（API）、
   `docs/ACCEPTANCE.md`（12 项验收，逐项证据+命令）、`docs/DEPENDENCIES.md`（依赖）、
@@ -48,6 +48,7 @@
 | 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
 | 网络 | `pkg/lockstep`：**命令型 lockstep**（每 tick 每玩家 4 字节，不传状态）、输入延迟 + 预测 + 回滚重演、周期性交换校验和并报 tick + 双方哈希；传输层两实现（`InProc` 可注入延迟/丢包用于无时钟测试，`TCP` 走真 socket，读写各一个 goroutine、队列满报 `ErrBacklog` 而不是阻塞）；单线程 poll 驱动，无 goroutine（除 TCP 的读写泵）、无锁 |
 | AI 开发桥 | MCP over stdio，50 个工具 / 11 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** + **浮层文本 dump**；可托管的 demo 名单直接查注册表 |
+| **发行（R8）** | `make app` → 可双击的 `dist/Fox.app`（`Contents/{MacOS/fox, Info.plist, Resources/{game.pak, icon.icns, modules/}}`，ad-hoc 签名，`codesign --verify` 过）；`make dmg` → 14 MB 的 `dist/Fox.dmg`；`Fox -version` 与 `make version` 读同一份 `buildinfo`（来自 `git describe --tags`，无 tag 报 `dev`）；运行时不依赖 cwd（`appdir.Resources()` = `<exe>/../../Resources`，双击与从 `/` 启动都读包内资产）；日志 `~/Library/Logs/Fox/fox.log`（保留 3 份、开档轮转），崩溃包 `~/Library/Application Support/Fox/crash/`；`make notarize` 缺 secret 时跳过不红。详见 [docs/RELEASING.md](RELEASING.md) |
 | **AI 操作器** | 替代可视化编辑器：`pkg/edit`（内容文档按路径读写，8 个动词，**类型不许变 + 错路径喊名字 + 先校验后换树**）、活状态 `inspect/get/set/call/undo`、崩溃包 `pkg/crash`（report/stack/scene/frame）+ `fox_crash`；见 [docs/OPERATOR.md](OPERATOR.md) |
 
 做不到（有意为之，不是漏做）：
@@ -62,8 +63,8 @@
 
 ## 二、代码地图
 
-**71 个包**（40 个 `pkg` + 15 个 `internal` + 5 个 `cmd` + 11 个示例包），约 72.0k 行 Go（含测试），
-**840 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
+**76 个包**（42 个 `pkg` + 18 个 `internal` + 5 个 `cmd` + 11 个示例包），约 72.8k 行 Go（含测试），
+**847 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -178,8 +179,9 @@
 
 1. **等距的地图**：`pkg/tilemap` 读得进正交 `.tmx`，**没有等距**（全仓 `Isometric` 零处）。
    真要做等距游戏，这一层要重写 200 行：菱形切图 + y 排序 + 深度偏移。
-2. **文本编辑的光标**：`Field` 只有"末尾追加 + 退格"（D-219）。要拖选、要中间插入、要复制粘贴，
-   就得先有一层自己的文本模型（光标、选区、撤销栈），不是一个字段的事。
+2. ~~**文本编辑的光标**~~（**已关闭**：P28-C 交付了光标、选区、剪贴板、IME，见 `docs/ACCEPTANCE.md` ㉝；
+   D-219 那条"只有末尾追加"的记载已过期）。仍未做的是**横向滚动与撤销栈**：文字长过框宽会画出框外，
+   退格删掉一整段也不能恢复——见第七节候选 A。
 3. **富文本只有颜色**：`Span` 不带字号/粗体/描边/上标，也不能嵌图片。做物品名后缀、伤害数字够用；
    做图文混排不够（那是排版引擎）。
 4. **1080p 的 3D**：光栅器逐像素算，成本随像素走。480×270 是 **1.57 ms**，960×540 是 **5.98 ms**；
@@ -188,7 +190,10 @@
    仍没有的是级联阴影、点光立方图、体积光和 glTF 的骨骼/动画/相机/灯光（只取 bind pose）。
 6. **网络 / 回放**：`Deterministic` 保证"同帧同画面"，但没有输入录制→重放的通路。
    `input.Source` 注入是现成的钩子（录成 `[]Action` 序列即可），但没有实现，也没有测试。
-7. **地形仍然程序化**：`zones.json`/`dialogue.json` 让**内容**走数据，地形不走（D-260）。
+7. **发行只到"能双击"**：`.app` 里只装了 topdown，别的示例仍靠 `go run` / `fox-launcher`；
+   签名是 ad-hoc（别人机器上要右键 → 打开），真公证要付费账号；没有 Windows/Linux 包，
+   没有差分更新，崩溃包只落本机不上报（R8，见 `docs/RELEASING.md` 第 5 节）。
+8. **地形仍然程序化**：`zones.json`/`dialogue.json` 让**内容**走数据，地形不走（D-260）。
    没有关卡编辑器。
 
 ## 七、下一步候选（挑一个，不要都做）

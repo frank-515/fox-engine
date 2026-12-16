@@ -175,6 +175,24 @@ R1 是其它三条的地基（设置真的被消费、Esc 不再直接退、暂�
 | R7-6 | 可观测：场景文档新增 `world.scripts` / `scriptCalls` / `scriptEmits`，无头侧 5 条断言 | 完成 |
 | R7-7 | **`pkg/vm` 退役**（1873 行自研字节码 VM，零 demo 引用）。两套脚本实现里只能活一套 | 完成 |
 
+## R8 发行链路 — 已完成（`docs/RELEASING.md`，验收见 ACCEPTANCE ㊶）
+
+需求："`make build` 只产一个要在终端跑的可执行文件" → 反过来：**产出一个能双击的包**，并且双击之后
+资源、日志、崩溃包都还找得到。
+
+| 项 | 做法 | 状态 |
+| --- | --- | --- |
+| R8-1 | `pkg/buildinfo`：`Version`/`Commit`/`Date` 三个 `-ldflags -X` 变量 + `String()`；`make version` 与 `Fox -version` 读同一份 | 完成 |
+| R8-2 | `pkg/appdir`：`Support`/`Logs`/`Resources`/`CrashRoot`/`OpenLog`；macOS 走 `~/Library`，其它平台退 XDG；三个 env 可覆盖 | 完成 |
+| R8-3 | `internal/appbundle`：`Contents/{MacOS/fox, Info.plist, Resources/{game.pak, icon.icns, modules/}}`，`Info.plist` 带 `FoxCommit`/`FoxBuildDate` | 完成 |
+| R8-4 | `internal/iconmk`：`sips` 十槽 + `iconutil` → `dist/icon.icns`；源图 `docs/img/icon.png` | 完成 |
+| R8-5 | 运行时资源不依赖 cwd：`appdir.Resources()` = `<exe>/../../Resources`；topdown 的 `-pak`/`-assets`/`-modules` 先看包内 | 完成（`cd /` 实测读包内 pak + modules） |
+| R8-6 | 日志与崩溃落点改到 `~/Library`；抓帧/`FOX_HIDDEN` 运行不写日志；日志按会话轮转保留 3 份 | 完成（`TestOpenLogRotatesAndKeepsTheTail`） |
+| R8-7 | `Makefile`：`version`/`icon`/`app`/`sign`/`dmg`/`notarize`/`release`；`SIGN` 空 → ad-hoc；notarize 缺 secret 跳过不红 | 完成（`make app`/`make dmg` 实测，14 MB DMG） |
+| R8-8 | CI：nightly 的 `bundle` 作业（macOS，`fetch-depth: 0`）——`make app dmg` + **从 `/`** 冒烟 + artifact | 完成（未在本机跑过 CI，只复跑了同样的命令） |
+
+**明确不做**：Windows/Linux 包、差分更新、崩溃上报、公证（要付费账号）。
+
 ## 明确不做（这一期）
 
 - **不把玩法数据化**：关卡、实体、参数仍写在 Go 里；Lua 是**行为层**，不是内容格式。
@@ -182,7 +200,7 @@ R1 是其它三条的地基（设置真的被消费、Esc 不再直接退、暂�
 
 | 不做 | 原因 |
 | --- | --- |
-| 打包（`.app`/Info.plist/公证） | 发行层，等内容管线稳定 |
+| ~~打包（`.app`/Info.plist/公证）~~ | R8 已做 `.app`/`.dmg`/ad-hoc 签名；**公证**仍不做（付费账号） |
 | 遥测 / 成就 / 云存档 | 同上，且需要服务端 |
 | 关卡/UI 可视化编辑器 | 用户要的是 AI 操作器；人用的编辑器是最后一块 |
 | 压缩纹理（BC7/ETC2） | 收益在分发体积，不在开发体验 |

@@ -15,29 +15,66 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 
 	"github.com/frank-515/fox-engine/examples/topdown/game"
 	"github.com/frank-515/fox-engine/internal/demohost"
+	"github.com/frank-515/fox-engine/pkg/appdir"
+	"github.com/frank-515/fox-engine/pkg/buildinfo"
 )
 
 // topdownSettle waits a second of game clock: the audio and renderer counters in
 // a scene dump are meaningless before that.
 const topdownSettle = 1.0
 
+// pickDir and pickFile answer "the packaged copy if it is there, the source tree
+// otherwise". They are two functions instead of one because "exists" means a
+// directory in one case and a file in the other, and a directory named game.pak
+// should not fool the check.
+func pickDir(packaged, source string) string {
+	if packaged != "" {
+		if st, err := os.Stat(packaged); err == nil && st.IsDir() {
+			return packaged
+		}
+	}
+	return source
+}
+
+func pickFile(packaged, source string) string {
+	if packaged != "" {
+		if st, err := os.Stat(packaged); err == nil && !st.IsDir() {
+			return packaged
+		}
+	}
+	return source
+}
+
 func main() {
 	// Every flag defaults to an environment variable of the same intent. Flags win
 	// when both are set. The reason is the capture path: an MCP client can only
 	// pass environment, so FOX_PAK is how "render a frame of the packed build"
 	// becomes possible without inventing a second binary.
+	showVersion := flag.Bool("version", false, "print the version line and exit")
 	cap := demohost.DefineCapture(45)
-	assetsDir := flag.String("assets", demohost.EnvString("FOX_ASSETS", game.AssetsDir), "asset directory holding manifest.json")
-	pakPath := flag.String("pak", demohost.EnvString("FOX_PAK", ""), "read assets from this .pak instead of a directory")
+	// A bundle carries its assets in Contents/Resources next to the executable, and
+	// a double-clicked app has cwd "/" — so a path relative to the working
+	// directory is a path that only works from a terminal (D-387). The packaged
+	// copy is preferred when it exists, the source tree otherwise.
+	res := appdir.Resources()
+	assetsDir := flag.String("assets", demohost.EnvString("FOX_ASSETS", pickDir(filepath.Join(res, "assets"), game.AssetsDir)), "asset directory holding manifest.json")
+	pakPath := flag.String("pak", demohost.EnvString("FOX_PAK", pickFile(filepath.Join(res, "game.pak"), "")), "read assets from this .pak instead of a directory")
 	noReload := flag.Bool("no-hot", demohost.EnvBool("FOX_NO_HOT", false), "disable the asset hot reload")
 	hotMode := flag.String("hot", demohost.EnvString("FOX_HOT", "watch"), "hot reload strategy: watch (fsnotify) or poll (mtime)")
-	modulesDir := flag.String("modules", demohost.EnvString("FOX_MODULES", game.ModulesDir), "directory of Lua modules")
+	modulesDir := flag.String("modules", demohost.EnvString("FOX_MODULES", pickDir(filepath.Join(res, "modules"), game.ModulesDir)), "directory of Lua modules")
 	useLua := flag.Bool("lua", demohost.EnvBool("FOX_LUA", false), "run the Lua modules in -modules")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(buildinfo.String())
+		return
+	}
 
 	w, err := game.NewWorld(game.WorldOptions{
 		AssetsDir: *assetsDir,

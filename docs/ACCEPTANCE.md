@@ -1857,3 +1857,52 @@ modules 2  stack 0
 beat     second ok    calls 10      0.01ms  api log
 demo     frame  ok    calls 602     0.02ms  api emit,rand,log
 ```
+
+---
+
+## ㊶ R8：发行链路（一个能双击的包）
+
+### 它保证什么
+
+- **`make app` 产出一个能双击的 `dist/Fox.app`**：`Contents/MacOS/fox`、`Contents/Info.plist`（`CFBundleIdentifier=com.frank515.fox`、版本、图标、`NSHighResolutionCapable`、`FoxCommit`/`FoxBuildDate`）、`Contents/Resources/{game.pak, icon.icns, modules/}`；`codesign --verify` 通过（ad-hoc）。
+- **资源不依赖工作目录**：从 `/` 启动打的包仍然读到自己 `Resources/game.pak` 与 `Resources/modules`（实测 `assets: …/Contents/Resources/game.pak (15 files, packed)`、`lua info: demo: one crate every 3s`）。这是本节唯一真正重要的保证：**终端里能跑 ≠ 双击能跑**。
+- **版本可问**：`Fox -version` → `Fox v0.24.0-ui-13-gf041b33-dirty f041b33 2026-12-16 go1.25.2 darwin/arm64`；同一字符串由 `make version` 输出，来自 `git describe --tags`，不是手写的常量。
+- **崩溃与日志有落点**：`~/Library/Application Support/Fox/crash/<game>-<nanostamp>/`、`~/Library/Logs/Fox/fox.log`（保留 3 份，开档时轮转；`keep=1` 不留 `.1`——`TestOpenLogRotatesAndKeepsTheTail`）。
+- **`make dmg`** 产出 14 MB 的 `dist/Fox.dmg`（内含 `Fox.app` 与指向 `/Applications` 的链接）；`make notarize` 在缺三个 secret 时**跳过**，不红。
+- **打包这件事每天被机器检查一次**：nightly 的 `bundle` 作业跑 `make app dmg`，再 `cd /` 冒烟一次，产物作为 artifact 上传（D-392）。
+
+### 它不保证什么
+
+- **不是可分发包**：ad-hoc 签名在别人机器上第一次要右键 → 打开（或 `xattr -dr com.apple.quarantine`）。真公证需要付费账号，还没买。
+- **只有一个示例被打包**：`.app` 里装的是 topdown。别的 demo 仍靠 `go run`；`fox-launcher` 的 `.command` 是它们现在的入口。
+- **没有差分更新、没有崩溃上报**：崩溃包只落在本机，不上传（D-389 的反面：不联网）。
+- **没有 Windows / Linux 包**：`internal/appbundle` 在非 darwin 上直接报错，`appdir` 退回 XDG 路径但没人真的在那里打过包。
+
+### 怎么验（不要声音）
+
+```bash
+export CGO_ENABLED=0
+make version            # Fox v… <commit> <date> go… darwin/arm64
+make icon               # dist/icon.icns (10 slots)
+make app                # dist/Fox.app + codesign --verify
+make dmg                # dist/Fox.dmg
+
+# 从 / 跑，证明资源来自包内而不是 cwd；静音 + 隐藏窗口
+cd / && FOX_NO_AUDIO=1 FOX_HIDDEN=1 FOX_CAPTURE=/tmp/smoke FOX_CAPTURE_FRAME=45 \
+  /Users/frank515/Desktop/fox-engine/dist/Fox.app/Contents/MacOS/fox -lua
+ls /tmp/smoke            # frame.png + scene.json
+
+dist/Fox.app/Contents/MacOS/fox -version
+ls ~/Library/Logs/Fox/          # fox.log（抓帧运行不写）
+```
+
+`Info.plist` 里该有的键（`internal/appbundle` 的 `plistFor`）：
+
+```
+CFBundleExecutable fox        CFBundleIdentifier com.frank515.fox
+CFBundleShortVersionString    v0.24.0-ui-13-gf041b33-dirty
+CFBundleVersion               f041b33
+CFBundleIconFile              icon.icns
+NSHighResolutionCapable       true
+FoxCommit / FoxBuildDate      可追溯字段
+```
