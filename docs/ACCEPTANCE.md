@@ -955,6 +955,15 @@ make playtest           # 300 帧 "the run still plays"
 | 10 | **选型结论：不换 Tetra3D**。理由与重估条件写进 `docs/DEPENDENCIES.md` 第四节 | 该节表格 |
 | 11 | **基线重拍 3 张**：`diorama`/`diorama-ember`/`diorama-menu`。另外 11 张**逐像素未变**——这是"新管线没有顺手改坏 2D"的证据 | `make visreg` → `14 baselines match` |
 
+左：画家算法（`绘制 1941 · 批次 177`，无灯笼，平色面）；右：z-buffer（`绘制 361 · 批次 1`，
+灯笼 + 地面光池，法线平滑）。同一台相机、同一个场景、同一份基线目录。
+
+![P22 前后](../docs/img/p22-3d-before-after.png)
+
+灯笼是 glTF 加载进来的：木格纹理来自 16×16 PNG，暖色光池来自它体内的点光源（4× 放大）。
+
+![灯笼](../docs/img/p22-lantern.png)
+
 ### 复跑
 
 ```bash
