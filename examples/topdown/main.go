@@ -12,6 +12,8 @@ package main
 import (
 	"flag"
 	"log"
+	"os"
+	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -34,10 +36,14 @@ func main() {
 		viewH = 270
 	)
 
+	// Every flag defaults to an environment variable of the same intent. Flags win
+	// when both are set. The reason is the capture path: an MCP client can only
+	// pass environment, so FOX_PAK is how "render a frame of the packed build"
+	// becomes possible without inventing a second binary.
 	var (
-		assetsDir = flag.String("assets", AssetsDir, "asset directory holding manifest.json")
-		pakPath   = flag.String("pak", "", "read assets from this .pak instead of a directory")
-		noReload  = flag.Bool("no-hot", false, "disable the asset hot reload")
+		assetsDir = flag.String("assets", envString("FOX_ASSETS", AssetsDir), "asset directory holding manifest.json")
+		pakPath   = flag.String("pak", envString("FOX_PAK", ""), "read assets from this .pak instead of a directory")
+		noReload  = flag.Bool("no-hot", envBool("FOX_NO_HOT", false), "disable the asset hot reload")
 	)
 	flag.Parse()
 
@@ -77,7 +83,16 @@ func main() {
 	in.Bind(actReload, ebiten.KeyF5)
 
 	world := newGame(cam, rd, dd, in, loader)
-	world.hotReload = !*noReload
+	// A pak is immutable, so polling it would only burn four stats per quarter
+	// second to discover nothing. Hot reload is a source-checkout feature.
+	world.hotReload = !*noReload && *pakPath == ""
+	if world.hotReload {
+		log.Printf("assets: hot reload on, polling every %v", pollInterval)
+	} else if *pakPath != "" {
+		log.Printf("assets: hot reload off (packed build)")
+	} else {
+		log.Printf("assets: hot reload off by flag")
+	}
 
 	eng := engine.New(engine.Config{
 		Title:       "Fox Engine - phase 4 asset pipeline",
@@ -120,6 +135,29 @@ func openSource(dir, pakPath string) (assets.Source, func(), error) {
 	}
 	log.Printf("assets: %s (directory, hot reload available)", d.Root())
 	return d, noop, nil
+}
+
+// envString reads an environment variable, falling back to def when it is unset
+// or empty. Empty is treated as unset so FOX_PAK= (an unset-looking shell
+// variable) does not turn into "open a pak named empty".
+func envString(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+// envBool accepts the spellings people actually type in a Makefile or a CI
+// environment. Anything unrecognised is def, not an error: a typo in an
+// environment variable should not stop a demo from starting.
+func envBool(key string, def bool) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	}
+	return def
 }
 
 // inputModule just samples the map once per frame. Keeping it a module (and not a

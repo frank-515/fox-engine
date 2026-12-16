@@ -28,8 +28,8 @@
     {
       "name": "shot-pak",
       "description": "Render one frame from the packed build, proving the pak path still loads.",
-      "command": ["go", "run", "./examples/topdown", "-pak", "dist/game.pak"],
-      "timeoutSeconds": 120
+      "command": ["make", "shot-pak"],
+      "timeoutSeconds": 180
     },
     {
       "name": "bench-render",

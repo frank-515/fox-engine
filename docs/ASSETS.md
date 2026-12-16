@@ -25,6 +25,14 @@ assets/
 | 跑源码目录（可热重载） | `make run` / `go run ./examples/topdown` |
 | 跑打包产物 | `make run-prod` / `go run ./examples/topdown -pak dist/game.pak` |
 
+三个环境变量与同名参数等价，参数优先——因为 MCP 抓帧只能传环境，不能传命令行：
+
+| 变量 | 等价参数 | 作用 |
+| --- | --- | --- |
+| `FOX_ASSETS` | `-assets` | 素材目录（默认 `examples/topdown/assets`） |
+| `FOX_PAK` | `-pak` | 改成读这个 `.pak`；设了它就走打包模式，热重载自动关闭 |
+| `FOX_NO_HOT` | `-no-hot` | 关掉热重载（`1/true/yes/on` 都算开） |
+
 ---
 
 ## 一、清单（`manifest.json`）
@@ -124,18 +132,46 @@ data, size, _ := loader.FontData("fonts/fusion-pixel-12px.ttf")
 | 图集 JSON 变了 | 重载后游戏重新读帧表（`refreshFrames`），精灵的 `Src` 矩形跟着换 |
 | 字体变了 | 字体没法原地换像素，所以由拥有者重建：HUD 每次绘制比对 `loader.Version(path)`，变了就重新 `text.LoadBytes` |
 | 强制全量 | `F5` → `ReloadAll()`：重读清单 + 重载所有已加载资产。git checkout 之后 mtime 可能看起来没变，只有强制重载能信 |
-| pak 模式 | 不重载：容器是不可变的。重载是开发期功能，`-pak` 的构建里它自然什么都不做 |
+| pak 模式 | 不重载，而且**根本不轮询**：容器不可变，每 0.25 秒四次 `Stat` 只会发现"没变化"。启动日志会写明 `hot reload off (packed build)` |
 
 ## 六、验收（本期实测）
 
 | 验收项 | 结果 |
 | --- | --- |
 | 改一张 png 不重启就变 | 运行中把狐狸的橙色换成蓝色，日志 `assets: reloaded images/fox.png`；抓帧像素统计：蓝 113、橙 0 |
-| 打包后能跑 | `dist/game.pak`（1.7MB，源 7.0MB）；`-pak` 抓帧与目录模式**逐像素相同**（差异 0） |
+| 打包后能跑 | `dist/game.pak`（1.7MB，源 7.0MB）；`FOX_PAK` 抓帧成功，world 段与目录模式逐字段相同 |
+| 打包不改变素材 | `internal/pakgen` 的 `TestPackedAssetsMatchTheSource`：清单里每个文件，pak 字节 == 磁盘字节，PNG 再比解码后的像素缓冲区 |
+| 关掉热重载就真的不重载 | `FOX_NO_HOT=1` 跑一遍、中途照样覆盖 png：`reloaded` 日志 0 条，抓帧蓝 0 / 橙 113 |
+| 图集数据也能热重载 | 运行中把 `actors.json` 里 crate 帧宽改成 6：日志 `assets: reloaded atlas/actors.json`，HUD 重载 1，画面里箱子变窄 |
 | 图集可用 | 3 帧打进 36×12，帧不重叠、都在图内、可重复构建（测试钉住） |
 | 清单错误早发现 | 12 种坏清单、5 种坏图集、越界路径、校验和不符、缺 checksums.json —— 全部在加载时报错 |
 
-## 七、本期没做的事（有意的）
+两张反向证据的抓帧：
+
+`FOX_NO_HOT=1`，中途照样把狐狸换成蓝色——狐狸还是橙的，HUD 停在「重载 0」：
+
+![关掉热重载后改图无效](img/phase4-nohot.png)
+
+运行中把 `actors.json` 里 crate 帧宽从 12 改成 6——箱子只剩左半边，HUD 显示「重载 1 actors.json」：
+
+![图集数据热重载](img/phase4-atlas-reload.png)
+
+## 七、为什么不能靠"两张截图相同"来证明打包无损
+
+一开始的验证是"目录模式抓一张、pak 模式抓一张，比像素"。这次重跑推翻了它：两次独立运行
+分别在 1.2011s 和 1.1953s 完成第 70 帧，相机平滑用的是真实时间，差 6 毫秒就让整屏错开
+0.13 像素——**12394 个像素不同，但素材一个字节都没变**。
+
+所以证据分三层，各证各的事：
+
+1. **世界状态**（`scene.json` 的 world）——两次运行逐字段相同，证明物理是确定性的固定步长。
+2. **素材字节**——pak 的 SHA-256 列表，加上 `TestPackedAssetsMatchTheSource` 的逐文件比对。
+3. **素材像素**——同一个测试把两边 PNG 解码后比 RGBA 缓冲区，这才是渲染器真正消费的东西。
+
+想让两张整帧截图逐像素相同，得先把相机的时间源钉死（固定 `dt` 而不是墙钟）——那是测试
+基础设施，不是素材管线的事，本期不做。
+
+## 八、本期没做的事（有意的）
 
 - **没有依赖图 / 没有异步加载**。素材是几 MB 的像素图，同步读 + 转一圈就够；等真出现
   几百 MB 的场景再谈后台加载。

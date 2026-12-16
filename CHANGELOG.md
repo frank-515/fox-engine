@@ -4,6 +4,28 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+## [v0.6.1-assets] - 2026-12-16
+
+P4 走查补丁：把「验收」里说不清的地方补成可复现的证据，并修掉自己埋的一个坑。
+
+### Fixed
+- `shot-pak` 任务会挂：它只跑 `go run ./examples/topdown -pak ...`，没有 `FOX_CAPTURE`，
+  于是开个窗口等人关，最后被 120 秒超时杀掉。改为 `make shot-pak`，带抓帧环境变量，70 帧后退出。
+- pak 模式下热重载仍开着，每 0.25 秒空 `Stat` 四次。现在 `-pak`/`FOX_PAK` 会关掉热重载，
+  启动日志写明 `hot reload off (packed build)`。
+
+### Added
+- 示例的三个参数接受同名环境变量作为默认值（`FOX_ASSETS` / `FOX_PAK` / `FOX_NO_HOT`），
+  命令行优先。原因很实在：MCP 抓帧只能传环境，不能传命令行。
+- `internal/pakgen/parity_test.go`：`TestPackedAssetsMatchTheSource`——清单里每个文件，
+  pak 字节必须等于磁盘字节，PNG 还要比解码后的 RGBA 缓冲区。0.25s 跑完。
+- `make shot-pak`、`make run-prod` 进 README 的快速开始。
+
+### Changed
+- 撤回上一版"目录模式与 pak 模式抓帧逐像素相同"的说法：两次独立运行差 6ms，相机平滑用
+  墙钟，整屏错开 0.13 像素、12394 个像素不同——素材没变。证据改为三层：世界状态逐字段相同、
+  素材字节相同（校验和 + 测试）、素材像素相同（解码后比对）。见 `docs/ASSETS.md` 第七节。
+
 ## [v0.6.0-assets] - 2026-12-16
 
 第四期：素材从「画在代码里」变成「文件 + 清单 + 容器」，并且改完文件不用重启。

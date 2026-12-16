@@ -34,15 +34,22 @@ registers modules, it does not own them.
 ```bash
 make run     # launches examples/topdown
 make test    # unit tests + the layering architecture test
-make race    # same, with the race detector
+make race    # same, with the race detector (needs a working cgo link; see Makefile)
 make shot    # renders one frame to dist/capture/ and exits
+make atlas   # re-packs examples/topdown/assets/images/actors into one sheet
+make pak     # packs the asset directory into dist/game.pak
+make shot-pak # renders a frame from the packed build (dist/capture-pak/)
+make run-prod # runs the demo straight out of dist/game.pak
 make mcp     # serves the MCP bridge on stdio, for an AI assistant
 make check   # format, vet, test
 make lint    # needs golangci-lint installed
 ```
 
-`WASD` / arrows move the fox, `F1` toggles the frame panel, `F2` toggles the
-wireframe layer, `Esc` quits. Walk into a wall to feel the shake.
+`WASD` / arrows move the fox, `Space` fires, `F5` force-reloads every asset,
+`F1` toggles the frame panel, `F2` toggles the wireframe layer, `Esc` quits.
+Walk into a wall to feel the shake. Edit any png under
+`examples/topdown/assets/` while it runs and the sprite changes within a quarter
+second — that is [docs/ASSETS.md](docs/ASSETS.md).
 
 ## What works today
 

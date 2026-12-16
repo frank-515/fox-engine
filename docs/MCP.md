@@ -155,8 +155,9 @@ Rules, all enforced in `loadTasks`:
 - `timeoutSeconds` is 0–300; 0 means the default of 120.
 - Extra arguments passed to `fox_task` must match `^[A-Za-z0-9._/:=@%,+-]{1,120}$`.
 
-Declared today: `shot`, `shot-wall`, `shot-pak`, `check`, `bench-render`, `lint`,
-`atlas`, `pak`. The asset pipeline is therefore drivable from the bridge without a
+Declared today: `shot`, `shot-pak`, `check`, `bench-render`, `lint`, `atlas`, `pak`.
+Every one of them exits on its own — `shot-pak` renders a frame and quits, it does
+not open a window and wait for a human to close it. The asset pipeline is therefore drivable from the bridge without a
 single line of Go in the server: `fox_task{"name":"atlas"}` re-packs the sheet,
 `fox_task{"name":"pak"}` rebuilds the container, `fox_frame` shows the result.
 
@@ -203,8 +204,10 @@ FOX_CAPTURE=<tmpdir> FOX_CAPTURE_FRAME=<n> FOX_AUTO=run go run ./examples/topdow
 ```
 
 The demo reads its art from `examples/topdown/assets/manifest.json`. To capture
-the packed build instead, pass `-pak dist/game.pak` — `fox_frame` inherits the
-server's environment, so add `FOX_PAK` only if you teach the tool that flag.
+the packed build instead, set `FOX_PAK=dist/game.pak` in the server's environment
+(or run the `shot-pak` task): the demo treats the environment as the default for
+its flags precisely so a bridge that can only pass environment can still choose
+the source. `FOX_ASSETS` and `FOX_NO_HOT` work the same way.
 
 `FOX_AUTO` drives the fox without a keyboard: `walk` only walks (a frame that
 proves the wall stops it), `run` walks and shoots (a frame that proves contact

@@ -34,6 +34,10 @@ cover: ## Run tests with a coverage report
 	$(GO) tool cover -func=coverage.out | tail -1
 
 .PHONY: race
+# Needs a working cgo link. On this machine the Command Line Tools linker is
+# older than the macOS SDK, so every cgo link dies with "tapi error: malformed
+# file" and this target cannot run; nothing in the engine is goroutine-driven,
+# so the plain `make test` is the safety net that matters.
 race: ## Run the full test suite with the race detector
 	$(GO) test -race ./...
 
@@ -62,6 +66,11 @@ run-prod: pak ## Run the demo from dist/game.pak, the way a build ships
 shot: ## Render one frame + scene dump to dist/capture/ (walks and shoots, no input)
 	rm -rf dist/capture
 	FOX_CAPTURE=dist/capture FOX_CAPTURE_FRAME=70 FOX_AUTO=run $(GO) run $(EXAMPLE)
+
+.PHONY: shot-pak
+shot-pak: pak ## Render a frame from the packed build into dist/capture-pak/
+	rm -rf dist/capture-pak
+	FOX_PAK=dist/game.pak FOX_CAPTURE=dist/capture-pak FOX_CAPTURE_FRAME=70 FOX_AUTO=run $(GO) run $(EXAMPLE)
 
 .PHONY: shot-wall
 shot-wall: ## Render a frame where the fox is stopped by a crate (walk only)
