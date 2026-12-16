@@ -42,6 +42,12 @@ jobs:
       - name: go vet
         run: make vet
 
+      # Uncached on purpose: this test shells out to `go list`, so the Go test
+      # cache cannot see when its answer changes. It sat green in local runs for
+      # two phases while four undeclared imports were in the tree (D-288).
+      - name: layering
+        run: make arch
+
       - name: tests
         run: make test
 

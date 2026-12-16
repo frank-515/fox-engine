@@ -4,6 +4,29 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第二十三期：**门禁修复与入口**。一次质量检测（`go vet` 干净、零 TODO、AST 体检）挖出两件事：
+架构测试的绿是缓存给的谎（树里已有四条未声明依赖），以及文档里的旧数字（README 还写着 75 条验收、
+7 张基线）。另加 `cmd/fox`：一个入口列出/启动/生成双击启动器。
+
+### Added
+- `cmd/fox`：`list`（表驱动的 demo 清单）、`run <demo> [args…]`（参数直通 `main`）、
+  `launcher [-out DIR]`（生成 `~/Desktop/fox-launcher/` 下的 `.command` 与 `index.html`）；5 个测试。
+- `make arch`：`go test -count=1 ./internal/archtest`，并接进 `make check`。
+- `internal/archtest`：`declaredEdges` 逐条声明兄弟依赖并写理由，没声明的边报错、声明了没人用的边也报错；
+  新增 Tarjan 式环检测（报的是路径，不是集合）。
+
+### Changed
+- `TestSubsystemsDoNotImportEachOther` 从"一律禁止 + 一条白名单"改为"逐条声明 + 无环"：
+  `headless→edit`、`headless→inspect`、`dialogue→script`、`trigger→script` 四条边有了名字和理由。
+- `internal/doccheck` 的报错说清是哪一位数字错了（`[hundreds] says 1, tree has 5 (claim: "约 52.1k 行 Go")`）。
+
+### Fixed
+- 架构测试被 Go 测试缓存长期缓存为绿：它用 `exec` 读外面的世界，缓存看不见答案变化。
+  仓库搬家让缓存失效时才暴露——四期前就已经红了。
+- README 的旧数字：`75 acceptance checks` → 155，`seven committed baselines` → 14，
+  `make test` 的说明里"含架构测试"不再成立（现在是 `make arch`）。
+- `docs/STATUS.md` 的行数（52.0k → 52.5k）与包/测试普查（62 包 / 644 测试）。
+
 第二十二期：**3D 可用化**。四项一次做完：z-buffer 替换画家算法、glTF 2.0 加载、点光源与三种混合、
 后端选型结论（不换 Tetra3D，附实测）。资产走"代码即资产"（`make gltf` + 字节比对测试），
 点光的呼吸跟随"房间是活的"开关。3 张 3D 基线按新管线重拍，其余 11 张逐像素不变。

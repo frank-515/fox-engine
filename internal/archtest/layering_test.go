@@ -4,10 +4,17 @@
 // rules cannot be bypassed by a stray import that "happens to compile". This
 // complements the depguard config in .golangci.yml: the test works even when
 // golangci-lint is not installed.
+//
+// NOTE: this test reads the world through exec, so the Go test cache cannot see
+// when its answer changes. It stayed green for two phases while four undeclared
+// sibling imports were in the tree; only moving the repository invalidated the
+// cached "ok". That is why `make check` runs it through the `arch` target with
+// -count=1 — run it the same way by hand, never `go test ./internal/archtest`.
 package archtest
 
 import (
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -86,34 +93,116 @@ func TestEngineStaysGeneric(t *testing.T) {
 	}
 }
 
-// TestSubsystemsDoNotImportEachOther keeps sibling packages independent, which
-// is what lets a project take render without dragging in physics.
-func TestSubsystemsDoNotImportEachOther(t *testing.T) {
-	// core and engine are the shared floor. One deliberate upward edge is named
-	// here rather than left implicit: ui lays text out, so it needs the text
-	// package's measure and wrap. text imports nothing internal, so the edge is a
-	// one-way street and taking ui does not drag in the rest.
-	allowed := map[string]bool{
-		modulePath + "/pkg/core":   true,
-		modulePath + "/pkg/engine": true,
-		modulePath + "/pkg/text":   true,
-	}
+// declaredEdges is every place a sibling package is allowed to reach sideways,
+// with the reason written next to it.
+//
+// The rule it replaces was "no sibling imports at all, except ui->text". That
+// rule was true when the packages were peers; by P22 four more edges had come
+// in (headless drives edit/inspect, dialogue and trigger evaluate script
+// conditions) and the exception list had not grown with them. A rule that fails
+// four times is not a strict rule, it is a stale one — so the edges are now
+// named, argued, and checked for cycles instead of being forbidden wholesale.
+var declaredEdges = map[string]string{
+	modulePath + "/pkg/ui->" + modulePath + "/pkg/text": "ui lays text out: it needs measure and wrap. text imports nothing internal, so taking ui does not drag in the rest.",
 
-	for pkg, imports := range importsOf(t) {
+	modulePath + "/pkg/headless->" + modulePath + "/pkg/edit":    "headless is the host: the `edit` command is one of its verbs, and pkg/edit is the implementation (D-264).",
+	modulePath + "/pkg/headless->" + modulePath + "/pkg/inspect": "same host role: `inspect` is a command the session offers, and pkg/inspect owns the registry it reads.",
+
+	modulePath + "/pkg/dialogue->" + modulePath + "/pkg/script": "a dialogue choice is gated by script.Cond; script is a leaf evaluator with no imports of its own.",
+	modulePath + "/pkg/trigger->" + modulePath + "/pkg/script":  "a zone fires on script.Cond for the same reason.",
+}
+
+// floorPackages are shared by everyone and need no declaration.
+var floorPackages = map[string]bool{
+	modulePath + "/pkg/core":   true,
+	modulePath + "/pkg/engine": true,
+}
+
+// TestSubsystemsDoNotImportEachOther keeps an import between two sibling
+// packages from being a silent decision: each edge must be declared above, and
+// the declared graph must stay acyclic. A cycle would mean two packages that
+// can only be built, tested and versioned together.
+func TestSubsystemsDoNotImportEachOther(t *testing.T) {
+	graph := importsOf(t)
+
+	edges := map[string][]string{}
+	for pkg, imports := range graph {
 		if !strings.HasPrefix(pkg, modulePath+"/pkg/") {
 			continue
 		}
 		for _, imp := range internalImports(imports) {
-			if allowed[imp] || imp == pkg {
+			if floorPackages[imp] || imp == pkg {
 				continue
 			}
 			// pkg/a/... may import pkg/a/... (its own subtree).
 			if strings.HasPrefix(imp, pkg+"/") || strings.HasPrefix(pkg, imp+"/") {
 				continue
 			}
-			t.Errorf("%s imports sibling subsystem %s; subsystems must stay independent", pkg, imp)
+			if _, ok := declaredEdges[pkg+"->"+imp]; !ok {
+				t.Errorf("%s imports sibling %s with no declared edge.\n"+
+					"Either remove the import, or add it to declaredEdges with the reason:\n"+
+					"    %q: \"...\"", pkg, imp, pkg+"->"+imp)
+			}
+			edges[pkg] = append(edges[pkg], imp)
 		}
 	}
+
+	// A declaration nobody uses is the mirror image of an undeclared edge: it
+	// reads as a live exception and quietly stops being true.
+	for edge := range declaredEdges {
+		parts := strings.SplitN(edge, "->", 2)
+		if len(parts) != 2 || !slices.Contains(edges[parts[0]], parts[1]) {
+			t.Errorf("declaredEdges has %q, but %s does not import %s any more — delete the entry",
+				edge, parts[0], parts[1])
+		}
+	}
+
+	for _, cycle := range findCycles(edges) {
+		t.Errorf("sibling import cycle: %s", strings.Join(cycle, " -> "))
+	}
+}
+
+// findCycles reports each strongly connected component bigger than one package,
+// as a path, so the message reads like a route instead of a set of names.
+func findCycles(edges map[string][]string) [][]string {
+	const (
+		white = 0
+		gray  = 1
+		black = 2
+	)
+	color := map[string]int{}
+	var stack []string
+	var out [][]string
+
+	var visit func(string)
+	visit = func(pkg string) {
+		color[pkg] = gray
+		stack = append(stack, pkg)
+		for _, next := range edges[pkg] {
+			switch color[next] {
+			case gray:
+				// Found the back edge: slice the stack from next to the top.
+				for i, p := range stack {
+					if p == next {
+						cyc := append([]string(nil), stack[i:]...)
+						out = append(out, append(cyc, next))
+						break
+					}
+				}
+			case white:
+				visit(next)
+			}
+		}
+		stack = stack[:len(stack)-1]
+		color[pkg] = black
+	}
+
+	for pkg := range edges {
+		if color[pkg] == white {
+			visit(pkg)
+		}
+	}
+	return out
 }
 
 // TestEngineDoesNotImportExamples keeps the library shippable: a dependency on

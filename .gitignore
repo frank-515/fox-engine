@@ -23,9 +23,12 @@ coverage.html
 tools/font-src/*.ttf
 
 # a stray `go build ./cmd/foo` binary in the repo root
+/fox
 /fox-new
 /fox-headless
 /fox-mcp
+/doccheck
+/democheck
 
 # stray capture output (FOX_CAPTURE into the repo root)
 /frame.png

@@ -999,3 +999,58 @@ make gltf               # 重新生成 examples/diorama/assets/lantern.glb
 - **成本随像素线性**：480×270 1.57 ms，960×540 5.98 ms。1920×1080 未测，按像素推算 ≈24 ms/帧，
   因此"全屏 3D 游戏"不是一个可选方向，"3D 嵌在 UI 里"才是。
 - **不换 Tetra3D**（D-284）：重估条件是"真要做骨骼角色"或"自研超过 8 ms/帧"。
+
+## ㉗ P23：门禁修复与入口（`v0.23.0-gate`）
+
+这一期不是加功能，是**一次质量检测之后把检测到的东西修掉**，再补一个"怎么把 demo 跑起来"的入口。
+
+### 检测做了什么
+
+`go vet ./...`（干净）、`TODO/FIXME/HACK` 全仓搜索（0 条真标记，7 处命中全是检测器自己的代码）、
+一个 AST 体检程序（235 个文件 / 2 466 个函数 / 60 个包）：最长函数、最长文件、无测试的包、
+`panic` 位置、参数 ≥6 的函数、`go test -cover` 逐包覆盖率。
+
+### 修掉的（都是真问题）
+
+| # | 问题 | 证据 | 修法 |
+| --- | --- | --- | --- |
+| 1 | **架构测试的"绿"是测试缓存给的谎**：`internal/archtest` 用 `exec` 跑 `go list` 读世界，Go 的缓存看不见它的答案变了。它连续两期缓存着 `ok`，而树里已经有四条未声明依赖 | 把仓库从 `chats/…/new-chat-4/` 搬到 `~/Desktop/` 之后，缓存失效，`make test` 立刻红 | 新增 `make arch`（`-count=1`）并接进 `make check`；测试注释里写明"别用 `go test ./internal/archtest` 手工跑"（D-288） |
+| 2 | **四条未声明的兄弟依赖**：`headless→edit`、`headless→inspect`、`dialogue→script`、`trigger→script` | `layering_test.go:114` 四条报错 | 规则从"一律禁止 + 一条白名单"改成"逐条声明 + 无环"；每条边必须写理由，声明了没人用的边也报错，另加环检测（D-287） |
+| 3 | **doccheck 的报错说不清哪一位数字错了**：`line count (.1k) says 0, tree has 1` | 本轮真实碰到 | 报错带组名与原文：`[hundreds] says 1, tree has 5 (claim: "约 52.1k 行 Go")` |
+| 4 | **README 的旧数字**：`75 acceptance checks`、`seven committed baselines`、`make test` 说明里"含架构测试" | 手工对账 | 改成 155 / 14 / `make arch` |
+
+### 加的入口：`cmd/fox`
+
+```bash
+go run ./cmd/fox list                  # 5 个 demo，表驱动，含目录与一句话
+go run ./cmd/fox run diorama -menu     # 参数直通 main
+go run ./cmd/fox launcher              # ~/Desktop/fox-launcher/：5 个 .command + index.html
+```
+
+浏览器不能起进程，所以"HTML 里点一下就跑"做不到；`.command` 是 Finder 双击就执行的等价物
+（D-289）。5 个测试守着它：清单指向的目录真实存在、脚本可执行、`sh -n` 能解析、带绝对路径、
+跑两遍不产生垃圾、从子目录也能找到模块根、未知 demo 会报错并列出全部候选。
+
+### 复跑
+
+```bash
+export CGO_ENABLED=0
+make check   # fmt / vet / arch / test / doccheck / democheck
+make visreg  # 没动渲染，14 张仍然一致
+go run ./cmd/fox launcher -out /tmp/fox-launcher && sh -n /tmp/fox-launcher/diorama.command
+```
+
+### 体检留下的、没修的（诚实清单）
+
+- **5 个文件超过 800 行**（`internal/mcpserver/tools_headless.go` 1 635、`internal/headlesscheck/main.go` 1 446、
+  `examples/topdown/game/game.go` 1 181、`examples/diorama/game/world.go` 1 043、`pkg/headless/headless.go` 1 002）。
+  前两个是工具表与验收脚本，本身是"平铺的清单"，拆开收益低；后三个是示例世界，拆要先有场景层。
+- **最长的四个函数**：`mcpserver.Tools`（339 行，2 条语句，纯字面量）、`headless.handle`（318 行 / 207 条语句）、
+  `checkDiorama`（163 行）、`platformer.FixedUpdate`（161 行）。`handle` 是唯一真该拆的（按命令分组）。
+- **15 个包没有测试**：其中 7 个是 `main`（`cmd/*`、`examples/*`），`internal/headlesscheck`/`doccheck`/
+  `democheck`/`visreg`/`captureall` 是"门禁本身"，靠跑起来验证；`pkg/debug`、`pkg/debugdraw`、
+  `pkg/parallax` 之外的 `internal/demos` 是表。
+- **覆盖率没有门槛**：`pkg/ui` 62.8%、`pkg/text` 58.7%、`pkg/render` 52.9%，`pkg/gfx3d` 74.8%。
+  没有 `-coverprofile` 的 CI 闸门，跌下去不会有人知道。
+- **`pkg/physics/box2d` 里有 6 处 `panic`**：是 cgo 绑定的入参校验，属于库边界；但调用方没有统一的
+  `Recover` 兜底，一个坏参数会掀掉整个游戏循环。

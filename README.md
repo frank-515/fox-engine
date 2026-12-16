@@ -46,6 +46,20 @@ registers modules, it does not own them.
 ## Quick start
 
 ```bash
+go run ./cmd/fox list                  # every demo, its directory, what it is
+go run ./cmd/fox run diorama -menu     # start one, flags passed through
+go run ./cmd/fox launcher              # ~/Desktop/fox-launcher: double-clickable .command files + index.html
+```
+
+`fox launcher` is the "one entry point" answer for a person at this machine: a
+browser cannot start a process, so each card in the generated `index.html`
+corresponds to a `.command` file that Finder opens on double-click. Regenerate
+anything time the demo table changes; the files carry the absolute repository
+path and fail loudly if the repository moved.
+
+The Makefile is the same thing one flag at a time:
+
+```bash
 make run     # launches examples/topdown
 make run-platformer # launches examples/platformer (the side-view demo)
 make run-crates     # launches the Box2D sandbox (solver wireframe on F2)
@@ -55,7 +69,8 @@ make run-enchant    # launches the enchantment-table demo (floating windows, slo
 make shot-enchant   # renders it four ways: table, bag, settings, light skin
 make run-diorama    # launches the 3D showcase: orbit camera, lit statue, OBJ crate, turntable UI
 make shot-diorama   # renders it three ways: hall, title, crate exhibit
-make test    # unit tests + the layering architecture test
+make arch    # the layering check, uncached (it shells out to `go list`)
+make test    # the unit tests
 make race    # same, with the race detector (needs a working cgo link; see Makefile)
 make shot    # renders one frame to dist/capture/ and exits
 make atlas   # re-packs examples/topdown/assets/images/actors into one sheet
@@ -65,9 +80,9 @@ make shot-fx  # renders the first frame with a live hitstop, sparks and a number
 make run-prod # runs the demo straight out of dist/game.pak
 make mcp     # serves the MCP bridge on stdio, for an AI assistant
 make headless      # drives the demos with no window: JSON commands on stdin
-make headless-check # 75 acceptance checks: determinism, input, widgets, byte-identical frames
-make check   # format, vet, test
-make visreg  # compare fresh captures against the seven committed baselines
+make headless-check # 155 acceptance checks: determinism, input, widgets, byte-identical frames
+make check   # format, vet, layering, test, doc numbers, demo registry
+make visreg  # compare fresh captures against the fourteen committed baselines
 make baseline # refresh those baselines
 make playtest # let the demo play itself, then judge the report
 make bench   # rigid body benchmarks at the engine's performance target

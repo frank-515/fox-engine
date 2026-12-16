@@ -55,8 +55,8 @@
 
 ## 二、代码地图
 
-**61 个包**（33 个 `pkg` + 14 个 `internal` + 3 个 `cmd` + 11 个示例包），约 52.0k 行 Go（含测试），
-**639 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + test + doccheck + democheck）全绿。
+**62 个包**（33 个 `pkg` + 14 个 `internal` + 4 个 `cmd` + 11 个示例包），约 52.5k 行 Go（含测试），
+**644 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + test + doccheck + democheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |

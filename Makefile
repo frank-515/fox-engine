@@ -37,8 +37,12 @@ build: ## Build every package and the demo binary
 	$(GO) build -o dist/fox-topdown $(EXAMPLE)
 
 .PHONY: test
-test: ## Run the full test suite (includes the layering architecture test)
+test: ## Run the full test suite
 	$(GO) test ./...
+
+.PHONY: arch
+arch: ## Layering check, uncached: it shells out to `go list`, which the test cache cannot see
+	$(GO) test -count=1 ./internal/archtest
 
 .PHONY: cover
 cover: ## Run tests with a coverage report
@@ -265,4 +269,4 @@ democheck: ## Verify the demo registry matches the disk and the baselines
 	$(GO) run ./internal/democheck
 
 .PHONY: check
-check: fmt-check vet test doccheck democheck ## The full gate: format, vet, test, doc numbers, demo registry
+check: fmt-check vet arch test doccheck democheck ## The full gate: format, vet, layering, test, doc numbers, demo registry

@@ -64,7 +64,10 @@ func main() {
 	}
 
 	var problems []string
-	check := func(file string, re *regexp.Regexp, want []int, label string) {
+	// group names are optional: when a claim has several numbers ("52.0k" is
+	// three: 52, 0 and k) an error that says "says 0, tree has 1" makes the
+	// reader guess which one. The matched text is printed for the same reason.
+	check := func(file string, re *regexp.Regexp, want []int, label string, group ...string) {
 		path := filepath.Join(root, file)
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -89,7 +92,12 @@ func main() {
 			for i := range want {
 				if got[i] != want[i] {
 					line := 1 + strings.Count(string(data)[:at[0]], "\n")
-					problems = append(problems, fmt.Sprintf("%s:%d: %s says %d, tree has %d", file, line, label, got[i], want[i]))
+					where := label
+					if i < len(group) {
+						where += " [" + group[i] + "]"
+					}
+					problems = append(problems, fmt.Sprintf("%s:%d: %s says %d, tree has %d (claim: %q)",
+						file, line, where, got[i], want[i], string(data)[at[0]:at[1]]))
 				}
 			}
 		}
@@ -105,7 +113,7 @@ func main() {
 		[]int{m.tests, m.benches}, "test census")
 	check("docs/STATUS.md",
 		regexp.MustCompile(`约 (\d+)\.(\d)k 行 Go`),
-		[]int{m.lines / 1000, m.lines / 100 % 10}, "line count (.1k)")
+		[]int{m.lines / 1000, m.lines / 100 % 10}, "line count (.1k)", "thousands", "hundreds")
 	check("docs/STATUS.md",
 		regexp.MustCompile(`视觉回归（(\d+) 张基线`),
 		[]int{m.shots}, "baseline count")
