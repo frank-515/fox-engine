@@ -85,7 +85,7 @@
 | `internal/atlasgen` `pakgen` | 图集打包、`.pak` 生成 | 标准库 |
 | `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、45 个工具（9 个 provider） | 标准库 |
 | `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空；五个 demo 都只调 `demohost.New` | `pkg/headless`、`internal/demohost` |
-| `internal/headlesscheck` | 无头验收（133 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、**对话与选择**、与窗口逐字节对比） | 标准库 + `pkg/headless` |
+| `internal/headlesscheck` | 无头验收（137 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、**对话与选择**、与窗口逐字节对比） | 标准库 + `pkg/headless` |
 | `internal/demohost` | **示例胶水**：一套 `Host`/`UIHost` 顶替 5 份 `capture.go` + 3 份 UI 适配器；抓帧文档 `scene.json` 只有一个形状 | `pkg/headless`、`pkg/ui` |
 | `cmd/fox-new` | **脚手架**：`-name` 生成两个文件（`main.go` + `game/game.go`）并往注册表插一行（`go/format` 后写入），`-remove` 原路拆掉，`-dry` 只看 | 标准库 |
 | `internal/archtest` | 分层规则（`go list` 真实 import 图）：core 是叶子、engine 只依赖 core、子系统互不依赖（**明列两条允许边**：`ui→text`、`internal/demos→examples`） | 标准库 |

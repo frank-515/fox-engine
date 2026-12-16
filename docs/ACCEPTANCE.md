@@ -905,7 +905,7 @@ go run ./cmd/fox-new -name smoke && go build ./... && go run ./cmd/fox-new -name
 export CGO_ENABLED=0
 make check              # 59 包 / 604 测试函数 / 45 工具 / 14 基线（doccheck 全对）
 make visreg             # 14 张基线一致
-make headless-check     # 133 条（新增 checkStory 20 条）
+make headless-check     # 137 条（新增 checkStory 24 条）
 make playtest           # 300 帧 "the run still plays"
 ```
 

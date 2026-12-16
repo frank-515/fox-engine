@@ -773,6 +773,26 @@ func checkStory() {
 	hidden := h.cmd(headless.Request{Cmd: "ui"})
 	ok("story: the closed box leaves no widgets behind", hidden.OK && hidden.Count == 0,
 		fmt.Sprintf("count=%d err=%s", hidden.Count, hidden.Error))
+
+	// The whole loop, in one place: a key you can touch sets the flag the door
+	// reads, the open door lets the fox reach the exit column, and the exit starts
+	// the transition. Every piece is separately proven above; this is the run a
+	// player actually makes.
+	storyHost := start("story-run", "-game", "platformer")
+	defer storyHost.stop()
+	storyHost.cmd(headless.Request{Cmd: "step", N: 4})
+	tp := storyHost.cmd(headless.Request{Cmd: "call", Key: "world/player", Value: "teleport", Arg: "452,156"})
+	ok("story: teleport onto the key", tp.OK, tp.Error)
+	storyHost.cmd(headless.Request{Cmd: "step", N: 10})
+	tp = storyHost.cmd(headless.Request{Cmd: "call", Key: "world/player", Value: "teleport", Arg: "1370,220"})
+	ok("story: teleport past the exit column", tp.OK, tp.Error)
+	storyHost.cmd(headless.Request{Cmd: "step", N: 90})
+	loop := storyHost.cmd(headless.Request{Cmd: "state"})
+	ok("story: key -> door -> exit moves the fox to the next level",
+		nestedStr(loop, "world", "level") == "cave",
+		fmt.Sprintf("level=%q", nestedStr(loop, "world", "level")))
+	ok("story: finishing a level counts a clear", nestedNum(loop, "world", "clears") == 1,
+		fmt.Sprintf("clears=%v", nestedNum(loop, "world", "clears")))
 }
 
 func node(r headless.Reply) string {
@@ -968,6 +988,21 @@ func stateStr(rep headless.Reply, key string) string {
 		return ""
 	}
 	v, _ := m[key].(string)
+	return v
+}
+
+// nestedStr reads one string out of a second-level object of the scene
+// document.
+func nestedStr(rep headless.Reply, section, key string) string {
+	m, ok := rep.State.(map[string]any)
+	if !ok {
+		return ""
+	}
+	sec, ok := m[section].(map[string]any)
+	if !ok {
+		return ""
+	}
+	v, _ := sec[key].(string)
 	return v
 }
 

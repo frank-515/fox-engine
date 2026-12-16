@@ -29,7 +29,7 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
   （木牌/猫头鹰/钥匙/锁门/洞口 + 三个 zone）、`headless.go`（对话适配）、`-story` 姿态旗标、
   存档 v3（`Flags`/`Seen`）、`story_test.go`（6 条内容级测试）。
 - 基线 `platformer-story.png`（第 14 张）。
-- `internal/headlesscheck`：`checkStory` 20 条（115 → 133）。
+- `internal/headlesscheck`：`checkStory` 24 条（115 → 137）：含"拿钥匙 → 开门 → 撞出口 → 下一关"的整条链路。
 
 ### Fixed
 - `inspect` 作为会话第一条命令时 panic（世界未初始化就读活状态）：现在先步进一次。
