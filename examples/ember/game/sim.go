@@ -32,6 +32,16 @@ const (
 	kindBoss
 )
 
+// The three verbs, as names rather than as strings. Every read of an action goes
+// through these constants, and actions_test asserts each one is bound in the
+// table — a rename that misses a reader is then a failing test instead of a
+// player whose attack silently does nothing.
+const (
+	actAttack = "attack"
+	actDash   = "dash"
+	actFire   = "fire"
+)
+
 // player verbs and their numbers. The feel of the game is these numbers, so they
 // live in one block instead of being sprinkled through the update.
 const (
@@ -116,6 +126,16 @@ type mob struct {
 	side   float64 // -1 or +1: the way this one circles, so a pack fans out
 }
 
+// ring is one expanding ground shock: a fire landing, a hit landing, the boss
+// coming down. Drawn as an additive quad lying on the floor, so it costs one
+// draw call and no particles.
+type ring struct {
+	pos       core.Vec2
+	life, max float64
+	size      float64 // final radius in world units
+	col       color.RGBA
+}
+
 type spark struct {
 	pos  core.Vec2
 	vel  core.Vec2
@@ -123,6 +143,9 @@ type spark struct {
 	max  float64
 	size float64
 	col  color.RGBA
+	// rise lifts the spark off the floor over its life, in world units. A hit
+	// spark stays at knee height; a brazier ember climbs and goes out.
+	rise float64
 }
 
 // waveDef is one encounter. at is seconds from the start of the run.
@@ -216,6 +239,14 @@ func (r *lcg) float() float64 { return float64(r.next()%1_000_000) / 1_000_000 }
 
 func (r *lcg) rangeF(a, b float64) float64 { return a + (b-a)*r.float() }
 
+// intn is rangeF's integer sibling, for picking one of N things.
+func (r *lcg) intn(n int) int {
+	if n <= 1 {
+		return 0
+	}
+	return int(r.next() % uint64(n))
+}
+
 // resetRun puts the run back to frame zero: used by Reset and by "retry".
 func (w *World) resetRun() {
 	w.p = player{
@@ -286,11 +317,13 @@ func (w *World) stepSim(dt float64) {
 			w.retryWave()
 		}
 		w.stepSparks(dt)
+		w.stepRings(dt)
 		return
 	}
 	if w.state == stateWon {
 		w.stateT += dt
 		w.stepSparks(dt)
+		w.stepRings(dt)
 		return
 	}
 
@@ -299,6 +332,8 @@ func (w *World) stepSim(dt float64) {
 	w.stepShots(dt)
 	w.stepMobs(dt)
 	w.stepSparks(dt)
+	w.stepRings(dt)
+	w.stepEmbers(dt)
 	w.stepWaves()
 }
 
@@ -345,20 +380,20 @@ func (w *World) stepPlayer(dt float64) {
 		p.pos = clampArena(add(p.pos, mul(move, playerSpeed*dt)))
 	}
 
-	if w.pressed("act.dash") && p.dashCD <= 0 {
+	if w.pressed(actDash) && p.dashCD <= 0 {
 		p.dashT = dashTime
 		p.dashCD = dashCool
 		p.invuln = dashInvuln
 	}
 
-	if w.pressed("act.attack") && p.atkT <= 0 && p.atkWind <= 0 {
+	if w.pressed(actAttack) && p.atkT <= 0 && p.atkWind <= 0 {
 		p.atkWind = atkWindup
 		p.atkT = atkWindup + atkActive
 		p.atkHit = false
 		w.slashAt(p.atkT - atkActive)
 	}
 
-	if w.pressed("act.fire") && p.charges > 0 {
+	if w.pressed(actFire) && p.charges > 0 {
 		p.charges--
 		p.chargeT = 0
 		dir := p.face
@@ -504,6 +539,7 @@ func (w *World) stepShots(dt float64) {
 			continue
 		}
 		w.fires = append(w.fires, fire{pos: s.pos, life: fireLife})
+		w.addRing(s.pos, 3.4, 0.42, color.RGBA{255, 150, 70, 255})
 		if len(w.fires) > 6 {
 			w.fires = w.fires[1:]
 		}
@@ -685,6 +721,58 @@ func (w *World) hurtPlayer(n int, dir core.Vec2) {
 		w.stateT = 0
 		w.say(i18n.T("ember.dead"), 3)
 	}
+}
+
+// stepEmbers keeps the braziers alive: a slow, deterministic drizzle of sparks
+// that climb out of the lit bowls and die in the dark. It is atmosphere, but it
+// is also the cheapest possible cue that a brazier is still lit — the light pool
+// says "warm here", the embers say "burning".
+func (w *World) stepEmbers(dt float64) {
+	w.emberT += dt
+	const every = 0.11
+	for w.emberT >= every {
+		w.emberT -= every
+		lit := make([]int, 0, len(w.braziers))
+		for i, b := range w.braziers {
+			if b.lit {
+				lit = append(lit, i)
+			}
+		}
+		if len(lit) == 0 {
+			return
+		}
+		b := w.braziers[lit[w.rng.intn(len(lit))]]
+		w.sparks = append(w.sparks, spark{
+			pos:  core.Vec2{X: b.pos.X + w.rng.rangeF(-0.35, 0.35), Y: b.pos.Y + w.rng.rangeF(-0.2, 0.2)},
+			vel:  core.Vec2{X: w.rng.rangeF(-0.25, 0.25), Y: w.rng.rangeF(-0.25, 0.25)},
+			life: w.rng.rangeF(0.9, 1.7), max: 1.7, size: w.rng.rangeF(0.7, 1.3),
+			col: colEmberMid, rise: w.rng.rangeF(1.6, 2.6),
+		})
+	}
+	// A soak must not grow this list without bound.
+	if len(w.sparks) > 240 {
+		w.sparks = w.sparks[len(w.sparks)-240:]
+	}
+}
+
+func (w *World) addRing(p core.Vec2, size, life float64, col color.RGBA) {
+	// Bounded: a long soak must not grow a list of dead circles.
+	if len(w.rings) >= 12 {
+		w.rings = w.rings[1:]
+	}
+	w.rings = append(w.rings, ring{pos: p, life: life, max: life, size: size, col: col})
+}
+
+func (w *World) stepRings(dt float64) {
+	alive := w.rings[:0]
+	for _, r := range w.rings {
+		r.life -= dt
+		if r.life <= 0 {
+			continue
+		}
+		alive = append(alive, r)
+	}
+	w.rings = alive
 }
 
 func (w *World) stepSparks(dt float64) {

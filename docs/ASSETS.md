@@ -187,3 +187,35 @@ data, size, _ := loader.FontData("fonts/fusion-pixel-12px-sc.ttf")
 - **没有压缩纹理、没有纹理数组**。Ebiten 的合批已经按同纹理处理，包一层只会增加一层 bug。
 - **pak 不做增量、不做签名**。校验和防的是损坏，不是恶意；真要防篡改得签名，那时再说。
 - **图集不裁剪透明边**。裁剪能省面积，但会让帧矩形与美术画布脱钩，改画时位置全变。
+
+## 九、外部素材（CC0）与回退
+
+《余烬擂台》的角色不是画出来的，是**下载的**：OpenGameArt 上的
+[Dungeon Crawl Stone Soup 32×32 tiles](https://opengameart.org/content/dungeon-crawl-32x32-tiles)，
+2.7 MB、3154 个文件，包里 `LICENSE.txt` 写的是 CC0（No Copyright）——可以商用、可以改、
+不必署名，但署名是好习惯，`examples/ember/assets/dcss/LICENSE-CC0.txt` 保留了来源。
+
+```
+examples/ember/assets/dcss/
+├── fox.png      jackal       玩家（狐狸）
+├── bug.png      giant_firefly 萤虫
+├── hound.png    hound        灰烬犬
+├── guard.png    orc_knight   守卫
+├── boss.png     necromancer  骨灯（Boss）
+└── LICENSE-CC0.txt
+```
+
+**为什么不是"直接换贴图"，而是"下载 + 调色"**：DCSS 的 `jackal` 是土黄狗，直接用会把
+"狐狸"演成"狗"。`assets.go` 里 `loadTinted` 做 HSL 改写：暗部和描边不动（否则轮廓会糊），
+`l>0.60 && s<0.50` 的高光拉向奶油白，暖色系 hue 拉到 22°、饱和度 ×2.05+0.16、亮度 ×1.10
+——一键"橙化"成狐狸。Boss 反向：hue 压到 272°、s≤0.55、l×0.92，紫化枯骨。
+
+**回退是硬要求**：`loadPack()` 用 `sync.Once`，按 `examples/ember/assets/dcss` →
+`assets/dcss` 两个根找文件，**五张全成功才采用**，任何一张缺失就整包回退到 `art.go` 的
+程序化贴图。理由有三条，每条都真的会咬人：`go run ./examples/ember` 的 CWD 是仓库根、
+装好的二进制 CWD 是 `dist/`；CI 里可能有人只 checkout 了子集；无头抓帧的基线不该因为
+"这台机器没下素材"而全红。
+
+素材进仓库的口径：32×32 的原图直接放（不放大），放大交给渲染时的 `Scale`；不参与图集
+打包（`atlasgen` 只吃 `assets/actors/`），因为它们是各自不同的单帧角色，合图集只多一层
+坐标换算。

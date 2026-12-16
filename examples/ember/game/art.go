@@ -5,10 +5,14 @@ package game
 // the lighting, the palette and the silhouettes, which is also the only art
 // direction a one-person project can actually finish.
 //
-// The floor and the stone are 64x64 tiles with a bevel and noise; the actors are
-// 32x32 cut-outs read from above. A cut-out is a texture with alpha, drawn as a
-// billboard with BlendAlpha, so it stands up in the room and still takes the
-// light map in the composite.
+// Three rules hold the picture together:
+//
+//   - Everything solid gets an ink hull. A sprite with no dark edge disappears
+//     the moment it leaves a light, and this room is mostly unlit.
+//   - Light is drawn twice: once warm in the 3D pass (so stone has a direction)
+//     and once as a soft pool on the floor (so a fire has a size).
+//   - Nothing is pure grey. Stone leans violet, shadow leans blue, fire leans
+//     red-orange at the rim and white in the core.
 
 import (
 	"image/color"
@@ -19,23 +23,26 @@ import (
 
 // palette is the whole game: cold stone, warm fire, and one orange fox.
 var (
-	colStone     = color.RGBA{50, 46, 56, 255}
-	colStoneLit  = color.RGBA{74, 70, 84, 255}
-	colGrout     = color.RGBA{22, 21, 27, 255}
-	colFloor     = color.RGBA{64, 60, 68, 255}
-	colFloorAlt  = color.RGBA{56, 52, 60, 255}
-	colEmberCore = color.RGBA{255, 226, 160, 255}
-	colEmberMid  = color.RGBA{255, 140, 52, 255}
-	colEmberRim  = color.RGBA{190, 58, 18, 255}
-	colFox       = color.RGBA{214, 122, 62, 255}
-	colFoxDark   = color.RGBA{120, 62, 34, 255}
-	colCream     = color.RGBA{242, 228, 206, 255}
-	colEye       = color.RGBA{24, 18, 16, 255}
-	colAsh       = color.RGBA{52, 48, 52, 255}
-	colInk       = color.RGBA{18, 14, 20, 255}
-	colAshLight  = color.RGBA{78, 72, 74, 255}
-	colMirror    = color.RGBA{150, 176, 196, 255}
+	colStone     = color.RGBA{50, 46, 60, 255}
+	colStoneLit  = color.RGBA{82, 76, 96, 255}
+	colGrout     = color.RGBA{20, 19, 26, 255}
+	colFloor     = color.RGBA{66, 61, 74, 255}
+	colFloorAlt  = color.RGBA{58, 54, 66, 255}
+	colEmberCore = color.RGBA{255, 234, 178, 255}
+	colEmberMid  = color.RGBA{255, 146, 54, 255}
+	colEmberRim  = color.RGBA{178, 52, 16, 255}
+	colFox       = color.RGBA{220, 126, 62, 255}
+	colFoxLight  = color.RGBA{244, 168, 96, 255}
+	colFoxDark   = color.RGBA{118, 60, 32, 255}
+	colCream     = color.RGBA{246, 232, 210, 255}
+	colEye       = color.RGBA{26, 18, 16, 255}
+	colAsh       = color.RGBA{48, 44, 52, 255}
+	colInk       = color.RGBA{14, 11, 17, 255}
+	colAshLight  = color.RGBA{84, 77, 84, 255}
+	colMirror    = color.RGBA{158, 186, 208, 255}
+	colMirrorLit = color.RGBA{228, 242, 255, 255}
 	colViolet    = color.RGBA{150, 96, 220, 255}
+	colSteel     = color.RGBA{196, 202, 214, 255}
 )
 
 // tex makes an empty texture. Pixels start opaque white, so a draw pass that
@@ -71,8 +78,7 @@ func blend(t *gfx3d.Texture, x, y int, c color.RGBA, a float64) {
 	t.Pix[i+3] = uint8(math.Round(out * 255))
 }
 
-// disc is a filled circle with one pixel of feather, which is the only
-// antialiasing that matters at 32x32.
+// disc is a filled circle with one pixel of feather.
 func disc(t *gfx3d.Texture, cx, cy, r float64, c color.RGBA) {
 	x0, x1 := int(cx-r-1), int(cx+r+1)
 	y0, y1 := int(cy-r-1), int(cy+r+1)
@@ -95,6 +101,28 @@ func ellipse(t *gfx3d.Texture, cx, cy, rx, ry float64, c color.RGBA) {
 			d := math.Hypot(dx, dy)
 			blend(t, x, y, c, clamp01((1-d)*math.Min(rx, ry)+0.5))
 		}
+	}
+}
+
+// wedge is a tapering blade: an ear, a spear tip, a kite shield's point.
+func wedge(t *gfx3d.Texture, cx, cy, rx, ry, lean float64, c color.RGBA) {
+	for y := int(cy - ry); y <= int(cy+ry); y++ {
+		k := (float64(y) - (cy - ry)) / (2 * ry)
+		half := rx * (1 - k)
+		mid := cx + lean*(k-0.5)
+		for x := int(mid - half - 2); x <= int(mid+half+2); x++ {
+			d := math.Abs(float64(x) + 0.5 - mid)
+			blend(t, x, y, c, clamp01(half-d+0.5))
+		}
+	}
+}
+
+// line draws a thick line: legs, a pole, a spear.
+func line(t *gfx3d.Texture, x0, y0, x1, y1, width float64, c color.RGBA) {
+	n := int(math.Hypot(x1-x0, y1-y0))*2 + 1
+	for i := 0; i <= n; i++ {
+		k := float64(i) / float64(n)
+		disc(t, x0+(x1-x0)*k, y0+(y1-y0)*k, width/2, c)
 	}
 }
 
@@ -121,6 +149,15 @@ func glow(t *gfx3d.Texture, cx, cy, r float64, inner color.RGBA, falloff float64
 	}
 }
 
+// dim scales a texture's alpha, which is how an additive quad is made quieter
+// without changing its colour: the pool under a fire is the same orange as the
+// fire, just less of it.
+func dim(t *gfx3d.Texture, k float64) {
+	for i := 3; i < len(t.Pix); i += 4 {
+		t.Pix[i] = uint8(float64(t.Pix[i]) * k)
+	}
+}
+
 func clamp01(v float64) float64 {
 	if v < 0 {
 		return 0
@@ -131,10 +168,42 @@ func clamp01(v float64) float64 {
 	return v
 }
 
-// floorTexture is slate: 24px tiles, a grout line, a bevel on the top and left
-// edges, and a low-amplitude noise so the light map has something to graze.
+func mix(a, b color.RGBA, t float64) color.RGBA {
+	if t < 0 {
+		t = 0
+	}
+	if t > 1 {
+		t = 1
+	}
+	return color.RGBA{
+		R: uint8(float64(a.R)*(1-t) + float64(b.R)*t),
+		G: uint8(float64(a.G)*(1-t) + float64(b.G)*t),
+		B: uint8(float64(a.B)*(1-t) + float64(b.B)*t),
+		A: a.A,
+	}
+}
+
+// shade multiplies a colour: noise, bevels, a dent in a stone.
+func shade(c color.RGBA, k float64) color.RGBA {
+	f := func(v uint8) uint8 {
+		x := float64(v) * k
+		if x > 255 {
+			x = 255
+		}
+		if x < 0 {
+			x = 0
+		}
+		return uint8(math.Round(x))
+	}
+	return color.RGBA{f(c.R), f(c.G), f(c.B), c.A}
+}
+
+// floorTexture is slate: 32px tiles, a bevel on the top and left edges, a grout
+// line, wear in the middle of each tile and a few hairline cracks. The tile is
+// 128 so a 19-unit floor repeats only a handful of times and the eye stops
+// finding the grid.
 func floorTexture() *gfx3d.Texture {
-	const n = 64
+	const n = 128
 	t := tex(n, n)
 	h := uint32(0x9e3779b9)
 	rand := func() float64 {
@@ -143,55 +212,78 @@ func floorTexture() *gfx3d.Texture {
 	}
 	for y := 0; y < n; y++ {
 		for x := 0; x < n; x++ {
-			c := colFloor
+			c := shade(colFloor, 0.82)
 			if (x/32+y/32)%2 == 1 {
-				c = colFloorAlt
+				c = shade(colFloorAlt, 0.82)
 			}
-			// Grout: every 32px, dark and one pixel wide.
+			switch {
+			case x%32 == 1 || y%32 == 1:
+				c = mix(c, colStoneLit, 0.30)
+			case x%32 == 2 || y%32 == 2:
+				c = mix(c, colStoneLit, 0.14)
+			case x%32 == 30 || y%32 == 30:
+				c = mix(c, colGrout, 0.45)
+			}
 			if x%32 == 0 || y%32 == 0 {
 				c = colGrout
 			}
-			// Bevel: light along the top and left of each tile.
-			if x%32 == 1 || y%32 == 1 {
-				c = mix(c, colStoneLit, 0.35)
-			}
-			k := 0.86 + 0.28*rand()
-			c.R = uint8(float64(c.R) * k)
-			c.G = uint8(float64(c.G) * k)
-			c.B = uint8(float64(c.B) * k)
-			t.Set(x, y, c)
+			// Wear: a soft blotch per tile, so a tile is not a flat rectangle.
+			wx, wy := float64(x%32)-16, float64(y%32)-16
+			c = mix(c, colStoneLit, math.Exp(-(wx*wx+wy*wy)/220)*0.16)
+			t.Set(x, y, shade(c, 0.88+0.24*rand()))
+		}
+	}
+	// Cracks: a handful of short, nearly straight lines that ignore the grid.
+	for i := 0; i < 5; i++ {
+		x := 8 + rand()*float64(n-16)
+		y := 8 + rand()*float64(n-16)
+		a := rand() * math.Pi
+		for s := 0; s < 10; s++ {
+			x += math.Cos(a) * 1.7
+			y += math.Sin(a) * 1.7
+			a += (rand() - 0.5) * 0.5
+			blend(t, int(x), int(y), colGrout, 0.35)
 		}
 	}
 	return t
 }
 
-// stoneTexture is the wall: darker, coarser, with a vertical groove so a box
-// standing still reads as masonry and not as a colour.
+// stoneTexture is the wall: courses of masonry with mortar, a lit bevel above
+// every course and a few chips, in the same violet cast as the floor so the two
+// read as one material.
 func stoneTexture() *gfx3d.Texture {
-	const n = 64
+	const n = 128
 	t := tex(n, n)
 	h := uint32(0x51ed2701)
 	rand := func() float64 {
 		h = h*1664525 + 1013904223
 		return float64(h>>8&0xffff) / 65535
 	}
+	const course = 24
 	for y := 0; y < n; y++ {
+		row := y / course
+		offset := 0
+		if row%2 == 1 {
+			offset = 28
+		}
 		for x := 0; x < n; x++ {
 			c := colStone
-			if (y/16)%2 == 0 {
-				c = mix(c, colStoneLit, 0.18)
+			if row%3 == 0 {
+				c = mix(c, colStoneLit, 0.14)
 			}
-			if y%16 == 0 {
+			if y%course <= 1 {
+				c = mix(c, colGrout, 0.85)
+			}
+			if (x+offset)%56 == 0 {
 				c = mix(c, colGrout, 0.7)
 			}
-			if x%22 == 0 {
-				c = mix(c, colGrout, 0.45)
+			if y%course == 2 {
+				c = mix(c, colStoneLit, 0.28)
 			}
-			k := 0.85 + 0.3*rand()
-			c.R = uint8(float64(c.R) * k)
-			c.G = uint8(float64(c.G) * k)
-			c.B = uint8(float64(c.B) * k)
-			t.Set(x, y, c)
+			if rand() < 0.02 {
+				c = mix(c, colGrout, 0.5)
+			}
+			t.Set(x, y, shade(c, 0.9+0.22*rand()))
 		}
 	}
 	return t
@@ -210,162 +302,276 @@ func emberTexture() *gfx3d.Texture {
 	return t
 }
 
-// foxTexture is the player read from above: a body, a head with two ears, a
-// bushy tail with a cream tip, and two dark eyes. The tail is the point — from
-// straight above it is the only thing that says "fox".
-func foxTexture() *gfx3d.Texture {
-	const n = 32
-	t := tex(n, n)
-	clear(t, color.RGBA{0, 0, 0, 0})
-	// Ink pass first: a dark hull under every shape, so the fox still reads as a
-	// silhouette on a lit floor and not as a smear of orange.
-	disc(t, 15.5, 27.4, 4.0, colInk)
-	ellipse(t, 15.5, 19.4, 7.6, 8.8, colInk)
-	disc(t, 15.5, 10.6, 6.6, colInk)
-	// Tail: three overlapping discs, tapering into a cream tip.
-	disc(t, 15.5, 26.0, 2.6, colFox)
-	disc(t, 15.5, 28.2, 2.2, colFoxDark)
-	disc(t, 15.5, 29.8, 1.6, colCream)
-	// Body and chest.
-	ellipse(t, 15.5, 19.0, 6.4, 7.6, colFox)
-	ellipse(t, 15.5, 21.0, 3.4, 4.4, mix(colFox, colCream, 0.55))
-	// Head, muzzle, ears.
-	disc(t, 15.5, 10.6, 5.4, colFox)
-	disc(t, 15.5, 12.4, 2.6, colCream)
-	disc(t, 10.2, 6.0, 2.9, colInk)
-	disc(t, 20.8, 6.0, 2.9, colInk)
-	disc(t, 10.6, 6.4, 2.4, colFoxDark)
-	disc(t, 20.4, 6.4, 2.4, colFoxDark)
-	disc(t, 10.9, 6.8, 1.3, colFox)
-	disc(t, 20.1, 6.8, 1.3, colFox)
-	// Eyes.
-	disc(t, 13.2, 9.6, 1.05, colEye)
-	disc(t, 17.8, 9.6, 1.05, colEye)
-	return t
-}
-
-// bugTexture is the lantern bug: a dark shell with one warm lamp on its back.
-// It is the only enemy that is easy to see in the dark, which is why it is first.
-func bugTexture() *gfx3d.Texture {
-	const n = 32
-	t := tex(n, n)
-	clear(t, color.RGBA{0, 0, 0, 0})
-	for i := 0; i < 8; i++ {
-		a := float64(i) * math.Pi / 4
-		x := 16 + math.Cos(a)*7.8
-		y := 17 + math.Sin(a)*7.8
-		disc(t, x, y, 1.35, colInk)
-		disc(t, x, y, 0.9, colAshLight)
-	}
-	ellipse(t, 16, 17, 7.2, 6.4, colInk)
-	ellipse(t, 16, 17, 6.2, 5.4, colAsh)
-	ellipse(t, 16, 15.4, 4.0, 3.2, colAshLight)
-	glow(t, 16, 12.0, 6.6, colEmberMid, 1.4)
-	disc(t, 16, 12.0, 2.0, colEmberCore)
-	return t
-}
-
-// houndTexture is the ash hound: a low, split-backed shape with two bright eyes
-// and nothing else. In the dark only the eyes exist — that is the encounter.
-func houndTexture() *gfx3d.Texture {
-	const n = 32
-	t := tex(n, n)
-	clear(t, color.RGBA{0, 0, 0, 0})
-	ellipse(t, 16, 19.5, 9.2, 5.2, colAsh)
-	ellipse(t, 16, 18.0, 6.6, 3.6, colStone)
-	// Shoulders raised.
-	disc(t, 11.0, 15.6, 3.4, colAshLight)
-	disc(t, 21.0, 15.6, 3.4, colAshLight)
-	// Head, muzzle.
-	ellipse(t, 16, 13.0, 4.4, 3.6, colAshLight)
-	disc(t, 16, 11.4, 1.8, colStone)
-	// Eyes: the telegraph lives here.
-	glow(t, 13.4, 12.4, 3.0, color.RGBA{255, 96, 48, 255}, 1.2)
-	glow(t, 18.6, 12.4, 3.0, color.RGBA{255, 96, 48, 255}, 1.2)
-	disc(t, 13.4, 12.4, 0.95, colEmberCore)
-	disc(t, 18.6, 12.4, 0.95, colEmberCore)
-	return t
-}
-
-// guardTexture is the mirror guard: a kite shield that reflects fire. The
-// reflective face is vertical stripes, so it flickers as it turns.
-func guardTexture() *gfx3d.Texture {
-	const n = 32
-	t := tex(n, n)
-	clear(t, color.RGBA{0, 0, 0, 0})
-	for y := 0; y < n; y++ {
-		for x := 0; x < n; x++ {
-			dx := math.Abs(float64(x) + 0.5 - 16)
-			dy := math.Abs(float64(y) + 0.5 - 16)
-			if dx/8.4+dy/12.0 > 1 {
-				continue
-			}
-			shade := 0.55 + 0.45*math.Sin(float64(x)*0.9)
-			c := mix(colStone, colMirror, shade*0.8)
-			if dx/8.4+dy/12.0 > 0.86 {
-				c = mix(colMirror, color.RGBA{220, 240, 255, 255}, 0.5)
-			}
-			t.Set(x, y, c)
-		}
-	}
-	// A cold point of light at the boss, so it is readable before it is lit.
-	glow(t, 16, 14, 4.0, color.RGBA{140, 190, 235, 255}, 1.6)
-	return t
-}
-
-// bossTexture is the snuffer: a tall hood with two dim eyes and a long pole with
-// a bell on the end. It reads as "person" at a glance, which no other shape does.
-func bossTexture() *gfx3d.Texture {
-	const n = 48
-	t := tex(n, n)
-	clear(t, color.RGBA{0, 0, 0, 0})
-	// Cloak.
-	for y := 14; y < 46; y++ {
-		w := 4.0 + float64(y-14)*0.45
-		for x := int(24 - w); x <= int(24+w); x++ {
-			k := 0.8 + 0.2*math.Sin(float64(x)*0.5)
-			c := mix(colAsh, color.RGBA{28, 24, 34, 255}, k)
-			blend(t, x, y, c, 1)
-		}
-	}
-	// Hood.
-	disc(t, 24, 15, 8.0, color.RGBA{30, 26, 36, 255})
-	disc(t, 24, 16, 5.6, color.RGBA{18, 15, 22, 255})
-	glow(t, 20.6, 15.6, 3.2, colViolet, 1.3)
-	glow(t, 27.4, 15.6, 3.2, colViolet, 1.3)
-	disc(t, 20.6, 15.6, 0.9, color.RGBA{236, 220, 255, 255})
-	disc(t, 27.4, 15.6, 0.9, color.RGBA{236, 220, 255, 255})
-	// The snuffer: a pole and a bell at the top right.
-	for i := 0; i < 16; i++ {
-		blend(t, 34+i/2, 30-i, color.RGBA{96, 88, 82, 255}, 1)
-	}
-	disc(t, 40, 13, 2.8, color.RGBA{70, 64, 60, 255})
-	return t
-}
-
-// poolTexture is the warm ellipse a fire throws on the floor. It is drawn as a
-// flat quad lying on the floor, additive, and it is most of what makes the room
-// look lit rather than tinted.
-func poolTexture() *gfx3d.Texture {
+// flameTexture is one tongue of the standing fire in a brazier: narrow at the
+// bottom, torn at the top, additive, animated by scale and tint so a brazier is
+// never a static dot.
+func flameTexture() *gfx3d.Texture {
 	const n = 64
 	t := tex(n, n)
 	clear(t, color.RGBA{0, 0, 0, 0})
-	c := float64(n) / 2
-	glow(t, c, c, c*0.98, color.RGBA{255, 132, 48, 255}, 2.2)
+	// Body: wide at the bowl, narrowing as it rises. A fire that is one vertical
+	// line reads as a candle; the width is what says "this is a brazier".
+	glow(t, 32, 50, 24, colEmberRim, 1.7)
+	glow(t, 32, 46, 19, colEmberMid, 1.5)
+	glow(t, 32, 42, 12, colEmberCore, 1.35)
+	// Torn top: three licks of different heights, so the silhouette is not a
+	// triangle either.
+	for i, dx := range []float64{-7, 0, 7} {
+		top := 18.0 + float64(i%2)*8
+		for k := 0.0; k < 1.0; k += 0.05 {
+			y := 44 - k*(44-top)
+			x := 32 + dx*(0.5+k*0.8)
+			glow(t, x, y, 7.0*(1-k*0.55), colEmberMid, 1.25)
+		}
+	}
 	return t
 }
 
-func mix(a, b color.RGBA, t float64) color.RGBA {
-	if t < 0 {
-		t = 0
+// foxTexture is the player, seen from a high three-quarter camera: the head at
+// the top, the body below it, the tail curled out to one side where it can be
+// read against the floor. Ink hull, fox body, cream chest and muzzle, two eyes
+// with a catchlight, and one warm rim from the room's key light.
+func foxTexture() *gfx3d.Texture {
+	const n = 64
+	t := tex(n, n)
+	clear(t, color.RGBA{0, 0, 0, 0})
+
+	// Ink hull.
+	ellipse(t, 32, 47, 17, 14, colInk)
+	disc(t, 32, 24, 15, colInk)
+	ellipse(t, 51, 49, 9, 11, colInk)
+	wedge(t, 21, 12, 7, 11, 0.3, colInk)
+	wedge(t, 43, 12, 7, 11, -0.3, colInk)
+
+	// Tail: tapering discs and a cream tip, leaning right.
+	disc(t, 50, 52, 7, colFoxDark)
+	disc(t, 52, 47, 6, colFox)
+	disc(t, 53, 41, 4.6, colFox)
+	disc(t, 53.5, 37, 3.2, colCream)
+
+	// Body and chest.
+	ellipse(t, 32, 46, 14.5, 12, colFox)
+	ellipse(t, 32, 50, 7.5, 7, colCream)
+	ellipse(t, 28, 44, 7, 7, colFoxLight)
+
+	// Head, cheeks, muzzle.
+	disc(t, 32, 24, 13, colFox)
+	disc(t, 27, 21, 7, colFoxLight)
+	ellipse(t, 32, 30, 7.5, 5.6, colCream)
+	disc(t, 32, 26.5, 2.0, colEye)
+
+	// Ears: dark outside, warm inside.
+	wedge(t, 21, 13, 6.2, 10, 0.25, colFoxDark)
+	wedge(t, 43, 13, 6.2, 10, -0.25, colFoxDark)
+	wedge(t, 21.5, 14.5, 3.4, 6.5, 0.25, colFox)
+	wedge(t, 42.5, 14.5, 3.4, 6.5, -0.25, colFox)
+
+	// Eyes, with a spark of catchlight each.
+	ellipse(t, 26.5, 22, 2.4, 1.9, colEye)
+	ellipse(t, 37.5, 22, 2.4, 1.9, colEye)
+	blend(t, 26, 21, colCream, 0.9)
+	blend(t, 37, 21, colCream, 0.9)
+
+	// Toes.
+	for _, dx := range []float64{-6, -2, 2, 6} {
+		disc(t, 32+dx, 58, 1.8, colCream)
 	}
-	if t > 1 {
-		t = 1
+	return t
+}
+
+// bugTexture is the lantern bug: a low shell with one warm lamp on its back and
+// six legs. It is the only enemy that is easy to see in the dark, which is why it
+// is first — the lamp is its health bar before you learn to read health bars.
+func bugTexture() *gfx3d.Texture {
+	const n = 64
+	t := tex(n, n)
+	clear(t, color.RGBA{0, 0, 0, 0})
+
+	for _, s := range []float64{-1, 1} {
+		line(t, 32+s*8, 30, 32+s*20, 24, 2.6, colInk)
+		line(t, 32+s*9, 36, 32+s*22, 34, 2.6, colInk)
+		line(t, 32+s*8, 42, 32+s*19, 47, 2.6, colInk)
 	}
-	return color.RGBA{
-		R: uint8(float64(a.R)*(1-t) + float64(b.R)*t),
-		G: uint8(float64(a.G)*(1-t) + float64(b.G)*t),
-		B: uint8(float64(a.B)*(1-t) + float64(b.B)*t),
-		A: a.A,
+	line(t, 30, 22, 25, 12, 1.8, colInk)
+	line(t, 34, 22, 39, 12, 1.8, colInk)
+
+	ellipse(t, 32, 38, 17, 14, colInk)
+	ellipse(t, 32, 38, 15.5, 12.5, colAsh)
+	ellipse(t, 32, 41, 12, 8.5, colAshLight)
+	line(t, 18, 36, 46, 36, 1.6, colInk)
+
+	disc(t, 32, 28, 7.5, colInk)
+	glow(t, 32, 27, 12, colEmberMid, 1.3)
+	disc(t, 32, 27, 4.4, colEmberMid)
+	disc(t, 32, 26, 2.6, colEmberCore)
+	blend(t, 31, 25, color.RGBA{255, 255, 240, 255}, 1)
+	return t
+}
+
+// houndTexture is the ash hound: a long low body, four legs, a split back, and
+// two eyes that are the only thing you see when it is out of the light.
+func houndTexture() *gfx3d.Texture {
+	const n = 64
+	t := tex(n, n)
+	clear(t, color.RGBA{0, 0, 0, 0})
+
+	for _, x := range []float64{20, 27, 38, 45} {
+		line(t, x, 42, x-1.5, 55, 3.2, colInk)
 	}
+	ellipse(t, 32, 38, 20, 11, colInk)
+	ellipse(t, 32, 38, 18, 9, colAsh)
+	ellipse(t, 33, 34, 15, 4.6, colAshLight)
+	line(t, 18, 33, 46, 33, 1.4, colInk)
+	for _, x := range []float64{24, 31, 38} {
+		line(t, x, 34, x-1, 43, 1.0, shade(colAsh, 0.6))
+	}
+	ellipse(t, 48, 42, 9, 7, colInk)
+	ellipse(t, 48, 42, 7.6, 5.6, colAsh)
+	line(t, 52, 47, 58, 49, 1.8, colInk)
+	glow(t, 46, 40, 4.5, colEmberMid, 1.5)
+	disc(t, 45.5, 40, 1.7, colEmberCore)
+	disc(t, 51, 40, 1.7, colEmberCore)
+	return t
+}
+
+// guardTexture is the mirror guard: a kite shield carried in front, a spear
+// behind it, a helmet barely visible over the rim. The shield is the read — it is
+// the one shape in the game that answers fire with fire.
+func guardTexture() *gfx3d.Texture {
+	const n = 64
+	t := tex(n, n)
+	clear(t, color.RGBA{0, 0, 0, 0})
+
+	// Spear, behind.
+	line(t, 47, 54, 56, 16, 2.4, colInk)
+	line(t, 47, 54, 56, 16, 1.3, shade(colSteel, 0.7))
+	wedge(t, 57, 12, 3.4, 7, -0.2, colSteel)
+
+	// Body, mostly hidden.
+	ellipse(t, 32, 40, 12, 15, colInk)
+	ellipse(t, 32, 40, 10, 13, color.RGBA{70, 66, 86, 255})
+
+	// Helmet.
+	disc(t, 32, 20, 9, colInk)
+	disc(t, 32, 20, 7.4, color.RGBA{92, 90, 112, 255})
+	line(t, 25, 21, 39, 21, 2.0, colInk)
+
+	// Shield: ink hull, mirror face, two sheen strokes, a cold rim.
+	ellipse(t, 32, 40, 17, 20, colInk)
+	ellipse(t, 32, 40, 15, 18, colMirror)
+	ellipse(t, 30, 36, 9, 11, mix(colMirror, colMirrorLit, 0.7))
+	line(t, 22, 50, 40, 28, 2.2, colMirrorLit)
+	line(t, 26, 54, 44, 32, 1.2, colMirrorLit)
+	for i := 0; i < 40; i++ {
+		a := float64(i) / 40 * math.Pi * 2
+		blend(t, int(32+math.Cos(a)*15.2), int(40+math.Sin(a)*18.2), colMirrorLit, 0.55)
+	}
+	// Hot seam: "aim elsewhere" at a glance.
+	line(t, 32, 26, 32, 54, 1.6, colEmberMid)
+	return t
+}
+
+// bossTexture is the Snuffer: a tall hood, two dim eyes inside it, and a pole
+// with a snuffer cup. It is drawn bigger than anything else and the only warm
+// thing about it is the two eyes.
+func bossTexture() *gfx3d.Texture {
+	const n = 64
+	t := tex(n, n)
+	clear(t, color.RGBA{0, 0, 0, 0})
+
+	// Pole with a cup.
+	line(t, 52, 62, 55, 10, 3.0, colInk)
+	line(t, 52, 62, 55, 10, 1.8, color.RGBA{64, 58, 70, 255})
+	ellipse(t, 55, 8, 6, 3.4, colInk)
+	ellipse(t, 55, 8, 5, 2.4, color.RGBA{70, 62, 66, 255})
+
+	// Cloak.
+	ellipse(t, 30, 40, 20, 23, colInk)
+	ellipse(t, 30, 40, 18, 21, color.RGBA{36, 30, 46, 255})
+	ellipse(t, 30, 30, 15, 14, color.RGBA{46, 38, 58, 255})
+	// Torn hem.
+	for x := 12; x < 50; x++ {
+		h := 0.6 + 0.4*math.Sin(float64(x)*0.7)
+		blend(t, x, int(58-h*3), colInk, 0.8)
+	}
+
+	// Hood opening and eyes.
+	ellipse(t, 30, 24, 10, 12, colInk)
+	ellipse(t, 30, 24, 8, 10, color.RGBA{12, 9, 16, 255})
+	glow(t, 27, 22, 5.5, colViolet, 1.5)
+	glow(t, 34, 22, 5.5, colViolet, 1.5)
+	disc(t, 27, 22, 2.2, color.RGBA{214, 170, 255, 255})
+	disc(t, 34, 22, 2.2, color.RGBA{214, 170, 255, 255})
+	// Cold fold on the hood's edge.
+	for i := 0; i < 22; i++ {
+		a := -0.4 + float64(i)/22*1.6
+		blend(t, int(30+math.Cos(a)*18.5), int(40+math.Sin(a)*21.5), color.RGBA{120, 104, 150, 255}, 0.5)
+	}
+	return t
+}
+
+// poolTexture is the warm ellipse a fire throws on the floor: a flat additive
+// quad, and most of what makes the room look lit rather than tinted.
+func poolTexture() *gfx3d.Texture {
+	const n = 128
+	t := tex(n, n)
+	clear(t, color.RGBA{0, 0, 0, 0})
+	c := float64(n) / 2
+	glow(t, c, c, c*0.98, color.RGBA{255, 128, 44, 255}, 2.6)
+	glow(t, c, c, c*0.55, color.RGBA{255, 158, 74, 255}, 2.0)
+	// Additive on a 480x270 canvas clips to white in a heartbeat: the pool is
+	// atmosphere, not a lamp, so it ships at 55% of the brightness it was drawn at.
+	dim(t, 0.42)
+	return t
+}
+
+// slashTexture is the dagger's arc: a crescent, bright on the leading edge and
+// gone at the tips, drawn additive for the active window only.
+func slashTexture() *gfx3d.Texture {
+	const n = 128
+	t := tex(n, n)
+	clear(t, color.RGBA{0, 0, 0, 0})
+	cx, cy := float64(n)/2, float64(n)/2
+	for y := 0; y < n; y++ {
+		for x := 0; x < n; x++ {
+			dx, dy := float64(x)+0.5-cx, float64(y)+0.5-cy
+			r := math.Hypot(dx, dy)
+			const band = 10.0
+			if r < cx-band || r > cx {
+				continue
+			}
+			ang := math.Atan2(-dy, dx)
+			if ang < 0.30 || ang > math.Pi-0.30 {
+				continue
+			}
+			tip := math.Min((ang-0.30)/0.45, (math.Pi-0.30-ang)/0.45)
+			edge := 1 - math.Abs(r-(cx-band*0.5))/(band*0.6)
+			a := clamp01(edge) * clamp01(tip)
+			c := mix(color.RGBA{255, 228, 190, 255}, color.RGBA{255, 138, 58, 255}, 1-a)
+			c.A = uint8(math.Round(255 * a))
+			blend(t, x, y, c, a)
+		}
+	}
+	return t
+}
+
+// ringTexture is an impact: a thin expanding circle, used when a fire lands and
+// when a dagger connects with something that does not die.
+func ringTexture() *gfx3d.Texture {
+	const n = 96
+	t := tex(n, n)
+	clear(t, color.RGBA{0, 0, 0, 0})
+	cx, cy := float64(n)/2, float64(n)/2
+	for y := 0; y < n; y++ {
+		for x := 0; x < n; x++ {
+			r := math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy)
+			d := math.Abs(r - cx*0.82)
+			if d > 3.2 {
+				continue
+			}
+			a := math.Pow(1-d/3.2, 1.4)
+			blend(t, x, y, color.RGBA{255, 226, 170, uint8(math.Round(255 * a))}, a)
+		}
+	}
+	return t
 }

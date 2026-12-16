@@ -37,6 +37,11 @@ type Material struct {
 	// default is opaque: a cut-out at alpha 0.5, which is what a leaf and a crate
 	// decal want and what keeps the depth buffer honest.
 	Blend Blend
+	// FlipX mirrors a billboard left to right. It exists because an actor sprite
+	// is painted facing one way and walks both ways: without it a side-on cut-out
+	// runs backwards half the time (D-412). Meshes ignore it — mirroring a mesh
+	// flips its winding, which turns every front face into a back face.
+	FlipX bool
 }
 
 // Blend is how a surface meets the pixels already in the frame.
@@ -190,6 +195,16 @@ func (w *World) Clear() { w.Objects = w.Objects[:0] }
 
 // Count returns how many objects the world holds, hidden ones included.
 func (w *World) Count() int { return len(w.Objects) }
+
+// billboardUVs is the card's texture coordinates, one per corner in the same
+// order the corners are built (top-left, top-right, bottom-right, bottom-left).
+// A flip swaps u and keeps v: mirroring must not turn the sprite upside down.
+func billboardUVs(flip bool) [4]Vec2 {
+	if flip {
+		return [4]Vec2{V2(1, 0), V2(0, 0), V2(0, 1), V2(1, 1)}
+	}
+	return [4]Vec2{V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)}
+}
 
 // AddBillboard adds a camera-facing quad: an ember, a tree, a name tag.
 func (w *World) AddBillboard(name string, tex *Texture, pos Vec3, size Vec2, mat Material) *Object {

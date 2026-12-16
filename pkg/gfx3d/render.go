@@ -210,7 +210,7 @@ func (e *drawEnv) draw(o *Object, st *Stats) {
 		// lit like a card, and never black because the world light comes from
 		// behind it.
 		n := e.fwd.Scale(-1)
-		uvs := [4]Vec2{V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)}
+		uvs := billboardUVs(o.Mat.FlipX)
 		quads := [4]viewVert{}
 		for i, c := range corners {
 			q := e.view.MulPoint(c)

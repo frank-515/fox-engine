@@ -28,33 +28,71 @@ func drawDot(dst *ebiten.Image, x, y, r float64, c color.RGBA) {
 	vector.DrawFilledCircle(dst, float32(x), float32(y), float32(r), c, false)
 }
 
+// paint is a fill colour as the vector package wants it.
+func paint(c color.Color) *vector.DrawPathOptions {
+	op := &vector.DrawPathOptions{AntiAlias: true}
+	op.ColorScale.ScaleWithColor(c)
+	return op
+}
+
+// drawGem is one HUD pip: a diamond with a dark rim and a bright core. A plain
+// dot at 480x270 upscales into a blob; the facet is what makes six of them read
+// as six separate things at a glance.
+func drawGem(dst *ebiten.Image, cx, cy, r float64, rim, fill, spark color.RGBA) {
+	path := &vector.Path{}
+	path.MoveTo(float32(cx), float32(cy-r))
+	path.LineTo(float32(cx+r*0.82), float32(cy))
+	path.LineTo(float32(cx), float32(cy+r))
+	path.LineTo(float32(cx-r*0.82), float32(cy))
+	path.Close()
+	vector.FillPath(dst, path, nil, paint(rim))
+	inner := &vector.Path{}
+	inner.MoveTo(float32(cx), float32(cy-r*0.62))
+	inner.LineTo(float32(cx+r*0.52), float32(cy))
+	inner.LineTo(float32(cx), float32(cy+r*0.62))
+	inner.LineTo(float32(cx-r*0.52), float32(cy))
+	inner.Close()
+	vector.FillPath(dst, inner, nil, paint(fill))
+	drawDot(dst, cx-r*0.28, cy-r*0.22, r*0.20, spark)
+}
+
 func (w *World) drawHUD(dst *ebiten.Image) {
-	// Hearts: filled for what is left, a dim ring for what is gone.
+	// Hearts: a lit gem for what is left, a dead socket for what is gone.
 	for i := 0; i < playerHP; i++ {
-		x := 10 + float64(i)*11
+		x := 11 + float64(i)*12
 		if i < w.p.hp {
-			drawDot(dst, x, 12, 3.4, color.RGBA{236, 96, 74, 255})
-			drawDot(dst, x, 12, 1.6, color.RGBA{255, 196, 168, 255})
+			drawGem(dst, x, 12, 4.4,
+				color.RGBA{90, 26, 24, 255},
+				color.RGBA{232, 86, 66, 255},
+				color.RGBA{255, 214, 190, 255})
 		} else {
-			drawDot(dst, x, 12, 3.4, color.RGBA{54, 44, 44, 255})
+			drawGem(dst, x, 12, 4.4,
+				color.RGBA{30, 26, 28, 255},
+				color.RGBA{52, 44, 46, 255},
+				color.RGBA{0, 0, 0, 0})
 		}
 	}
 
-	// Fire charges: a bright coal for each one in hand, a hollow one while it
-	// recharges. The player reads "how much light do I have left" at a glance.
+	// Fire charges: a burning coal per charge in hand, a cold socket otherwise.
+	// The halo is drawn first and wide, so a full rack glows and an empty one is
+	// just grey — "how much light do I have left" is answerable from the corner
+	// of the eye.
 	for i := 0; i < fireCount; i++ {
-		x := 10 + float64(i)*11
-		y := 26.0
+		x := 11 + float64(i)*12
+		y := 27.0
 		if i < w.p.charges {
-			drawDot(dst, x, y, 3.4, color.RGBA{255, 122, 47, 255})
-			drawDot(dst, x, y, 1.5, color.RGBA{255, 232, 186, 255})
+			drawDot(dst, x, y, 6.0, color.RGBA{120, 42, 12, 90})
+			drawDot(dst, x, y, 3.6, color.RGBA{38, 18, 12, 255})
+			drawDot(dst, x, y, 3.0, color.RGBA{252, 122, 44, 255})
+			drawDot(dst, x, y-0.6, 1.4, color.RGBA{255, 236, 194, 255})
 		} else {
-			drawDot(dst, x, y, 3.4, color.RGBA{56, 40, 32, 255})
+			drawDot(dst, x, y, 3.6, color.RGBA{34, 26, 22, 255})
+			drawDot(dst, x, y, 2.2, color.RGBA{54, 42, 34, 255})
 		}
 	}
 	if w.p.charges < fireCount {
 		k := w.p.chargeT / fireRecharge
-		vector.DrawFilledRect(dst, 8, 32, float32(46*k), 1.5, color.RGBA{255, 122, 47, 200}, false)
+		vector.DrawFilledRect(dst, 8, 33, float32(46*k), 1.6, color.RGBA{255, 122, 47, 210}, false)
 	}
 
 	// Clock and kill count, right aligned.

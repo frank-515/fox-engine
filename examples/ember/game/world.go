@@ -34,7 +34,7 @@ const (
 	viewH = 270
 
 	camPitch = 0.92
-	camDist  = 9.6
+	camDist  = 8.8
 	camLead  = 0.55 // the camera looks a little ahead of the fox
 )
 
@@ -57,7 +57,10 @@ type World struct {
 	hall *gfx3d.World
 
 	texFloor, texStone, texEmber, texPool          *gfx3d.Texture
+	texFlame, texSlash, texRing                    *gfx3d.Texture
 	texFox, texBug, texHound, texGuard, texBossTex *gfx3d.Texture
+	art                                            *pack
+	slashImg                                       *ebiten.Image
 
 	room *render.Target
 	lit  *render.Target
@@ -67,17 +70,20 @@ type World struct {
 	// actor slots: billboards that exist for the life of the room and are moved
 	// into place each frame. Rebuilding billboards every frame would allocate a
 	// few hundred objects a second for no picture at all.
-	slotFox   *gfx3d.Object
-	slotMobs  []*gfx3d.Object
-	slotFires []*gfx3d.Object
-	slotPools []*gfx3d.Object
-	slotShots []*gfx3d.Object
+	slotFox    *gfx3d.Object
+	slotMobs   []*gfx3d.Object
+	slotFires  []*gfx3d.Object
+	slotFlames []*gfx3d.Object
+	slotPools  []*gfx3d.Object
+	slotShots  []*gfx3d.Object
+	slotRings  []*gfx3d.Object
 
 	p        player
 	fires    []fire
 	shots    []shot
 	mobs     []*mob
 	sparks   []spark
+	rings    []ring
 	braziers []brazier
 
 	rng    *lcg
@@ -86,6 +92,8 @@ type World struct {
 	kills  int
 	state  int
 	stateT float64
+
+	emberT float64
 
 	hitstop float64
 	flash   float64
@@ -140,11 +148,21 @@ func NewWorld(opts Options) (*World, error) {
 	w.texStone = stoneTexture()
 	w.texEmber = emberTexture()
 	w.texPool = poolTexture()
-	w.texFox = foxTexture()
-	w.texBug = bugTexture()
-	w.texHound = houndTexture()
-	w.texGuard = guardTexture()
-	w.texBossTex = bossTexture()
+	w.texFlame = flameTexture()
+	w.texSlash = slashTexture()
+	w.texRing = ringTexture()
+
+	// Actors: the CC0 tiles when they are on disk, the procedural painters
+	// otherwise. Both paths produce the same five textures, so nothing
+	// downstream — the slots, the snapshot, the captures — knows the difference.
+	w.art = loadPack()
+	w.texFox, w.texBug, w.texHound, w.texGuard, w.texBossTex =
+		foxTexture(), bugTexture(), houndTexture(), guardTexture(), bossTexture()
+	if w.art.dir != "" {
+		w.texFox, w.texBug, w.texHound = w.art.fox, w.art.bug, w.art.hound
+		w.texGuard, w.texBossTex = w.art.guard, w.art.boss
+	}
+	w.slashImg = ebiten.NewImageFromImage(imageOf(w.texSlash))
 
 	w.bindInput()
 	w.buildRoom()
@@ -152,7 +170,10 @@ func NewWorld(opts Options) (*World, error) {
 	w.lit = render.NewTarget(viewW, viewH)
 	w.room = render.NewTarget(viewW, viewH)
 	w.lmap = light.NewMap(viewW/2, viewH/2, viewW, viewH)
+	// Bloom for the fires, then a vignette: the corners of a dark room should be
+	// darker than its middle, and this one line buys most of the mood.
 	w.post = render.Bloom(0.55, 3.0)
+	w.post.Add(render.Full("vignette", map[string]any{"Strength": 0.78, "Radius": 0.52}))
 
 	w.resetRun()
 
@@ -180,7 +201,7 @@ func (w *World) buildRoom() {
 	hall := gfx3d.New()
 	w.hall = hall
 	// Low ambient: the room is dark on purpose. The lights below are the picture.
-	hall.Ambient = 0.30
+	hall.Ambient = 0.34
 	hall.Light = gfx3d.V3(-0.35, -0.9, -0.5).Normalize()
 
 	hall.Add(&gfx3d.Object{
@@ -249,21 +270,42 @@ func (w *World) buildRoom() {
 			fmt.Sprintf("fx.shot.%d", i), w.texEmber, hide, gfx3d.V2(0.7, 0.7),
 			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd}))
 	}
+	// One flame per brazier, drawn from the torn-flame texture rather than the
+	// round ember: a standing fire has a shape, a thrown one is a bead.
+	for i := range brazierSpots {
+		w.slotFlames = append(w.slotFlames, hall.AddBillboard(
+			fmt.Sprintf("fx.flame.%d", i), w.texFlame, hide, gfx3d.V2(1.55, 1.75),
+			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd}))
+	}
+	// Impact rings: flat on the floor, so they are quads and not billboards.
+	for i := 0; i < 12; i++ {
+		w.slotRings = append(w.slotRings, w.addFloorQuad(
+			fmt.Sprintf("fx.ring.%d", i), w.texRing, 4.0,
+			gfx3d.Material{Texture: w.texRing, Unlit: true, Blend: gfx3d.BlendAdd, DoubleSided: true}))
+	}
 }
 
 // addPool puts a flat additive quad on the floor: the warm ellipse under a fire.
 // It is the cheapest light in the game and most of the look.
 func (w *World) addPool(name string) *gfx3d.Object {
-	d := 5.4
-	o := w.hall.Add(&gfx3d.Object{
-		Name: name,
-		Mesh: gfx3d.Quad(d, d),
-		Mat:  gfx3d.Material{Texture: w.texPool, Unlit: true, Blend: gfx3d.BlendAdd, DoubleSided: true},
-		Pos:  gfx3d.V3(0, -40, 0),
+	return w.addFloorQuad(name, w.texPool, 4.8,
+		gfx3d.Material{Texture: w.texPool, Unlit: true, Blend: gfx3d.BlendAdd, DoubleSided: true})
+}
+
+// addFloorQuad puts a unit-square quad flat on the floor: a light pool, a
+// shock ring. Its scale is the quad's size in world units, so scaling it per
+// frame is one assignment.
+func (w *World) addFloorQuad(name string, texture *gfx3d.Texture, size float64, mat gfx3d.Material) *gfx3d.Object {
+	mat.Texture = texture
+	return w.hall.Add(&gfx3d.Object{
+		Name:  name,
+		Mesh:  gfx3d.Quad(size, size),
+		Mat:   mat,
+		Pos:   gfx3d.V3(0, -40, 0),
+		Scale: gfx3d.V3(1, 1, 1),
 		// A quad is built in the XY plane: rotate it down onto the floor.
 		Rot: gfx3d.V3(math.Pi/2, 0, 0),
 	})
-	return o
 }
 
 // camera is derived every frame from the player and the shake, so a replay of the
@@ -407,8 +449,8 @@ func (w *World) lightFrame() {
 	// enough to fight by.
 	sx, sy := toScreen(w.p.pos)
 	w.lmap.Add(light.Light{
-		Kind: light.Point, X: sx, Y: sy, Radius: 62, Intensity: 0.55,
-		Color: [3]float32{0.72, 0.78, 1.0},
+		Kind: light.Point, X: sx, Y: sy, Radius: 80, Intensity: 0.82,
+		Color: [3]float32{0.80, 0.82, 0.96},
 	})
 
 	// 3D lights, rebuilt from scratch: a brazier that goes out takes its light
@@ -421,12 +463,12 @@ func (w *World) lightFrame() {
 		lights = append(lights, gfx3d.PointLight{
 			Pos:    gfx3d.V3(b.pos.X, -1.1, b.pos.Y),
 			Color:  color.RGBA{255, 168, 96, 255},
-			Radius: 7.0, Intensity: 2.0,
+			Radius: 8.6, Intensity: 0.88,
 		})
 		bx, by := toScreen(b.pos)
 		w.lmap.Add(light.Light{
-			Kind: light.Point, X: bx, Y: by, Radius: 150, Intensity: 1.15,
-			Color: [3]float32{1.0, 0.68, 0.40},
+			Kind: light.Point, X: bx, Y: by, Radius: 150, Intensity: 0.58,
+			Color: [3]float32{1.0, 0.60, 0.30},
 		})
 	}
 	for _, f := range w.fires {
@@ -438,12 +480,12 @@ func (w *World) lightFrame() {
 		lights = append(lights, gfx3d.PointLight{
 			Pos:    gfx3d.V3(f.pos.X, -0.7, f.pos.Y),
 			Color:  color.RGBA{255, 140, 60, 255},
-			Radius: 6.4, Intensity: 2.1 * flick,
+			Radius: 7.4, Intensity: 1.05 * flick,
 		})
 		fx, fy := toScreen(f.pos)
 		w.lmap.Add(light.Light{
-			Kind: light.Point, X: fx, Y: fy, Radius: 148 * flick, Intensity: 1.25,
-			Color: [3]float32{1.0, 0.62, 0.30},
+			Kind: light.Point, X: fx, Y: fy, Radius: 148 * flick, Intensity: 0.86,
+			Color: [3]float32{1.0, 0.56, 0.24},
 		})
 	}
 	w.hall.Lights = lights
@@ -465,7 +507,17 @@ func place(o *gfx3d.Object, p core.Vec2, y float64, visible bool) {
 
 // syncActors pushes the simulation into the billboard slots.
 func (w *World) syncActors() {
-	place(w.slotFox, w.p.pos, -0.62, true)
+	// A cut-out is painted facing one way and the player walks both ways, so the
+	// slot mirrors with the facing. The bob is a two-pixel lift while dashing:
+	// on a 32px sprite that is enough to read as a lunge.
+	bob := 0.0
+	if w.p.dashT > 0 {
+		bob = 0.10
+	} else if w.p.atkT > 0 {
+		bob = 0.04
+	}
+	place(w.slotFox, w.p.pos, -0.62+bob, true)
+	w.slotFox.Mat.FlipX = w.p.face.X > 0.15
 
 	for i, s := range w.slotMobs {
 		if i < len(w.mobs) && !w.mobs[i].dead {
@@ -492,6 +544,8 @@ func (w *World) syncActors() {
 				size *= 1.0 + 0.18*(1-m.tele/0.4)
 			}
 			s.Scale = gfx3d.V3(size, size, 1)
+			// Face the fox: two of the five tiles are painted side-on.
+			s.Mat.FlipX = w.p.pos.X > m.pos.X
 			// A hit flashes the actor white for a few frames. The tint is the whole
 			// damage feedback on the model side; the sparks are the other half.
 			if m.flash > 0 || m.tele > 0 {
@@ -519,21 +573,50 @@ func (w *World) syncActors() {
 			place(w.slotPools[i], core.Vec2{}, 0, false)
 		}
 	}
-	// Brazier flames ride the same slots after the thrown fires.
+	// Braziers: their own flame slots, so a standing fire can be a tall torn shape
+	// while a thrown one stays a bead. The flame breathes on two out-of-phase
+	// sines, which reads as fire instead of as a pulsing dot.
+	for i := range w.braziers {
+		b := w.braziers[i]
+		if i >= len(w.slotFlames) {
+			break
+		}
+		flame := w.slotFlames[i]
+		if b.lit {
+			t := w.clock*7.3 + float64(i)*1.7
+			wx := 1.55 + 0.11*math.Sin(t) + 0.06*math.Sin(t*2.3+1.1)
+			wy := 1.80 + 0.23*math.Sin(t*1.4+0.7) + 0.08*math.Sin(t*3.7)
+			flame.Scale = gfx3d.V3(wx, wy, 1)
+			place(flame, b.pos, -1.02, true)
+		} else {
+			place(flame, core.Vec2{}, 0, false)
+		}
+	}
+	// Light pools for braziers: sized to the fire and hidden when it is out.
 	for i := range w.braziers {
 		slot := len(w.fires) + i
-		if slot >= len(w.slotFires) {
+		if slot >= len(w.slotPools) {
 			break
 		}
 		b := w.braziers[i]
 		if b.lit {
-			size := 1.25 + 0.16*math.Sin(w.clock*8+float64(i))
-			w.slotFires[slot].Scale = gfx3d.V3(size, size, 1)
-			place(w.slotFires[slot], b.pos, -1.05, true)
 			place(w.slotPools[slot], b.pos, -0.06, true)
 		} else {
-			place(w.slotFires[slot], core.Vec2{}, 0, false)
 			place(w.slotPools[slot], core.Vec2{}, 0, false)
+		}
+	}
+	// Impact rings: flat on the floor, widening and fading.
+	for i, o := range w.slotRings {
+		if i < len(w.rings) {
+			r := w.rings[i]
+			k := 1 - r.life/r.max // 0 at birth, 1 at death
+			size := r.size * (0.35 + 0.9*k)
+			o.Scale = gfx3d.V3(size, size, size)
+			a := uint8(math.Round(255 * math.Pow(1-k, 1.6)))
+			o.Mat.Color = color.RGBA{r.col.R, r.col.G, r.col.B, a}
+			place(o, r.pos, -0.05, true)
+		} else {
+			place(o, core.Vec2{}, 0, false)
 		}
 	}
 
@@ -744,7 +827,7 @@ func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 
 	// Composite: the room, multiplied by the light map, then the bloom pass. The
 	// composite writes a second image because the shader reads the room (D-372).
-	ambient := float32(0.34)
+	ambient := float32(0.38)
 	if w.dark {
 		ambient = 0.10
 	}
@@ -757,6 +840,7 @@ func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 	w.blooms++
 
 	w.drawSparks(dst)
+	w.drawSlash(dst)
 	w.drawHUD(dst)
 	if w.state == stateTitle {
 		w.drawTitle(dst)
@@ -769,6 +853,42 @@ func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 	}
 }
 
+// drawSlash is the dagger's arc, drawn in screen space rather than in the room.
+// A billboard cannot spin about the view axis, and an arc that does not line up
+// with the swing reads as a smear somewhere near the player. Projecting the
+// facing once and rotating the overlay is two lines and always correct.
+func (w *World) drawSlash(dst *ebiten.Image) {
+	if w.p.atkT <= 0 || w.p.atkT > atkActive || w.slashImg == nil {
+		return
+	}
+	// 0 at the start of the active window, 1 at its end: the arc swells and goes.
+	k := 1 - w.p.atkT/atkActive
+	alpha := math.Sin(k * math.Pi)
+	if alpha <= 0.01 {
+		return
+	}
+	vp := w.camera().ViewProj(float64(viewW) / float64(viewH))
+	project := func(p core.Vec2, y float64) (float64, float64) {
+		v := vp.MulPoint(gfx3d.V3(p.X, y, p.Y))
+		if v.W == 0 {
+			return -1e9, -1e9
+		}
+		return (v.X/v.W + 1) * 0.5 * viewW, (1 - v.Y/v.W) * 0.5 * viewH
+	}
+	px, py := project(w.p.pos, -0.55)
+	fx, fy := project(add(w.p.pos, mul(w.p.face, 0.8)), -0.55)
+	// Screen y grows down, so the texture's up-facing arc needs +90°.
+	ang := math.Atan2(fy-py, fx-px) + math.Pi/2
+	const size = 1.12
+	op := &ebiten.DrawImageOptions{Blend: ebiten.BlendLighter}
+	op.GeoM.Translate(-64, -64)
+	op.GeoM.Scale(size, size)
+	op.GeoM.Rotate(ang)
+	op.GeoM.Translate(px, py)
+	op.ColorScale.ScaleAlpha(float32(alpha))
+	dst.DrawImage(w.slashImg, op)
+}
+
 // drawSparks projects each spark and draws it as a dot. A spark is two pixels and
 // half a frame of life; a sprite per spark would cost more than the whole room.
 func (w *World) drawSparks(dst *ebiten.Image) {
@@ -778,16 +898,21 @@ func (w *World) drawSparks(dst *ebiten.Image) {
 	cam := w.camera()
 	vp := cam.ViewProj(float64(viewW) / float64(viewH))
 	for _, s := range w.sparks {
-		v := vp.MulPoint(gfx3d.V3(s.pos.X, -0.5, s.pos.Y))
+		y := -0.5
+		if s.rise > 0 {
+			gone := 1 - s.life/s.max
+			y -= s.rise * gone * gone
+		}
+		v := vp.MulPoint(gfx3d.V3(s.pos.X, y, s.pos.Y))
 		if v.W == 0 {
 			continue
 		}
 		x := (v.X/v.W + 1) * 0.5 * viewW
-		y := (1 - v.Y/v.W) * 0.5 * viewH
+		sy := (1 - v.Y/v.W) * 0.5 * viewH
 		a := s.life / s.max
 		c := s.col
 		c.A = uint8(255 * math.Min(1, a))
 		r := s.size * (0.6 + 0.8*a)
-		drawDot(dst, x, y, r, c)
+		drawDot(dst, x, sy, r, c)
 	}
 }
