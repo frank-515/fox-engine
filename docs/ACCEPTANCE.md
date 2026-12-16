@@ -1150,3 +1150,43 @@ gh run list -L1   # main 上最后一次：49800279693，九步全绿
   没有 `-coverprofile` 的 CI 闸门，跌下去不会有人知道。
 - **`pkg/physics/box2d` 里有 6 处 `panic`**：是 cgo 绑定的入参校验，属于库边界；但调用方没有统一的
   `Recover` 兜底，一个坏参数会掀掉整个游戏循环。
+
+## ㉘ P24：网络锁步（`pkg/lockstep`）
+
+### 它保证什么
+
+- 两个（最多 8 个）玩家在同一 tick 上收到同一组命令，因此走进同一个世界。
+- 输不起延迟时不静默等待：先猜、后改、把改过的重演一遍，并把"改过"这件事记在 `Stats.Rollbacks` 里。
+- 真不同步就喊：报 tick 与双方哈希，不假装没事。
+
+### 它不保证什么（写在这里，免得下次当 bug 修）
+
+- 没有大厅、匹配、房间列表、断线重连、NAT 穿透、加密；没有权威端。
+- 没有任何 demo 联网：`examples/*` 仍是单机，`pkg/lockstep` 只有测试在用。
+- 回放录制没有做（帧日志是它的地基，不是它）。
+
+### 复跑
+
+```sh
+cd /Users/frank515/Desktop/fox-engine
+export CGO_ENABLED=0
+go test ./pkg/lockstep -count=1 -v        # 9 个测试，含真 socket 双端 300 tick
+go test -race ./pkg/lockstep -count=1     # 只有 TCP 的两个泵是 goroutine，race 干净
+```
+
+对着输出看四件事：
+
+1. `TestPerfectLinkStaysInSync`：`Rollbacks=0`、`Predicted=0`，两端 checksum 相同。
+2. `TestLatencyPredictsRollsBackAndConverges`：`Predicted>0` 且 `Rollbacks>0`；最后 10 tick 之前的历史逐 tick 哈希一致。
+3. `TestDroppedFramesPredictButNeverDesync`：`WithDrop(n%4==0)` 下 `Desync()` 为 nil，`Ticks` 仍是 400。
+4. `TestRealSocketKeepsTwoWorldsTogether`：真 TCP 上跑到 300 tick，两端"最新一个都确认过的 tick"哈希相同。
+
+### 这一期被自己的测试抓到的错（全部是真错）
+
+| 现象 | 真因 | 修法 |
+| --- | --- | --- |
+| 完美链路两端 checksum 不同 | 模拟器自己不看对端，但"猜"的实现依赖"最后一次听到的命令"，回滚重演时猜出了别的值 | 猜 = 该 tick 之前最近的已确认命令，纯历史函数（D-294） |
+| 4 tick 延迟下报 tick 390 不同步 | 校验和发的是刚跑完的 tick，而它可能还带着猜测；修正后哈希被重写，对面收到的是旧值 | 只发 confirmed tick 的哈希，且宣布点单调向后扫（D-295） |
+| 真 socket 双端各卡 20 秒 | "deadline 设为 now" 的探测在 Go 里读不出已缓冲的字节 → socket 永不排空 → 两边都卡在写 | 读、写各一个 goroutine + 队列，`Send` 不阻塞（D-296） |
+| 真 socket 跑到 3000 tick 偶尔不同步 | 回滚重演沿用了第一次拍的快照，那快照属于"前面猜错"的世界；下一次回滚从它恢复就撤销了修正 | 重演时重拍每一 tick 的快照（D-297） |
+| 卡住时同一 tick 被提交两次后不同步 | 覆盖了已经告诉对面的命令 | `Submit` 首写胜，重复只重发（D-298） |

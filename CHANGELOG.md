@@ -4,6 +4,38 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第二十四期：**网络锁步**。`pkg/lockstep` 从零：命令型 lockstep、输入延迟 + 预测 + 回滚重演、
+校验和交换报不同步、两种传输（进程内可注入延迟与丢包 / 真 socket）。九个测试，其中一个是
+真 socket 双端跑 300 tick。
+
+### Added
+- `pkg/lockstep`（新包）：`Config{Players, Local, Delay, Horizon, CheckEvery, Window, Redundancy}`、
+  `Session`（`Submit`/`Step`/`Tick`/`Stats`/`Desync`/`HashAt`/`Close`）、`Status`（`Stepped`/`Waiting`/`Finished`）、
+  `Sim` 接口（`Step`/`Checksum`/`Snapshot`/`Restore`）。
+- 传输：`Transport`（`Send`/`TryRecv`/`Close`）、`InProc`（`NewPair`/`WithDelay`/`WithDrop`/`Pending`）、
+  `TCP`（`NewTCP`/`Listen`/`Dial`/`Addr`，帧 = 4 字节大端长度前缀 + JSON）。
+- 帧：`Frame`/`Cmd`/`WriteFrame`/`ReadFrame`、`ProtocolVersion`、`MaxFrame`（64 KB）、
+  `ErrFrameTooLarge`/`ErrBacklog`/`ErrClosed`/`ErrNoWindow`。
+- 9 个测试：完美链路 300 tick 零预测零回滚且两端同世界；4 tick 延迟下必有预测必有回滚且历史一致；
+  1/4 丢包下零不同步且一 tick 不落；故意漂移的一端被校验和抓到并报出 tick 与双方哈希；
+  沉默超过 horizon 会 `Waiting`；非法配置全部被拒；帧往返与垃圾帧；真 socket 双端 300 tick。
+
+### Fixed
+- **真 socket 下两端互相卡死**：`TCP.TryRecv` 原用"读 deadline 设为 now"做非阻塞探测，而 Go 在
+  deadline 已过期时连缓冲区里已有的字节也不返回，socket 永不排空，两边都阻塞在 `Write` 上（实测各 20 秒）。
+  改成读、写各一个 goroutine + 队列，`Send` 永不阻塞（D-296）。
+- **回滚把修正悄悄撤销**：重演时沿用第一次跑拍的 `snap[t]`，那是"前面可能猜错"的世界里的状态，
+  下一次回滚从它恢复就把上一次修正抹掉了。重演时重拍每一 tick 的快照（D-297）。
+- **正常的回滚被当成不同步**：校验和原来每秒发"刚跑完的那个 tick"，而它可能还带着猜测。
+  改成只在 confirmed tick 上交换，确认乱序到达，所以宣布从前一个宣布点往后扫（D-295）。
+- **同一 tick 被提交两次会让双方对"已确认"的 tick 取不同的值**：`Submit` 改成首写胜，
+  重复调用只重发历史帧（D-298）。
+
+### Changed
+- 文档：`STATUS.md` 代码地图 62 → 63 包、649 → 657 测试、52.8k → 54.3k 行，新增"网络"一行；
+  "做不到"里的网络同步改写为"只到会话层"（没有大厅/匹配/重连/NAT 穿透/联网 demo）。
+- `docs/DECISIONS.md` 新增第二十八节 D-293…D-298。
+
 第二十三期：**门禁修复与入口**。一次质量检测（`go vet` 干净、零 TODO、AST 体检）挖出两件事：
 架构测试的绿是缓存给的谎（树里已有四条未声明依赖），以及文档里的旧数字（README 还写着 75 条验收、
 7 张基线）。另加 `cmd/fox`：一个入口列出/启动/生成双击启动器。
