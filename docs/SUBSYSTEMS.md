@@ -465,8 +465,11 @@ sc.Draw(dst)
 | `camera.go` | `Camera{Pos,Target,Up,FOV,Near,Far}`、`View`/`Proj(aspect)`/`ViewProj`/`Basis`、`Orbit(target,yaw,pitch,dist)` |
 | `mesh.go` | `Mesh{Positions,Normals,UVs,Indices []uint32}`、`FaceNormal`/`Bounds`/`Clone`/`Baked`/`Append` |
 | `primitives.go` | `Box`/`Cube`/`Plane`/`Quad`/`Taper` |
-| `world.go` | `World{Objects,Light,Ambient}`、`Object{Name,Mesh,Mat,Pos,Rot,Scale,Spin,Billboard}`、`AddBillboard`、`Tick` |
-| `render.go` | 主流程：剔除 → 近平面裁剪 → 投影 → 屏幕空间细分 → 平面着色 → 画家排序 → 纹理合批 |
+| `world.go` | `World{Objects,Light,Ambient,Lights}`、`Object{Name,Mesh,Mat,Pos,Rot,Scale,Spin,Billboard}`、`Material{Texture,Color,Unlit,DoubleSided,Blend}`、`Blend{Opaque,Alpha,Add}`、`PointLight`、`AddBillboard`、`Tick` |
+| `render.go` | 主流程：剔除 → 近平面裁剪 → 投影 → **交给光栅器**；两趟（不透明 / 混合由远及近）；末了一次 `WritePixels` |
+| `raster.go` | **CPU 光栅器**：`frame`（RGBA 预乘 + `float32` 深度）、逐像素重心坐标 + 深度测试、透视正确插值、逐像素光照、三种混合；`PointLight` 与 `shader.light` |
+| `texture.go` | CPU `Texture{W,H,Pix}`、`TextureFromImage`/`LoadTexture`/`Fill`、`at(u,v)` 重复寻址 |
+| `gltf.go` | `LoadGLTF`（`.gltf`/`.glb`）、节点层级烘进顶点、`RotX(π)` 换到 +Y 向下、baseColor 线性→sRGB、`alphaMode`、`KHR_materials_unlit` |
 | `obj.go` | `LoadOBJ`/`ReadOBJ`（v/vt/vn/f、扇形三角化、负索引、`#` 注释） |
 
 ```go
@@ -476,7 +479,7 @@ hall.Add(&gfx3d.Object{Name: "floor", Mesh: gfx3d.Plane(30, 30, 15, 10), Mat: gf
 hall.Add(&gfx3d.Object{Name: "fox", Mesh: statue, Mat: gfx3d.Material{Color: orange}, Pos: gfx3d.V3(0, -0.95, 0), Spin: 0.7})
 
 st := hall.Draw(dst, image.Rect(0, 0, 480, 270), gfx3d.Orbit(gfx3d.V3(0, -3, 0), 0.55, 0.24, 8.6))
-// st = {Objects: 10, Tris: 512, Culled: 146, Clipped: 0, Subdivided: 1682, Drawn: 1933, Batches: 171}
+// st = {Objects: 11, Tris: 530, Culled: 162, Clipped: 0, Drawn: 361, Pixels: 80474, Occluded: 2426, Batches: 1}
 ```
 
 七条语义：
@@ -484,13 +487,18 @@ st := hall.Draw(dst, image.Rect(0, 0, 480, 270), gfx3d.Orbit(gfx3d.V3(0, -3, 0),
 - **矩形即视口**：`Draw(dst, rect, cam)` 把世界画进任意矩形。满屏场景与 UI 里 110×94 的转台是同一个调用，
   `Proj` 的 aspect 由矩形的宽高算（D-200）。
 - **+Y 向下**，与 2D 一致；`Orbit(yaw=0)` 的相机在 **-Z**，所以"面向观众"的模型朝 -Z（D-201、D-210）。
-- **画家算法**，没有 z-buffer：按质心深度从远到近画，靠"屏幕空间细分带纹理的大三角形"避免"地面盖住立在地面
-  上的东西"（D-204、D-205）。
+- **逐像素深度（z-buffer）**：三角形按像素竞争深度，近的赢；一个三角形穿过另一个时结果按像素决定，不再闪。
+  代价是一帧要填 480×270 = 129 600 个像素——实测 **1.57 ms/帧**（满屏地面 + 点光源，`BenchmarkDraw480x270`），
+  比它替代掉的分批 `DrawTriangles` 更省（D-279）。
 - **顶点带 UV**，投影不丢（D-203）；纹理一律最近邻 + 重复寻址（D-206）。
 - **背面剔除**在视图空间做（法线朝外才画），`Material.DoubleSided` 关掉它；近平面用 Sutherland-Hodgman 裁。
-- **合批**按纹理：同一张图、同一批不超过 6000 顶点的三角形进一次 `DrawTriangles`，所以 500 个三角形不是 500 次
-  绘制调用。`Stats` 把阶段计数全报出来（`Culled`/`Clipped`/`Subdivided`/`Drawn`/`Batches`），无头快照与 HUD
-  读的是同一份数字。
+- **一帧一次上传**：所有三角形画进同一块 CPU 帧缓冲，末了 `WritePixels` + 一次 `DrawImage`，所以 `Batches` 恒为 1；
+  没被任何三角形覆盖的像素保持全 0 alpha，因此 3D 能嵌在 UI 面板里而不糊掉底板。`Stats` 报
+  `Objects/Tris/Culled/Clipped/Drawn/Pixels/Occluded/Batches`，无头快照与 HUD 读的是同一份数字。
+- **混合是材质属性，不是猜的**：`BlendOpaque`（alpha<0.5 镂空，写深度）、`BlendAlpha`（source-over）、
+  `BlendAdd`（发光）后两种**测试深度但不写深度**，且整帧先画不透明、再把混合物体按远近排一遍（D-281）。
+- **光照逐像素**：环境 + 平行光 + 任意个 `PointLight{Pos,Color,Radius,Intensity}`，点光按 `(1-d/r)²` 平滑衰减到零，
+  背面无贡献；没有阴影、没有法线贴图——有法线就用作者法线做平滑着色，没有就退回面法线（D-282）。
 - **`Taper` 是雕像的关键**：上下截面不同的棱台，朝 -Y 生长，六面十二三角形。箱子拼出来的是台阶轮廓，
   棱台拼出来的是雕刻（D-207）。
 

@@ -934,3 +934,59 @@ make playtest           # 300 帧 "the run still plays"
 - 地形仍然程序化：没有关卡编辑器，也没有从 JSON 生成地形。改坡的收益/成本不对等（D-260）。
 - 对话是一次性的图，没有历史回看、没有语音、没有逐字音效；`Seen` 只记"看过哪段"。
 - `Mixer` 与 `State` 并存：单人动画继续用 `State`（更省），玩家/NPC 才需要混合（D-255）。
+
+## ㉖ P22：3D 补到可用（`v0.22.0-3d`）
+
+你点了四项，并且说"都做"：**① 深度缓冲 ② glTF ③ 光照 ④ 后端选型**。四项之外多做了一件
+——**混合模式**，因为不做它，"余烬的辉光"在这一期的新管线里会被裁成方块（画家算法时代它靠
+绘制顺序侥幸是对的）。
+
+| # | 做了什么 | 证据（复跑） |
+| --- | --- | --- |
+| 1 | **CPU 光栅 + z-buffer**：`raster.go` 一个 `frame`（RGBA 预乘 `pix` + `float32` 深度 `dep`），逐像素重心坐标 → 深度测试 → 透视正确插值 → 光照 → 混合；画家排序与屏幕空间细分整段删除 | `go test ./pkg/gfx3d -run 'Depth\|Occlud' -v` |
+| 2 | **`Stats` 换了口径**：`Objects/Tris/Culled/Clipped/Drawn/Pixels/Occluded/Batches`，`Drawn` = 进光栅器的三角形数（不以"写到像素"为条件），`Batches` 恒为 1（一帧一次上传） | `make headless-check` 的 `checkDiorama`；`docs/SUBSYSTEMS.md` 的字段表 |
+| 3 | **三种混合**：`BlendOpaque`/`BlendAlpha`/`BlendAdd`；后两者**测深度不写深度**，按离眼距离由远及近排；`BlendAdd` 是饱和加法（余烬、灯笼的辉光） | `go test ./pkg/gfx3d -run Blend -v` |
+| 4 | **纹理改成 CPU 位图**：`Texture{W,H,Pix}` + `TextureFromImage`/`LoadTexture`，`AddBillboard` 从 `*ebiten.Image` 改成 `*Texture`（理由：`ReadPixels` 在测试与循环外 panic） | `go test ./pkg/gfx3d -run Texture -v` |
+| 5 | **点光源**：`PointLight{Pos,Color,Radius,Intensity}`，衰减 `(1-d/r)²`，超半径无贡献、背面无贡献、可着色；diorama 把它放进灯笼体内并让它闪 | `checkDiorama` 的 `lights 1`；截图里地面有暖色光池 |
+| 6 | **glTF 2.0**：`.gltf`（data URI / 外部 `.bin` / 外部图片）与 `.glb`（JSON+BIN 分块），accessor（float/ubyte/ushort/uint + `byteStride`），节点 `matrix` 或 `TRS`+四元数烘进顶点，baseColor 线性→sRGB（真传输函数），`alphaMode`→`BlendAlpha`，`KHR_materials_unlit`，`DoubleSided`；**不取**骨骼/动画/相机/灯光，sparse 与非三角形直接报错 | `go test ./pkg/gfx3d -run GLTF -v`（`.gltf`/`.glb` 双容器、Y 翻转与朝向、sRGB 与 alphaMode） |
+| 7 | **坐标转换用旋转不用镜像**：`gltfToEngine = RotX(math.Pi)`（det=+1）。glTF +Y 上、+Z 朝观察者；引擎 +Y 下、yaw 0 的轨道相机在 -Z。旋转同时翻 Y 和 Z，模型正立且面向相机；镜像（det=-1）会让叉积反号、所有正面被背面剔除 | 同一批测试；写错过一次，测试直接报 `dot=-1` |
+| 8 | **资产 = 代码**：`internal/gltfmk` 生成灯笼 `.glb`（2 028 B，24 顶点/12 三角形/16×16 PNG 木格纹理），`make gltf` 复跑；`go test ./internal/gltfmk` **逐字节**比对仓库里的文件，生成器改了没重跑就红 | `go test ./internal/gltfmk -v` |
+| 9 | **demo**：`buildHall` 在 `V3(-2.45,-0.92,1.5)` 放灯笼（scale 1.35）+ 点光（半径 4.6，强度 1.75），`animate` 让强度呼吸；快照新增 `lights`/`gltf`，`SnapshotKeys` 同步 | `{"cmd":"state"}` → `"lights":1,"gltf":1` |
+| 10 | **选型结论：不换 Tetra3D**。理由与重估条件写进 `docs/DEPENDENCIES.md` 第四节 | 该节表格 |
+| 11 | **基线重拍 3 张**：`diorama`/`diorama-ember`/`diorama-menu`。另外 11 张**逐像素未变**——这是"新管线没有顺手改坏 2D"的证据 | `make visreg` → `14 baselines match` |
+
+### 复跑
+
+```bash
+export CGO_ENABLED=0
+make check              # 61 包 / 639 测试函数 / 48 工具 / 14 基线（doccheck 全对）
+make visreg             # 14 张基线一致（3 张 3D 已按新管线重拍）
+make headless-check     # 155 条，含 checkDiorama 的 3D 断言
+go test ./pkg/gfx3d -run XXX -bench . -benchtime 2s -count 2
+#   480x270  1.56–1.61 ms/帧 ；960x540  5.82–6.13 ms/帧
+make gltf               # 重新生成 examples/diorama/assets/lantern.glb
+```
+
+### 这一期被自己的门禁抓到的错（全部是真错）
+
+- **glTF 用镜像做了坐标转换**：`Y*-1` 让行列式为负，几何法线与作者法线 `dot=-1`，四边形整片被剔除。
+  改成 `RotX(π)`。教训不是"注意符号"，是**镜像与旋转在法线上不可互换**。
+- **accessor 与 bufferView 双重偏移**：两处 `byteOffset` 都加了，顶点整体错位。
+- **gltfmk 盒面绕序写反**：法线朝外但绕序逆时针反了，正面看不见。
+- **`Stats.Drawn` 曾以"写到像素"为条件**：被遮挡的三角形不计入，双面立方体少算 2 个。
+  改成"进光栅器就算"——`Drawn` 回答的是"光栅器干了多少活"，不是"屏幕上有多少"。
+- **深度测试断言写反**：先画的近三角形应当 `occluded==0`，我写成 `>0`，测试红得对。
+- **混合里 alpha 被乘两次**：`rf*ta` 之后又乘 `a8`，透明物变成灰雾。统一成"颜色不含 alpha，混合时乘一次"。
+- **`make headless-check` 红了一条，追了两轮才发现是陈旧二进制**：检查脚本跑的是
+  `dist/fox-headless`，我用 `go run ./internal/headlesscheck` 复跑时没重建它，于是修好了还在红。
+  记在这里，因为"修了还是红"最容易被误判成"没修对"。
+- **灯笼的闪烁让"房间静止 20 帧"不成立**：一条正确的断言被新功能打破。没有改断言，改的是语义——
+  闪烁和余烬共用同一个"房间是活的"开关（关掉余烬，灯也定住）。
+
+### 已知边界
+
+- **没有阴影、没有法线贴图**（D-282/D-283）。点光只有"照亮"，没有"挡住"。
+- **glTF 只取 bind pose**：骨骼、动画、相机、灯光都不读（D-283）。角色模型能进来，但不会动。
+- **成本随像素线性**：480×270 1.57 ms，960×540 5.98 ms。1920×1080 未测，按像素推算 ≈24 ms/帧，
+  因此"全屏 3D 游戏"不是一个可选方向，"3D 嵌在 UI 里"才是。
+- **不换 Tetra3D**（D-284）：重估条件是"真要做骨骼角色"或"自研超过 8 ms/帧"。

@@ -2,25 +2,9 @@ package gfx3d
 
 import (
 	"image"
-	"image/color"
 	"sort"
-	"sync"
 
 	"github.com/hajimehoshi/ebiten/v2"
-)
-
-// Renderer tuning.
-//
-// splitPixels is in logical pixels: a textured triangle bigger than this is cut
-// until its pieces are smaller, because Ebiten interpolates texture coordinates
-// affinely across a triangle and one big quad visibly bends a checkerboard under
-// perspective. splittable is the texture-coordinate spread below which a face is
-// treated as flat and left alone.
-const (
-	splitPixels   = 36.0
-	maxSplit      = 4
-	splittable    = 0.02
-	maxBatchVerts = 6000
 )
 
 // Stats is what the last frame cost: the numbers the HUD prints, the benchmark
@@ -32,48 +16,15 @@ type Stats struct {
 	Culled int
 	// Clipped counts triangles that touched the near plane and were cut.
 	Clipped int
-	// Subdivided counts the extra triangles the perspective fix produced.
-	Subdivided int
-	// Drawn counts triangles handed to the GPU, Batches the draw calls they took.
-	Drawn, Batches int
-}
-
-// screenVert is one projected vertex, ready for ebiten.Vertex.
-type screenVert struct {
-	x, y       float64
-	u, v       float64
-	r, g, b, a float64
-}
-
-// tri is one triangle after culling, clipping, projection, shading and
-// subdivision — everything but the batch it lands in.
-type tri struct {
-	tex   *ebiten.Image
-	depth float64
-	v     [3]screenVert
-}
-
-// viewVert is a vertex in view space, before projection: what clipping needs.
-type viewVert struct {
-	p  Vec3
-	uv Vec2
-}
-
-var (
-	whiteOnce sync.Once
-	whiteTex  *ebiten.Image
-)
-
-// White returns the 1x1 texture an untextured material samples.
-//
-// Solid colour is then just a white texture multiplied by the vertex colour,
-// which is why there is one draw path instead of two.
-func White() *ebiten.Image {
-	whiteOnce.Do(func() {
-		whiteTex = ebiten.NewImage(1, 1)
-		whiteTex.Fill(color.White)
-	})
-	return whiteTex
+	// Drawn counts triangles that reached the rasteriser.
+	Drawn int
+	// Pixels is how many pixels the frame wrote, Occluded how many were covered
+	// by something nearer. Their ratio is the only honest measure of overdraw,
+	// and the reason a depth buffer is worth its cost.
+	Pixels, Occluded int
+	// Batches is how many times the frame buffer was handed to the GPU: one per
+	// Draw that produced pixels.
+	Batches int
 }
 
 // Draw renders the world into one rectangle of dst.
@@ -87,306 +38,57 @@ func (w *World) Draw(dst *ebiten.Image, r image.Rectangle, cam Camera) Stats {
 	if dst == nil || r.Empty() {
 		return st
 	}
-	sub, ok := dst.SubImage(r).(*ebiten.Image)
-	if !ok {
-		return st
-	}
 
 	width, height := float64(r.Dx()), float64(r.Dy())
-	p := &pass{
-		proj:   cam.Proj(width / height),
-		ox:     float64(r.Min.X),
-		oy:     float64(r.Min.Y),
-		width:  width,
-		height: height,
-		st:     &st,
-	}
-
-	view := cam.View()
-	eye := cam.Pos
-	light := w.lightDir()
-	ambient := w.ambient()
-	right, up, fwd := cam.Basis()
-	near := cam.near()
-
-	tris := w.tris[:0]
-	for _, o := range w.Objects {
-		if o == nil || o.Hidden || (o.Mesh == nil && !o.Billboard) {
-			continue
-		}
-		st.Objects++
-		tex := o.Mat.Texture
-		p.textured = tex != nil
-		if tex == nil {
-			tex = White()
-		}
-		tint := o.Mat.tintColor()
-
-		if o.Billboard {
-			st.Tris += 2
-			// A billboard is a quad built in the camera's own basis, so it faces
-			// the eye without rotating the mesh: two vectors and a centre.
-			wx, wy := o.Scale.X, o.Scale.Y
-			if wx == 0 {
-				wx = 1
-			}
-			if wy == 0 {
-				wy = 1
-			}
-			c := o.Pos
-			corners := [4]Vec3{
-				c.Sub(right.Scale(wx / 2)).Add(up.Scale(wy / 2)),
-				c.Add(right.Scale(wx / 2)).Add(up.Scale(wy / 2)),
-				c.Add(right.Scale(wx / 2)).Sub(up.Scale(wy / 2)),
-				c.Sub(right.Scale(wx / 2)).Sub(up.Scale(wy / 2)),
-			}
-			// Lighting uses the camera's forward axis, so a card that faces the
-			// player is lit like a card and does not go black when the world
-			// light comes from behind it.
-			shade := 1.0
-			if !o.Mat.Unlit {
-				shade = ambient + (1-ambient)*absf(fwd.Dot(light))
-			}
-			col := scaleColor(tint, shade)
-			quads := [4]viewVert{}
-			uvs := [4]Vec2{V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)}
-			for i, c := range corners {
-				q := view.MulPoint(c)
-				quads[i] = viewVert{p: V3(q.X, q.Y, q.Z), uv: uvs[i]}
-			}
-			p.emit(quads[0], quads[1], quads[2], tex, col, &tris, 0)
-			p.emit(quads[0], quads[2], quads[3], tex, col, &tris, 0)
-			continue
-		}
-
-		model := o.Model()
-		mv := Mul(view, model)
-		nTris := o.Mesh.TriCount()
-		st.Tris += nTris
-		for t := 0; t < nTris; t++ {
-			i0 := int(o.Mesh.Indices[t*3])
-			i1 := int(o.Mesh.Indices[t*3+1])
-			i2 := int(o.Mesh.Indices[t*3+2])
-			if i0 >= len(o.Mesh.Positions) || i1 >= len(o.Mesh.Positions) || i2 >= len(o.Mesh.Positions) {
-				continue
-			}
-			l0, l1, l2 := o.Mesh.Positions[i0], o.Mesh.Positions[i1], o.Mesh.Positions[i2]
-
-			// World-space normal, for the light and the facing test.
-			nWorld := model.MulDir(l1.Sub(l0).Cross(l2.Sub(l0)).Normalize()).Normalize()
-			if nWorld.IsZero() {
-				continue
-			}
-			centre := l0.Add(l1).Add(l2).Scale(1.0 / 3.0)
-			centreWorld := model.MulPoint(centre)
-			toEye := V3(centreWorld.X-eye.X, centreWorld.Y-eye.Y, centreWorld.Z-eye.Z)
-			if nWorld.Dot(toEye) >= 0 {
-				if !o.Mat.DoubleSided {
-					st.Culled++
-					continue
-				}
-				// The back of a two-sided surface is lit as if it faced the eye:
-				// otherwise the inside of an open crate goes black.
-				nWorld = nWorld.Scale(-1)
-			}
-
-			shade := 1.0
-			if !o.Mat.Unlit {
-				d := nWorld.Dot(light)
-				if d < 0 {
-					d = 0
-				}
-				shade = ambient + (1-ambient)*d
-			}
-			col := scaleColor(tint, shade)
-
-			// View space, where clipping is a plane at z = -near.
-			in := [3]viewVert{}
-			pts := [3]Vec3{l0, l1, l2}
-			uvs := [3]Vec2{o.Mesh.uvAt(i0), o.Mesh.uvAt(i1), o.Mesh.uvAt(i2)}
-			for k := 0; k < 3; k++ {
-				q := mv.MulPoint(pts[k])
-				in[k] = viewVert{p: V3(q.X, q.Y, q.Z), uv: uvs[k]}
-			}
-
-			// Clip against the near plane. A triangle straddling it becomes a
-			// quad, which the fan below turns back into two triangles.
-			kept := clipNear(&in, near)
-			if len(kept) < 3 {
-				continue
-			}
-			if len(kept) > 3 {
-				st.Clipped++
-			}
-			for k := 1; k+1 < len(kept); k++ {
-				p.emit(kept[0], kept[k], kept[k+1], tex, col, &tris, 0)
-			}
-		}
-	}
-
-	if len(tris) == 0 {
-		w.tris = tris[:0]
+	w.frame.resize(r.Dx(), r.Dy())
+	if w.frame.w != r.Dx() || w.frame.h != r.Dy() {
 		return st
 	}
+	f := &w.frame
+	f.begin()
 
-	// Painter's algorithm: far triangles first. Stable, so two triangles at the
-	// same depth keep the order the world listed them in and a frame stays
-	// reproducible.
-	sort.SliceStable(tris, func(i, j int) bool { return tris[i].depth > tris[j].depth })
+	proj := cam.Proj(width / height)
+	view := cam.View()
+	eye := cam.Pos
+	right, up, fwd := cam.Basis()
+	near := cam.near()
+	sh := &shader{ambient: w.ambient(), dir: w.lightDir(), lights: w.Lights}
 
-	verts := w.verts[:0]
-	idx := w.idx[:0]
-	cur := tris[0].tex
-
-	flush := func() {
-		if len(idx) == 0 {
-			return
-		}
-		op := &ebiten.DrawTrianglesOptions{Filter: ebiten.FilterNearest}
-		if cur != White() {
-			op.Address = ebiten.AddressRepeat
-		}
-		sub.DrawTriangles(verts, idx, cur, op)
-		st.Batches++
-		verts = verts[:0]
-		idx = idx[:0]
+	// Two passes: opaque first, then blended surfaces from far to near. A glow has
+	// to see the scene it sits on, and two glows have to see each other in the
+	// right order. Mixing them in one pass is what makes additive sprites look
+	// like they punched a hole in a crate.
+	e := drawEnv{
+		f: f, proj: proj, view: view,
+		width: width, height: height,
+		sh: sh, right: right, up: up, fwd: fwd, eye: eye, near: near,
 	}
+	w.drawPass(&st, false, e)
+	w.drawPass(&st, true, e)
 
-	for _, t := range tris {
-		if t.tex != cur || len(verts)+3 > maxBatchVerts {
-			flush()
-			cur = t.tex
-		}
-		bounds := t.tex.Bounds()
-		base := uint16(len(verts))
-		for _, v := range t.v {
-			verts = append(verts, ebiten.Vertex{
-				DstX:   float32(v.x),
-				DstY:   float32(v.y),
-				SrcX:   float32(bounds.Min.X) + float32(v.u)*float32(bounds.Dx()),
-				SrcY:   float32(bounds.Min.Y) + float32(v.v)*float32(bounds.Dy()),
-				ColorR: float32(v.r),
-				ColorG: float32(v.g),
-				ColorB: float32(v.b),
-				ColorA: float32(v.a),
-			})
-		}
-		idx = append(idx, base, base+1, base+2)
-		st.Drawn++
+	if st.Pixels == 0 {
+		return st
 	}
-	flush()
-
-	// Keep the capacity, drop the contents: a steady frame allocates nothing.
-	w.tris = tris[:0]
-	w.verts = verts[:0]
-	w.idx = idx[:0]
+	if f.img == nil {
+		f.img = ebiten.NewImage(f.w, f.h)
+	}
+	f.img.WritePixels(f.pix)
+	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
+	op.GeoM.Translate(float64(r.Min.X), float64(r.Min.Y))
+	dst.DrawImage(f.img, op)
+	st.Batches++
 	return st
 }
 
-// pass carries the viewport of one Draw call, so the recursive helpers do not
-// have to thread eight numbers through every call.
-type pass struct {
-	proj     Mat4
-	ox, oy   float64
-	width    float64
-	height   float64
-	textured bool
-	st       *Stats
-}
-
-// emit projects one triangle and, when its texture would smear, cuts it in two
-// and tries again.
-//
-// The cut happens in view space, so texture coordinates interpolate exactly, but
-// the decision is made in screen space, so a triangle far away is left alone
-// however large it is in the world. Flat-coloured triangles are never cut: there
-// is nothing to distort.
-func (p *pass) emit(a, b, c viewVert, tex *ebiten.Image, col color.RGBA, out *[]tri, depth int) {
-	pa, oka := p.project(a)
-	pb, okb := p.project(b)
-	pc, okc := p.project(c)
-	if !oka || !okb || !okc {
-		return
-	}
-
-	if depth < maxSplit && p.textured && uvSpread(a.uv, b.uv, c.uv) > splittable {
-		eab := dist2(pa, pb)
-		ebc := dist2(pb, pc)
-		eca := dist2(pc, pa)
-		longest := eab
-		if ebc > longest {
-			longest = ebc
-		}
-		if eca > longest {
-			longest = eca
-		}
-		if longest > splitPixels*splitPixels {
-			p.st.Subdivided++
-			// Cut the longest edge first: halving the longest side converges on
-			// evenly sized pieces fastest.
-			if longest == eab {
-				m := midView(a, b)
-				p.emit(a, m, c, tex, col, out, depth+1)
-				p.emit(m, b, c, tex, col, out, depth+1)
-				return
-			}
-			if longest == ebc {
-				m := midView(b, c)
-				p.emit(a, b, m, tex, col, out, depth+1)
-				p.emit(a, m, c, tex, col, out, depth+1)
-				return
-			}
-			m := midView(c, a)
-			p.emit(a, b, m, tex, col, out, depth+1)
-			p.emit(b, c, m, tex, col, out, depth+1)
-			return
-		}
-	}
-
-	*out = append(*out, tri{
-		tex:   tex,
-		depth: (pa.depth + pb.depth + pc.depth) / 3,
-		v:     [3]screenVert{pa.vert(col), pb.vert(col), pc.vert(col)},
-	})
-}
-
-// projected is one vertex on the canvas plus its depth.
-type projected struct {
-	x, y  float64
-	depth float64
-	// u, v carry the texture coordinates through the projection. Dropping them
-	// here is not a detail: every textured triangle would sample one texel, which
-	// looks like a flat colour until the texel happens to be transparent.
-	u, v float64
-}
-
-// vert fills in the colour, which is per triangle and already shaded.
-func (p projected) vert(col color.RGBA) screenVert {
-	return screenVert{
-		x: p.x, y: p.y,
-		u: p.u, v: p.v,
-		r: float64(col.R) / 255,
-		g: float64(col.G) / 255,
-		b: float64(col.B) / 255,
-		a: float64(col.A) / 255,
-	}
-}
-
-// project maps a view-space point onto the canvas.
-func (p *pass) project(v viewVert) (projected, bool) {
-	c := p.proj.MulPoint(v.p)
-	if c.W <= 1e-9 {
-		return projected{}, false
-	}
-	inv := 1 / c.W
-	// NDC has y up, the canvas has y down: the flip is here, once.
-	return projected{
-		x:     p.ox + (c.X*inv*0.5+0.5)*p.width,
-		y:     p.oy + (0.5-c.Y*inv*0.5)*p.height,
-		depth: -v.p.Z,
-		u:     v.uv.X,
-		v:     v.uv.Y,
-	}, true
+// viewVert is a vertex in view space, before projection: what clipping needs and
+// what the pixel stage inherits.
+type viewVert struct {
+	p  Vec3
+	uv Vec2
+	// n is the world-space normal and wp the world-space position: the light is
+	// evaluated per pixel, so both have to survive the projection.
+	n  Vec3
+	wp Vec3
 }
 
 // clipNear cuts a triangle against the plane z = -near and returns the polygon
@@ -402,54 +104,207 @@ func clipNear(in *[3]viewVert, near float64) []viewVert {
 			out = append(out, a)
 		}
 		if ain != bin {
-			// The edge crosses the plane: interpolate both attributes, which for
+			// The edge crosses the plane: interpolate every attribute, which for
 			// a straight edge in view space is exact.
 			dz := b.p.Z - a.p.Z
 			if dz == 0 {
 				continue
 			}
 			t := (-near - a.p.Z) / dz
-			out = append(out, viewVert{p: a.p.Lerp(b.p, t), uv: Vec2Lerp(a.uv, b.uv, t)})
+			out = append(out, viewVert{
+				p:  a.p.Lerp(b.p, t),
+				uv: Vec2Lerp(a.uv, b.uv, t),
+				n:  a.n.Add(b.n.Sub(a.n).Scale(t)).Normalize(),
+				wp: a.wp.Lerp(b.wp, t),
+			})
 		}
 	}
 	return out
 }
 
-// midView returns the halfway vertex of an edge.
-func midView(a, b viewVert) viewVert {
-	return viewVert{p: a.p.Lerp(b.p, 0.5), uv: Vec2Lerp(a.uv, b.uv, 0.5)}
+// drawEnv is the state one Draw call resolves once and every object shares.
+type drawEnv struct {
+	f              *frame
+	proj, view     Mat4
+	width, height  float64
+	sh             *shader
+	right, up, fwd Vec3
+	eye            Vec3
+	near           float64
 }
 
-// dist2 is the squared screen distance between two projected points.
-func dist2(a, b projected) float64 {
-	dx := a.x - b.x
-	dy := a.y - b.y
-	return dx*dx + dy*dy
+// drawPass draws either the opaque objects (in list order) or the blended ones
+// (sorted far to near, because a transparent surface has to be composited over
+// what it covers).
+func (w *World) drawPass(st *Stats, blended bool, e drawEnv) {
+	w.blendBuf = w.blendBuf[:0]
+	for _, o := range w.Objects {
+		if o == nil || o.Hidden || (o.Mesh == nil && !o.Billboard) {
+			continue
+		}
+		if (o.Mat.Blend != BlendOpaque) != blended {
+			continue
+		}
+		if blended {
+			w.blendBuf = append(w.blendBuf, o)
+			continue
+		}
+		st.Objects++
+		e.draw(o, st)
+	}
+	if !blended {
+		return
+	}
+	sort.SliceStable(w.blendBuf, func(i, j int) bool {
+		return e.dist(w.blendBuf[i]) > e.dist(w.blendBuf[j])
+	})
+	for _, o := range w.blendBuf {
+		st.Objects++
+		e.draw(o, st)
+	}
 }
 
-// uvSpread is how much texture the triangle covers, roughly: the larger of the
-// two coordinate ranges. A flat-coloured triangle has zero spread and is never
-// subdivided.
-func uvSpread(a, b, c Vec2) float64 {
-	du := maxf(maxf(a.X, b.X), c.X) - minf(minf(a.X, b.X), c.X)
-	dv := maxf(maxf(a.Y, b.Y), c.Y) - minf(minf(a.Y, b.Y), c.Y)
-	return maxf(du, dv)
+// dist is how far a prop is from the eye, which is the only ordering a blended
+// surface needs.
+func (e *drawEnv) dist(o *Object) float64 {
+	d := o.Pos.Sub(e.eye)
+	return d.X*d.X + d.Y*d.Y + d.Z*d.Z
 }
 
-// scaleColor multiplies a colour's channels by s, keeping alpha.
-func scaleColor(c color.RGBA, s float64) color.RGBA {
-	if s < 0 {
-		s = 0
+// draw rasterises one object.
+func (e *drawEnv) draw(o *Object, st *Stats) {
+	tex := o.Mat.Texture
+	if tex == nil {
+		tex = White()
 	}
-	if s > 1 {
-		s = 1
+	tint := o.Mat.tintColor()
+
+	if o.Billboard {
+		st.Tris += 2
+		wx, wy := o.Scale.X, o.Scale.Y
+		if wx == 0 {
+			wx = 1
+		}
+		if wy == 0 {
+			wy = 1
+		}
+		c := o.Pos
+		corners := [4]Vec3{
+			c.Sub(e.right.Scale(wx / 2)).Add(e.up.Scale(wy / 2)),
+			c.Add(e.right.Scale(wx / 2)).Add(e.up.Scale(wy / 2)),
+			c.Add(e.right.Scale(wx / 2)).Sub(e.up.Scale(wy / 2)),
+			c.Sub(e.right.Scale(wx / 2)).Sub(e.up.Scale(wy / 2)),
+		}
+		// A card faces the eye, so its normal is the eye's own axis reversed:
+		// lit like a card, and never black because the world light comes from
+		// behind it.
+		n := e.fwd.Scale(-1)
+		uvs := [4]Vec2{V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)}
+		quads := [4]viewVert{}
+		for i, c := range corners {
+			q := e.view.MulPoint(c)
+			quads[i] = viewVert{p: V3(q.X, q.Y, q.Z), uv: uvs[i], n: n, wp: c}
+		}
+		for _, pair := range [][3]int{{0, 1, 2}, {0, 2, 3}} {
+			a, b, c := quads[pair[0]], quads[pair[1]], quads[pair[2]]
+			wrote, occ := e.f.raster(
+				project(a, e.proj, e.width, e.height),
+				project(b, e.proj, e.width, e.height),
+				project(c, e.proj, e.width, e.height),
+				tex, tint, e.sh, o.Mat.Unlit, o.Mat.Blend)
+			st.Occluded += occ
+			st.Drawn++
+			st.Pixels += wrote
+		}
+		return
 	}
-	return color.RGBA{
-		R: uint8(float64(c.R) * s),
-		G: uint8(float64(c.G) * s),
-		B: uint8(float64(c.B) * s),
-		A: c.A,
+
+	model := o.Model()
+	mv := Mul(e.view, model)
+	nTris := o.Mesh.TriCount()
+	st.Tris += nTris
+	for t := 0; t < nTris; t++ {
+		i0 := int(o.Mesh.Indices[t*3])
+		i1 := int(o.Mesh.Indices[t*3+1])
+		i2 := int(o.Mesh.Indices[t*3+2])
+		if i0 >= len(o.Mesh.Positions) || i1 >= len(o.Mesh.Positions) || i2 >= len(o.Mesh.Positions) {
+			continue
+		}
+		l0, l1, l2 := o.Mesh.Positions[i0], o.Mesh.Positions[i1], o.Mesh.Positions[i2]
+
+		// World-space normal, for the light and the facing test. Authored
+		// normals win when the mesh has them: a glTF character is smooth and
+		// must not turn into facets because the loader was cheaper.
+		face := model.MulDir(l1.Sub(l0).Cross(l2.Sub(l0)).Normalize()).Normalize()
+		if face.IsZero() {
+			continue
+		}
+		smooth := len(o.Mesh.Normals) > maxi(i0, maxi(i1, i2))
+		nWorld := face
+		ns := [3]Vec3{face, face, face}
+		if smooth {
+			ns[0] = model.MulDir(o.Mesh.Normals[i0]).Normalize()
+			ns[1] = model.MulDir(o.Mesh.Normals[i1]).Normalize()
+			ns[2] = model.MulDir(o.Mesh.Normals[i2]).Normalize()
+			nWorld = ns[0].Add(ns[1]).Add(ns[2]).Normalize()
+			if nWorld.IsZero() {
+				nWorld = face
+			}
+		}
+		centre := l0.Add(l1).Add(l2).Scale(1.0 / 3.0)
+		centreWorld := model.MulPoint(centre)
+		toEye := V3(centreWorld.X-e.eye.X, centreWorld.Y-e.eye.Y, centreWorld.Z-e.eye.Z)
+		// Culling is decided by the winding, not by the authored normal: a
+		// mesh whose normals all point inwards is still a closed surface.
+		if face.Dot(toEye) >= 0 {
+			if !o.Mat.DoubleSided {
+				st.Culled++
+				continue
+			}
+			// The back of a two-sided surface is lit as if it faced the eye:
+			// otherwise the inside of an open crate goes black.
+			nWorld = nWorld.Scale(-1)
+			for k := range ns {
+				ns[k] = ns[k].Scale(-1)
+			}
+		}
+
+		// View space, where clipping is a plane at z = -near.
+		in := [3]viewVert{}
+		pts := [3]Vec3{l0, l1, l2}
+		uvs := [3]Vec2{o.Mesh.uvAt(i0), o.Mesh.uvAt(i1), o.Mesh.uvAt(i2)}
+		for k := 0; k < 3; k++ {
+			q := mv.MulPoint(pts[k])
+			wp := model.MulPoint(pts[k])
+			in[k] = viewVert{p: V3(q.X, q.Y, q.Z), uv: uvs[k], n: ns[k], wp: V3(wp.X, wp.Y, wp.Z)}
+		}
+
+		// Clip against the near plane. A triangle straddling it becomes a
+		// quad, which the fan below turns back into two triangles.
+		kept := clipNear(&in, e.near)
+		if len(kept) < 3 {
+			continue
+		}
+		if len(kept) > 3 {
+			st.Clipped++
+		}
+		for k := 1; k+1 < len(kept); k++ {
+			a := project(kept[0], e.proj, e.width, e.height)
+			b := project(kept[k], e.proj, e.width, e.height)
+			c := project(kept[k+1], e.proj, e.width, e.height)
+			wrote, occ := e.f.raster(a, b, c, tex, tint, e.sh, o.Mat.Unlit, o.Mat.Blend)
+			st.Occluded += occ
+			st.Drawn++
+			st.Pixels += wrote
+		}
 	}
+}
+
+func maxi(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 func maxf(a, b float64) float64 {
@@ -464,11 +319,4 @@ func minf(a, b float64) float64 {
 		return a
 	}
 	return b
-}
-
-func absf(v float64) float64 {
-	if v < 0 {
-		return -v
-	}
-	return v
 }

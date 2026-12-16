@@ -1,10 +1,6 @@
 package gfx3d
 
-import (
-	"image/color"
-
-	"github.com/hajimehoshi/ebiten/v2"
-)
+import "image/color"
 
 // DefaultAmbient is the floor of the shading ramp: the darkest a face facing
 // away from the light can get. Pure black would flatten a cube's silhouette
@@ -22,14 +18,38 @@ type Material struct {
 	// wrapping would sample the neighbour.
 	//
 	// Nil means solid colour, drawn from a 1x1 white texture.
-	Texture *ebiten.Image
+	Texture *Texture
 	// Color tints the texture. Zero means white.
 	Color color.RGBA
 	// Unlit skips the light entirely, for a UI icon that must keep its colours.
 	Unlit bool
 	// DoubleSided draws and lights both faces, for an open box or a leaf.
 	DoubleSided bool
+	// Blend says how the result meets what is already in the frame buffer. The
+	// default is opaque: a cut-out at alpha 0.5, which is what a leaf and a crate
+	// decal want and what keeps the depth buffer honest.
+	Blend Blend
 }
+
+// Blend is how a surface meets the pixels already in the frame.
+//
+// This is a per material switch rather than a per pixel guess: a glow is a glow
+// because the artist said so, not because the texture happened to fade out.
+type Blend uint8
+
+const (
+	// BlendOpaque writes colour and depth, and cuts alpha below 0.5. A cut-out.
+	BlendOpaque Blend = iota
+	// BlendAlpha is source-over: the glow fades into the scene. Depth is tested
+	// but not written, so a soft card never hides what is behind it.
+	BlendAlpha
+	// BlendAdd adds light: an ember, a lantern, a muzzle flash. Depth is tested
+	// but not written.
+	BlendAdd
+)
+
+// writesDepth reports whether this blend owns the depth buffer.
+func (b Blend) writesDepth() bool { return b == BlendOpaque }
 
 // tintColor resolves the tint with its default.
 func (m Material) tintColor() color.RGBA {
@@ -84,10 +104,15 @@ type World struct {
 	Light Vec3
 	// Ambient is the floor of the shading ramp, 0..1. Zero means DefaultAmbient.
 	Ambient float64
+	// Lights are point lights with a reach. They are added, not replaced: the key
+	// light above always exists, and a lamp is what a room adds to it.
+	Lights []PointLight
 
-	tris  []tri
-	verts []ebiten.Vertex
-	idx   []uint16
+	// frame is the depth-buffered target of one Draw, reused every frame.
+	frame frame
+	// blendBuf is the sorted list of blended objects for the second pass: reused
+	// between frames so a steady frame allocates nothing.
+	blendBuf []*Object
 }
 
 // New returns a world with the default light.
@@ -153,7 +178,7 @@ func (w *World) Clear() { w.Objects = w.Objects[:0] }
 func (w *World) Count() int { return len(w.Objects) }
 
 // AddBillboard adds a camera-facing quad: an ember, a tree, a name tag.
-func (w *World) AddBillboard(name string, tex *ebiten.Image, pos Vec3, size Vec2, mat Material) *Object {
+func (w *World) AddBillboard(name string, tex *Texture, pos Vec3, size Vec2, mat Material) *Object {
 	mat.Texture = tex
 	mat.DoubleSided = true
 	return w.Add(&Object{

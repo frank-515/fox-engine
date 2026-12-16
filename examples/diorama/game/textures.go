@@ -10,13 +10,13 @@ import (
 	"image"
 	"image/color"
 
-	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/frank-515/fox-engine/pkg/gfx3d"
 )
 
 // groundTexture is a 32x32 stone tile: a dark base, a lighter grid line on two
 // edges and a few fixed speckles. Repeating it 15 times across the floor gives
 // the eye something to read depth by.
-func groundTexture() *ebiten.Image {
+func groundTexture() *gfx3d.Texture {
 	const size = 32
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	base := color.NRGBA{R: 46, G: 42, B: 56, A: 255}
@@ -37,12 +37,12 @@ func groundTexture() *ebiten.Image {
 	for _, p := range [][2]int{{7, 11}, {8, 11}, {21, 5}, {22, 6}, {13, 24}, {14, 24}, {27, 29}} {
 		img.SetNRGBA(p[0], p[1], speck)
 	}
-	return ebiten.NewImageFromImage(img)
+	return gfx3d.TextureFromImage(img)
 }
 
 // crateTexture is a 32x32 wooden side: planks with a seam, a diagonal brace and
 // a dark border, so the box reads as a box even when the light is flat.
-func crateTexture() *ebiten.Image {
+func crateTexture() *gfx3d.Texture {
 	const size = 32
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	plank := color.NRGBA{R: 150, G: 106, B: 62, A: 255}
@@ -71,12 +71,12 @@ func crateTexture() *ebiten.Image {
 			img.SetNRGBA(x, y, c)
 		}
 	}
-	return ebiten.NewImageFromImage(img)
+	return gfx3d.TextureFromImage(img)
 }
 
 // emberTexture is a 12x12 glow: a hot core fading to nothing, with the alpha
 // carrying the shape so the billboard blends into the room.
-func emberTexture() *ebiten.Image {
+func emberTexture() *gfx3d.Texture {
 	const size = 12
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	centre := float64(size-1) / 2
@@ -98,5 +98,5 @@ func emberTexture() *ebiten.Image {
 			img.SetNRGBA(x, y, color.NRGBA{R: r, G: g, B: b, A: a})
 		}
 	}
-	return ebiten.NewImageFromImage(img)
+	return gfx3d.TextureFromImage(img)
 }

@@ -4,6 +4,41 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第二十二期：**3D 可用化**。四项一次做完：z-buffer 替换画家算法、glTF 2.0 加载、点光源与三种混合、
+后端选型结论（不换 Tetra3D，附实测）。资产走"代码即资产"（`make gltf` + 字节比对测试），
+点光的呼吸跟随"房间是活的"开关。3 张 3D 基线按新管线重拍，其余 11 张逐像素不变。
+
+### Added
+- `pkg/gfx3d/raster.go`：**CPU 光栅器 + z-buffer**。`frame` 管 RGBA 预乘帧缓冲与 `float32` 深度；
+  逐像素重心坐标 → 深度测试 → 透视正确属性插值 → 逐像素光照 → 三种混合；`occluded`/`wrote` 回传给统计。
+- `pkg/gfx3d/texture.go`：`Texture{W,H,Pix}`（straight RGBA）、`TextureFromImage`/`LoadTexture`/`Set`/`Fill`、
+  `at(u,v)` 重复寻址。`Material.Texture` 与 `AddBillboard` 从 `*ebiten.Image` 改为 `*Texture`（D-280）。
+- `pkg/gfx3d/gltf.go`：`LoadGLTF`（`.gltf` 与 `.glb`）——JSON/BIN 分块、data URI 与外部 `.bin`/图片、
+  accessor（float/ubyte/ushort/uint、`byteStride`）、节点层级 `TRS`/`matrix` 烘进顶点、`RotX(π)` 换到 +Y 向下、
+  baseColor 线性→sRGB、`alphaMode`、`KHR_materials_unlit`、`DoubleSided`；`Asset.AddTo(world, prefix)`。
+- `gfx3d.PointLight{Pos,Color,Radius,Intensity}` + `World.Lights`，`(1-d/r)²` 平滑衰减，背面无贡献。
+- `gfx3d.Blend`（`BlendOpaque`/`BlendAlpha`/`BlendAdd`）；`Draw` 分两趟：不透明 → 混合由远及近。
+- `internal/gltfmk`：把 `examples/diorama/assets/lantern.glb`（2 028 B，含 16×16 PNG 纹理）从代码生成，可复跑。
+- 示例 `diorama`：glTF 灯笼立在左侧，灯体内一个点光源（带闪烁）；快照新增 `lights`/`gltf` 两个字段。
+- 测试：深度缓冲、透视正确插值、点光射程与背面、加法/透明混合、glTF（`.gltf`/`.glb`/sRGB/alphaMode）、
+  `BenchmarkDraw480x270`、`BenchmarkDraw960x540`（分辨率翻倍的代价），以及 `internal/gltfmk` 的
+  "仓库里的 `.glb` 与生成器逐字节相同"。
+- `make gltf`：重新生成 `examples/diorama/assets/lantern.glb`。
+
+### Changed
+- `Draw` 不再排序三角形、不再细分：删除 `Subdivided`，`Stats` 改为 `Objects/Tris/Culled/Clipped/Drawn/Pixels/Occluded/Batches`，
+  `Drawn` 语义＝进入光栅器的三角形数。3D 一帧只上传一次（`Batches` 恒为 1），未覆盖像素保持全透明，所以能嵌进 UI 面板。
+- `examples/diorama` 三张基线重拍（`diorama`/`diorama-ember`/`diorama-menu`）；其余 11 张与旧基线**逐像素一致**。
+
+### Fixed
+- 大三角形互穿闪烁（画家算法的固有限制）与 billboard 只能靠细分躲遮挡：现在逐像素判深度。
+- 余烬发光改为加法混合（以前走不透明路径，辉光被裁成方块）。
+- 灯笼的闪烁改为跟随 `embers` 开关：关掉活物，房间真的静止（否则"20 帧逐字节相同"这条无头断言不成立）。
+- `go run ./internal/headlesscheck` 之前会跑陈旧的 `dist/fox-headless`，改完代码复跑仍是旧二进制；
+  文档里记下这条陷阱（`make headless-check` 会先 `headless-build`）。
+
+### 第二十一期：AI 操作器（同上一次提交）
+
 第二十一期：**AI 操作器**（不做可视化编辑器）。F3 浮层接进平台关、内容文档按路径读写、活状态可读可写可撤销、
 崩溃包两侧都写；另加两道文档门禁（工具表、命令表逐条对账）。说明见 `docs/OPERATOR.md`。
 

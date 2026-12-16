@@ -41,7 +41,10 @@ const (
 
 // crateOBJ is the prop loaded from disk, to prove the loader rather than only the
 // primitives. The path is relative to the repository root, like fontPath.
-const crateOBJ = "examples/diorama/assets/crate.obj"
+const (
+	crateOBJ   = "examples/diorama/assets/crate.obj"
+	lanternGLB = "examples/diorama/assets/lantern.glb"
+)
 
 // Options configure the world.
 type Options struct {
@@ -108,9 +111,11 @@ type World struct {
 	iconCard *gfx3d.World
 	preview  *gfx3d.World
 
-	texGround, texCrate, texEmber *ebiten.Image
+	texGround, texCrate, texEmber *gfx3d.Texture
 	foxMeshes                     [3]*gfx3d.Mesh
 	crateMesh                     *gfx3d.Mesh
+	// lantern is the glTF prop: an imported model, not a primitive built here.
+	lantern *gfx3d.Asset
 
 	frames int
 	mode   mode
@@ -202,6 +207,10 @@ func NewWorld(opts Options) (*World, error) {
 		w.mode = modeStage
 	}
 
+	if w.lantern, err = gfx3d.LoadGLTF(lanternGLB); err != nil {
+		return nil, fmt.Errorf("diorama: lantern: %w", err)
+	}
+
 	w.texGround = groundTexture()
 	w.texCrate = crateTexture()
 	w.texEmber = emberTexture()
@@ -284,6 +293,25 @@ func (w *World) buildHall() {
 		Scale: gfx3d.V3(1.6, 1.6, 1.6),
 	})
 
+	// The lantern: a glTF model, hung off the floor on the left, with a real point
+	// light inside it. This is the whole 3D story in one prop — an imported mesh
+	// with a texture, a hierarchy flattened at load, and a lamp that falls off
+	// with distance instead of a global brightness knob.
+	lanternPos := gfx3d.V3(-2.45, -0.92, 1.5)
+	for _, o := range w.lantern.AddTo(hall, "lantern") {
+		o.Pos = lanternPos
+		o.Scale = gfx3d.V3(1.35, 1.35, 1.35)
+	}
+	hall.Lights = append(hall.Lights, gfx3d.PointLight{
+		Pos:   lanternPos,
+		Color: color.RGBA{R: 255, G: 186, B: 120, A: 255},
+		// A short reach keeps the falloff readable: the floor under the lantern is
+		// warm, the far corner is not, and that gradient is what a point light buys
+		// over a second global brightness knob.
+		Radius:    4.6,
+		Intensity: 1.75,
+	})
+
 	// Embers: billboards, unlit, so they glow regardless of the key light.
 	for i := 0; i < 3; i++ {
 		angle := float64(i) * 2 * math.Pi / 3
@@ -292,7 +320,9 @@ func (w *World) buildHall() {
 			w.texEmber,
 			gfx3d.V3(math.Cos(angle)*2.9, -3.0, math.Sin(angle)*2.9),
 			gfx3d.V2(0.8, 0.8),
-			gfx3d.Material{Unlit: true},
+			// Additive: an ember is light, not paint. It still depth-tests, so an
+			// ember behind the statue is hidden by it.
+			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd},
 		)
 	}
 
@@ -344,7 +374,7 @@ func (w *World) refreshPreview() {
 		})
 	case 2:
 		p.AddBillboard("preview.ember", w.texEmber, gfx3d.V3(0, 0, 0),
-			gfx3d.V2(1.5, 1.5), gfx3d.Material{Unlit: true})
+			gfx3d.V2(1.5, 1.5), gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd})
 	default:
 		colours := [3]color.RGBA{
 			{R: 214, G: 122, B: 62, A: 255},
@@ -750,6 +780,17 @@ func (w *World) animate(dt float64) {
 	w.cardFlip += dt * 1.4
 	w.previewSpin += dt * 0.5
 	w.emberPhase += dt
+	// A lantern that does not flicker reads as a plastic box. It rides the same
+	// switch as the embers — "the room is alive" — because a light that keeps
+	// breathing while everything else is stopped is exactly the kind of motion
+	// that makes "the room holds still" untestable.
+	if len(w.hall.Lights) > 0 {
+		intensity := 1.7
+		if w.embers {
+			intensity += 0.25*math.Sin(w.emberPhase*7.3) + 0.08*math.Sin(w.emberPhase*17.1)
+		}
+		w.hall.Lights[0].Intensity = intensity
+	}
 	for i := 0; i < 3; i++ {
 		if o := w.hall.Get(fmt.Sprintf("ember.%d", i)); o != nil {
 			base := -3.0
@@ -774,32 +815,38 @@ func (w *World) Size() (int, int) { return viewW, viewH }
 // A struct, not a map: the field names are a promise to tools, and SnapshotKeys
 // plus one test turns a rename into a failure instead of a silent zero.
 type SnapshotDoc struct {
-	Mode       string  `json:"mode"`
-	Yaw        float64 `json:"yaw"`
-	Pitch      float64 `json:"pitch"`
-	Dist       float64 `json:"dist"`
-	Light      float64 `json:"light"`
-	Ambient    float64 `json:"ambient"`
-	Spin       bool    `json:"spin"`
-	Embers     bool    `json:"embers"`
-	Objects    int     `json:"objects"`
-	Tris       int     `json:"tris"`
-	Drawn      int     `json:"drawn"`
-	Culled     int     `json:"culled"`
-	Subdivided int     `json:"subdivided"`
-	Batches    int     `json:"batches"`
-	Selected   string  `json:"selected"`
-	Last       string  `json:"last"`
-	Clicks     int     `json:"clicks"`
-	Frame      int     `json:"frame"`
-	Fade       float64 `json:"fade"`
+	Mode     string  `json:"mode"`
+	Yaw      float64 `json:"yaw"`
+	Pitch    float64 `json:"pitch"`
+	Dist     float64 `json:"dist"`
+	Light    float64 `json:"light"`
+	Ambient  float64 `json:"ambient"`
+	Spin     bool    `json:"spin"`
+	Embers   bool    `json:"embers"`
+	Objects  int     `json:"objects"`
+	Tris     int     `json:"tris"`
+	Drawn    int     `json:"drawn"`
+	Culled   int     `json:"culled"`
+	Pixels   int     `json:"pixels"`
+	Occluded int     `json:"occluded"`
+	Batches  int     `json:"batches"`
+	// Lights is how many point lights the room carries and Gltf how many imported
+	// glTF meshes it shows: both are facts a tool can assert on without reading
+	// the source.
+	Lights   int     `json:"lights"`
+	Gltf     int     `json:"gltf"`
+	Selected string  `json:"selected"`
+	Last     string  `json:"last"`
+	Clicks   int     `json:"clicks"`
+	Frame    int     `json:"frame"`
+	Fade     float64 `json:"fade"`
 }
 
 // SnapshotKeys is the promise the document makes to tools, sorted.
 var SnapshotKeys = []string{
 	"ambient", "batches", "clicks", "culled", "dist", "drawn", "embers", "fade",
-	"frame", "last", "light", "mode", "objects", "pitch", "selected", "spin",
-	"subdivided", "tris", "yaw",
+	"frame", "gltf", "last", "light", "lights", "mode", "objects", "occluded",
+	"pitch", "pixels", "selected", "spin", "tris", "yaw",
 }
 
 // Snapshot is the state an agent reads after a click or a drag.
@@ -811,25 +858,28 @@ func (w *World) snapshotDoc() SnapshotDoc {
 		name = exhibits[w.selected]
 	}
 	return SnapshotDoc{
-		Mode:       w.mode.String(),
-		Yaw:        round3(w.yaw),
-		Pitch:      round3(w.pitch),
-		Dist:       round3(w.dist),
-		Light:      round3(w.light),
-		Ambient:    round3(w.ambient),
-		Spin:       w.spin,
-		Embers:     w.embers,
-		Objects:    w.hall.Count(),
-		Tris:       w.stats.Tris,
-		Drawn:      w.stats.Drawn,
-		Culled:     w.stats.Culled,
-		Subdivided: w.stats.Subdivided,
-		Batches:    w.stats.Batches,
-		Selected:   name,
-		Last:       w.last,
-		Clicks:     w.clicks,
-		Frame:      w.frames,
-		Fade:       round3(w.fade),
+		Mode:     w.mode.String(),
+		Yaw:      round3(w.yaw),
+		Pitch:    round3(w.pitch),
+		Dist:     round3(w.dist),
+		Light:    round3(w.light),
+		Ambient:  round3(w.ambient),
+		Spin:     w.spin,
+		Embers:   w.embers,
+		Objects:  w.hall.Count(),
+		Tris:     w.stats.Tris,
+		Drawn:    w.stats.Drawn,
+		Culled:   w.stats.Culled,
+		Pixels:   w.stats.Pixels,
+		Occluded: w.stats.Occluded,
+		Batches:  w.stats.Batches,
+		Lights:   len(w.hall.Lights),
+		Gltf:     len(w.lantern.Meshes),
+		Selected: name,
+		Last:     w.last,
+		Clicks:   w.clicks,
+		Frame:    w.frames,
+		Fade:     round3(w.fade),
 	}
 }
 

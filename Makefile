@@ -68,6 +68,11 @@ assets: ## Rebuild the atlas and the pak from the asset directory
 	$(GO) run ./internal/pakgen -src examples/topdown/assets -out dist/game.pak
 
 .PHONY: atlas
+.PHONY: gltf
+gltf: ## Rebuild the diorama's lantern .glb from internal/gltfmk (asset = code)
+	$(GO) run ./internal/gltfmk -out examples/diorama/assets/lantern.glb
+
+.PHONY: atlas
 atlas: ## Rebuild only the atlas sheet from assets/images/actors
 	$(GO) run ./internal/atlasgen -src examples/topdown/assets/images/actors \
 		-out examples/topdown/assets/atlas/actors.png \

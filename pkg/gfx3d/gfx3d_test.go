@@ -183,15 +183,6 @@ func TestClipNearKeepsTheVisiblePart(t *testing.T) {
 	}
 }
 
-func TestUVSpreadSkipsFlatTriangles(t *testing.T) {
-	if got := uvSpread(V2(0.5, 0.5), V2(0.5, 0.5), V2(0.5, 0.5)); got != 0 {
-		t.Fatalf("a solid triangle has no spread, got %v", got)
-	}
-	if got := uvSpread(V2(0, 0), V2(1, 0), V2(0, 1)); math.Abs(got-1) > 1e-9 {
-		t.Fatalf("a textured triangle spans 1, got %v", got)
-	}
-}
-
 func TestMeshAppendKeepsIndicesAligned(t *testing.T) {
 	m := Cube(1)
 	before := len(m.Positions)
