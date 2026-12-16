@@ -364,6 +364,9 @@ func (s *storyModule) Priority() int { return 650 }
 
 func (s *storyModule) Update(c *engine.Ctx) {
 	g := s.g
+	if g.pause != nil && g.pause.Paused() {
+		return
+	}
 	if g.ui == nil || !g.devices {
 		return
 	}

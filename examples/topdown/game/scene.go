@@ -10,6 +10,7 @@ package game
 import (
 	"fmt"
 
+	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/camera"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/render"
@@ -42,7 +43,7 @@ var SnapshotKeys = []string{
 	"world.contacts", "world.crates", "world.damage", "world.deaths",
 	"world.destroyed", "world.entities", "world.hits", "world.hitstopMs",
 	"world.numbers", "world.particles", "world.player", "world.reloads",
-	"world.ui",
+	"world.ui", "world.uiNodes",
 }
 
 // sceneDump is the machine-readable half of a capture. Field names are part of
@@ -100,6 +101,9 @@ type sceneDump struct {
 		Deaths    int     `json:"deaths"`
 		Audio     string  `json:"audio"`
 		UI        string  `json:"ui"`
+		// UINodes is the pause menu as widgets, absolute rects included: an agent
+		// that wants to press "设置" aims at a rect instead of guessing pixels.
+		UINodes []demohost.UINode `json:"uiNodes"`
 	} `json:"world"`
 	Sprites []render.SpriteInfo `json:"sprites"`
 	// Debug is the F3 panel, line for line. A headless run can ask for it and read
@@ -153,6 +157,7 @@ func sceneDumpOf(frame int, ctx *engine.Ctx, rd *render.Renderer, cam *camera.Ca
 	d.World.Audio = audioLine(world)
 	if menu != nil {
 		d.World.UI = menu.menuLine()
+		d.World.UINodes = demohost.UITree(menu.Scene())
 	} else {
 		d.World.UI = "none"
 	}

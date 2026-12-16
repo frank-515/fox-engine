@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -136,7 +137,7 @@ func TestSaveLoadRoundTrips(t *testing.T) {
 	if len(notes) != 0 {
 		t.Fatalf("a file this build wrote needed repairs: %v", notes)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip changed the settings:\n got %+v\nwant %+v", got, want)
 	}
 	// No temp file left behind: a crash between write and rename is the only case
@@ -158,7 +159,7 @@ func TestLoadMissingFileIsFirstRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a missing file was an error: %v", err)
 	}
-	if s != Default() {
+	if !reflect.DeepEqual(s, Default()) {
 		t.Fatalf("first run did not get defaults: %+v", s)
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0], "first") && !strings.Contains(notes[0], "no settings") {

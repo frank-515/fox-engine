@@ -8,6 +8,7 @@ package game
 // renaming one is a breaking change.
 
 import (
+	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/camera"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/render"
@@ -23,7 +24,7 @@ var SnapshotKeys = []string{
 	"world.dlg.node", "world.dlg.open", "world.dlg.script", "world.dlg.speaker",
 	"world.dlg.text", "world.dlg.typing", "world.dust", "world.fade",
 	"world.grounded", "world.level", "world.player", "world.save",
-	"world.zones.fired", "world.zones.near",
+	"world.ui", "world.uiNodes", "world.zones.fired", "world.zones.near",
 }
 
 // platformScene is the machine-readable half. Field names shared with the top-down
@@ -78,6 +79,11 @@ type platformScene struct {
 			Typing  bool     `json:"typing"`
 			Choices []string `json:"choices"`
 		} `json:"dlg"`
+		// UI is "open"/"closed"/"none" for the pause screen, and UINodes is that
+		// screen as widgets with absolute rects — the same document the top-down
+		// demo publishes, so one tool reads both.
+		UI      string            `json:"ui"`
+		UINodes []demohost.UINode `json:"uiNodes"`
 	} `json:"world"`
 }
 
@@ -127,6 +133,16 @@ func platformSceneOf(frame int, ctx *engine.Ctx, rd *render.Renderer, cam *camer
 		for _, c := range g.dlg.Choices() {
 			d.World.Dlg.Choices = append(d.World.Dlg.Choices, c.Text)
 		}
+	}
+
+	if g.pause != nil {
+		d.World.UI = "open"
+		if !g.pause.Paused() {
+			d.World.UI = "closed"
+		}
+		d.World.UINodes = demohost.UITree(g.pause.Scene())
+	} else {
+		d.World.UI = "none"
 	}
 
 	return d

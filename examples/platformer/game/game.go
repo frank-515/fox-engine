@@ -16,6 +16,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 
+	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/anim"
 	"github.com/frank-515/fox-engine/pkg/camera"
 	"github.com/frank-515/fox-engine/pkg/core"
@@ -58,6 +59,7 @@ const (
 	actJump  input.Action = "jump"
 	actDown  input.Action = "crouch"
 	actTalk  input.Action = "interact"
+	actPause input.Action = "pause"
 )
 
 // block is one piece of level geometry.
@@ -257,9 +259,17 @@ type game struct {
 	// the scene document can report it. A sound cannot be photographed.
 	animEvents []string
 
+	// slots is where progress lives: an autosave plus three hand slots. savePath is
+	// the pre-slot single file, kept for one reason only — an upgrading player's
+	// progress is in it, and Init adopts it.
+	slots    save.Slotted
 	save     saveFile
 	savePath string
 	saveNote string
+
+	// pause is the shared pause screen. It is nil in a bare harness that built the
+	// game without one, and every method that touches it checks.
+	pause *demohost.Pause
 
 	frames int
 	clears int
@@ -310,17 +320,26 @@ func (g *game) Init(*engine.Ctx) error {
 	g.state = anim.NewState(g.clips)
 	g.state.Play("idle")
 
-	// Progress: a missing file is a first run, a corrupt one is reported and
-	// ignored rather than blocking the game.
+	// Progress: an autosave slot, three hand slots, and the single file older
+	// builds wrote. The old file is adopted into the first empty slot rather than
+	// read in place, so "my progress is gone" is not the upgrade note.
 	if dir, err := save.Dir("fox-platformer"); err == nil && !g.noSave {
+		g.slots = save.Slotted{Dir: dir, Codec: saveCodec, Count: 3}
 		g.savePath = save.Path(dir, "progress.json")
-		switch err := saveCodec.Load(g.savePath, &g.save); {
+		if !save.Exists(g.slots.Path(save.Auto)) && save.Exists(g.savePath) {
+			if slot, err := g.slots.Adopt(g.savePath, save.Meta{}); err == nil {
+				g.saveNote = fmt.Sprintf("save: 旧存档迁入槽位 %d", slot)
+			}
+		}
+		switch _, err := g.slots.Load(save.Auto, &g.save); {
 		case err == nil:
-			g.saveNote = fmt.Sprintf("save: %d clears", g.save.ClearsTotal)
+			g.saveNote = fmt.Sprintf("save: 自动存档 %d clears", g.save.ClearsTotal)
 		case save.ErrNotExist == err:
-			g.saveNote = "save: new"
+			// No autosave yet: a first run. A capture must not create one either,
+			// which is what noSave already guaranteed.
+			g.saveNote = "save: 新游戏"
 		default:
-			g.saveNote = "save: corrupt, ignored"
+			g.saveNote = "save: 自动存档损坏，已忽略"
 		}
 	}
 	// A save from an older schema, or a first run, arrives with no flags map: the
@@ -498,6 +517,12 @@ func levelFor(name string) levelDef {
 
 // FixedUpdate is the simulation: input to velocity, gravity, one physics step.
 func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
+	// The simulation is what stops. Update keeps running so the frame still has
+	// its sprites behind the menu — a paused game that turns into an empty canvas
+	// looks like a crash.
+	if g.pause != nil && g.pause.Paused() {
+		return
+	}
 	if g.trans.Active() {
 		g.trans.Update(dt)
 		return
@@ -813,14 +838,58 @@ func tinted(s render.Sprite, p palette) render.Sprite {
 // persist writes progress, ignoring failures: a save that cannot be written is
 // worth a log line, not a crash in the middle of a jump.
 func (g *game) persist() {
-	if g.savePath == "" {
+	if g.slots.Dir == "" {
 		return
 	}
-	if err := saveCodec.Save(g.savePath, g.save); err != nil {
+	// The autosave is written at checkpoints — a level change — not every frame:
+	// a save per frame is a disk write per frame, and a player who wants a moment
+	// kept uses a hand slot for it.
+	meta := save.Meta{Scene: g.cur.name, Play: float64(g.frames) / 60}
+	if err := g.slots.Save(save.Auto, meta, g.save); err != nil {
 		fmt.Fprintf(os.Stderr, "save: %v\n", err)
 		return
 	}
 	g.saveNote = fmt.Sprintf("save: %d clears", g.save.ClearsTotal)
+}
+
+// applySave puts a loaded save back into the world: the counters, then the level,
+// because the level is what the player is looking at.
+func (g *game) applySave(sf saveFile) error {
+	if sf.Flags == nil {
+		sf.Flags = map[string]bool{}
+	}
+	g.save = sf
+	g.clears = sf.ClearsTotal
+	start := "hills"
+	if sf.Level == "cave" {
+		start = "cave"
+	}
+	g.enterLevel(start)
+	g.trans.SetCurrent(start)
+	g.saveNote = fmt.Sprintf("save: 已读取 %d clears", sf.ClearsTotal)
+	return nil
+}
+
+// savePage builds the save screen for this game: snapshots are the saveFile, and
+// reading one re-enters the level it was taken in.
+func (g *game) savePage(w, h int) demohost.Layer {
+	if g.slots.Dir == "" {
+		return nil
+	}
+	return demohost.NewSavePage(w, h, nil, demohost.ThemeFor(demohost.Live().Theme), g.slots, demohost.SaveHooks{
+		Capture: func() (any, error) { return g.save, nil },
+		New:     func() any { return &saveFile{} },
+		Restore: func(v any) error {
+			sf, ok := v.(*saveFile)
+			if !ok {
+				return fmt.Errorf("platformer: 槽位里不是本游戏的存档")
+			}
+			return g.applySave(*sf)
+		},
+		Scene: func() string { return g.cur.name },
+		Play:  func() float64 { return float64(g.frames) / 60 },
+		After: func(msg string) { g.saveNote = msg },
+	})
 }
 
 // DrawOverlay paints the fade and the HUD. Terrain and the fox go through the

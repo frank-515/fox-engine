@@ -223,6 +223,10 @@ var shots = []Shot{
 	{Name: "topdown", Dir: "./examples/topdown", Frame: 70,
 		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run")},
 	{Name: "platformer", Dir: "./examples/platformer", Frame: 200, Env: []string{"FOX_AUTO=run"}},
+	// The shared pause screen, over a running shooter. R1 replaced the shooter's
+	// private F3 menu with this one; the baseline is what "Esc works" looks like.
+	{Name: "topdown-menu", Dir: "./examples/topdown", Frame: 40,
+		Env: append(append([]string{}, Deterministic...), "FOX_AUTO=run", "FOX_MENU=1")},
 	// The story baseline: the dialogue box with a whole line typed out, which is the
 	// one surface every screenshot before P20 was missing.
 	{Name: "platformer-story", Dir: "./examples/platformer", Frame: 20, Args: []string{"-story", "owl"}, Env: Deterministic},

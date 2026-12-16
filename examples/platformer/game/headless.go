@@ -147,6 +147,12 @@ func (w *World) Edits() *edit.Set { return w.g.Edits() }
 // UINodes dumps the story's widget tree: the dialogue box, its text and its
 // choice buttons.
 func (w *World) UINodes() []headless.UINode {
+	// While paused, the screen is the pause menu, not the game's dialogue box: a
+	// tool that asks "what can I click" must be told what is in front of the
+	// player, and the dialogue box is behind the scrim.
+	if w.g.pause != nil && w.g.pause.Paused() {
+		return demohost.Nodes(w.g.pause.UIScene())
+	}
 	if w.g.ui == nil {
 		return nil
 	}
@@ -156,6 +162,9 @@ func (w *World) UINodes() []headless.UINode {
 // UIClick presses and releases at one point, one frame each, which is what the
 // scene's edge detection expects.
 func (w *World) UIClick(x, y float64) (string, error) {
+	if w.g.pause != nil && w.g.pause.Paused() {
+		return w.g.pause.Click(x, y)
+	}
 	if w.g.ui == nil {
 		return "", fmt.Errorf("platformer: no UI layer")
 	}
@@ -170,6 +179,9 @@ func (w *World) UIClick(x, y float64) (string, error) {
 
 // UIHover moves the pointer without pressing.
 func (w *World) UIHover(x, y float64) error {
+	if w.g.pause != nil && w.g.pause.Paused() {
+		return w.g.pause.Hover(x, y)
+	}
 	if w.g.ui == nil {
 		return fmt.Errorf("platformer: no UI layer")
 	}

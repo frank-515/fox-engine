@@ -23,12 +23,17 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // Version is the layout this build writes. A file with a higher number is refused
 // rather than guessed at: a newer build may have added a field whose absence here
 // would silently mean "zero".
-const Version = 1
+//
+// v2 added the two binding tables. A v1 file has neither, and "missing" has to mean
+// "use the game's defaults" rather than "the player unbound everything" — which is
+// why both fields are maps whose nil value is meaningful.
+const Version = 2
 
 // Mode is how the window is shown.
 type Mode string
@@ -68,6 +73,17 @@ type Settings struct {
 	Muted        bool    `json:"muted"`
 	Theme        string  `json:"theme"`
 	Locale       string  `json:"locale"`
+
+	// Bindings maps an action name to the keyboard keys that produce it, written
+	// as portable names ("A", "Space", "ArrowLeft") rather than key codes: a code
+	// is a build artifact, a name is a thing a person can read and edit.
+	//
+	// Nil means "the game's defaults". That distinction is the whole reason this is
+	// a map and not a slice: a v1 file has no keys at all, and reading that as
+	// "every action unbound" would ship a game nobody can play.
+	Bindings map[string][]string `json:"bindings,omitempty"`
+	// PadBindings is the same for gamepad buttons ("A", "B", "LB", "Start").
+	PadBindings map[string][]string `json:"padBindings,omitempty"`
 }
 
 // Default is what a first run gets. 960×540 doubles the 480×270 pixel canvas at an
@@ -143,7 +159,63 @@ func (s Settings) Validate() (Settings, []string) {
 		notes = append(notes, fmt.Sprintf("empty locale; using %q", Default().Locale))
 		s.Locale = Default().Locale
 	}
+	if clean, dropped := cleanBindings(s.Bindings); dropped > 0 {
+		notes = append(notes, fmt.Sprintf("dropped %d unusable key binding(s)", dropped))
+		s.Bindings = clean
+	}
+	if clean, dropped := cleanBindings(s.PadBindings); dropped > 0 {
+		notes = append(notes, fmt.Sprintf("dropped %d unusable pad binding(s)", dropped))
+		s.PadBindings = clean
+	}
 	return s, notes
+}
+
+// maxKeysPerAction is one hand's worth. A hand-edited file that lists every key
+// for "jump" is a file that will be played with the palm, so the extra ones are
+// dropped and reported rather than honoured.
+const maxKeysPerAction = 4
+
+// cleanBindings normalises a binding table: empty names go, duplicates go, the
+// list is capped. It returns how many entries it removed so a caller can say so.
+//
+// It does not know which action names are real — that is the game's vocabulary,
+// and a settings file is not the place to enforce it. An unknown action survives a
+// round trip through an older build, which is the same rule the theme follows.
+func cleanBindings(in map[string][]string) (map[string][]string, int) {
+	if len(in) == 0 {
+		return in, 0
+	}
+	dropped := 0
+	out := make(map[string][]string, len(in))
+	for action, keys := range in {
+		if action == "" {
+			dropped++
+			continue
+		}
+		seen := make(map[string]bool, len(keys))
+		kept := make([]string, 0, len(keys))
+		for _, k := range keys {
+			k = strings.TrimSpace(k)
+			if k == "" || seen[k] || len(kept) == maxKeysPerAction {
+				dropped++
+				continue
+			}
+			seen[k] = true
+			kept = append(kept, k)
+		}
+		if len(kept) > 0 {
+			out[action] = kept
+		} else {
+			// An action with no keys is an action the player cannot press. Keeping
+			// an empty list would look like a binding to every reader of the file,
+			// so it is removed and counted.
+			dropped++
+		}
+	}
+	if len(out) == 0 {
+		return nil, dropped
+	}
+	return out, dropped
 }
 
 func validMode(m Mode) bool {

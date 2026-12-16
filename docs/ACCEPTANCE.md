@@ -1456,3 +1456,60 @@ go run ./cmd/fox menu     # F10 设置 · F11 全屏 · Tab/方向键能走完
 | 设置页按 Esc，窗口没了但页面还在，看起来像卡死 | `Scene.Cancel` 关窗走 `closeWindow` 调窗口的 `Press`，而设置页把"我该退出了"只挂在 `OnCancel` 上，永远轮不到 | 窗口的 `Press` 也置 `closeen = true`，✕ 与 Esc 走同一条路（D-320） |
 | 窗口标题被切掉一半 | 主题写死 `TitleHeight = 14`，13px 字体行高 16 | `titleHeight()` = `max(主题, 行高+6)`（D-326） |
 | 设置页底部提示里 `↑↓` 画成两个空框 | 字体子集里没有箭头字形 | 提示改用汉字"方向键/左右"，不在 UI 里赌字形存在 |
+
+## ㉞ R1：假闭环收口
+
+上一期把"设置"做成了一个能改、能存、能读回来的界面，但**改完只影响设置页自己**：
+音量没接音频系统，Esc 在 platformer/topdown 里仍然是"退出程序"，存档只有一个文件、
+玩家看不到也不敢覆盖，键位改不了。这一期把六条断掉的线接回游戏本体。
+
+### 它保证什么
+
+- **音量真的进音频系统**：`demohost.ApplyAudio` 把设置推给每个绑定过的 `audio.System`
+  （平方曲线），`Mute` 与滑块互不覆盖；`platformer`/`topdown` 里写死的 `SetSfxVolume(0.7)` 已删除。
+- **一套设置页**：`demohost.OpenSettings` 是唯一入口，pause 菜单、F10、`cmd/fox` 都打开它；
+  页里多一个"控制"按钮，按下去进键位页，Esc 逐层返回（暂停 → 设置 → 控制 → 游戏）。
+- **Esc 统一**：platformer 与 topdown 设 `NoQuitKey`，Esc 打开同一个暂停菜单（继续 / 设置 / 存读档 / 退出）；
+  退出走 `Engine.Quit()` 而不是 `os.Exit`，`Close` 会跑、音频设备会关；退出前问一次（默认焦点在"取消"）。
+  暂停时 `FixedUpdate` 直接返回 —— 有两个集成测试钉住"暂停中狐狸/玩家一像素都不动，恢复后能继续走"。
+- **存档产品化**：1 个自动存档 + 3 个手存档，行上写着时间/场景/游玩时长；自动存档只有读取和删除，
+  "我覆盖了检查点"点不出来；旧单文件存档在启动时被复制进第一个空槽并说一句。
+- **键位重映射**：8 个动作可在设置 → 控制里改，按下即生效（不需要重启），冲突的键从原动作移走并报出来，
+  落盘到 `settings.Bindings`（v2 schema，v1 文件读进来为 nil = 用默认表）。
+- **uilab / enchant / diorama**：按键实验室那几页保留（它们就是展品），F10 打开同一套真设置。
+
+### 它不保证什么
+
+- **语言这一行仍然"存而不用"**：真正的本地化是 R2（`golang.org/x/text` + 缺翻译即构建失败的门禁），本轮没做。
+- 暂停菜单没有"回主菜单"一行：五个 demo 独立运行没有主菜单，`cmd/fox` 是另一个进程。
+- `cmd/fox` 的选单自己管 F10（它是手写的 `ebiten.Game`，不是 engine 模块），没有暂停菜单。
+- topdown 的存档没有做（一局就是一局），所以它的暂停菜单里没有"存读档"。
+- 手柄不能在**暂停菜单**里改键：捕获读的是键盘边沿，手柄重绑要等 R4 的输入层整理。
+- 键位只改键盘，不动手柄映射（`settings.PadBindings` 字段与清理逻辑已就位，界面还没有）。
+
+- **暂停时菜单盖得住一切**：引擎新增 `DrawOrder`，`demohost.Pause` 更新在 1、绘制在 950；
+  碰撞线框（900）与 HUD（700）都在菜单下面，F3 文本覆盖层（1000）仍在上面。`topdown-menu`
+  基线就是证据：菜单上没有玩家的碰撞框。
+- **菜单的字按字体排**：行高由行高算（12px 字 → 20px 行），行宽按最长标签实测；字体按资源
+  设计尺寸 12 载入。这张基线可以放大看笔画，不再有半像素重影。
+- **菜单对工具可见**：`scene.json` 里有 `world.uiNodes`（名/类型/文本/绝对矩形/焦点），
+  一个工具可以按名字算出"设置"这一行的中心点。
+- **暂停键本身是一个动作**：两个真游戏都有 `pause`（默认 `Esc`）并出现在重绑页；无头侧
+  `hold pause` 一帧就能打开菜单，然后按名字 `click menu.设置` 走进设置页、看见 `settings.volume`。
+  这条端到端断言就是"AI 操作器"的最小证明：全程没有一个像素坐标是猜的。
+
+### 复跑
+
+```sh
+cd /Users/frank515/Desktop/fox-engine
+export CGO_ENABLED=0
+go test ./internal/demohost -count=1 -run 'Pause|SavePage|Controls|ApplyAudio|KeysPage|UITree' -v
+go test ./pkg/engine -count=1 -run Classify -v
+go test ./pkg/ui -count=1 -run Menu -v
+go test ./examples/platformer/game -count=1 -run 'Pause|Platformer' -v
+go test ./examples/topdown/game -count=1 -run 'Pause|Menu' -v
+go test ./pkg/audio ./pkg/settings ./pkg/input ./pkg/save -count=1
+make check && make visreg && make headless-check
+go run ./examples/platformer        # Esc 暂停 · 设置 → 控制 改键 · 存读档
+go run ./cmd/fox menu              # F10 设置（含"控制"）
+```

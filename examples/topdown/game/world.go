@@ -23,6 +23,9 @@ import (
 	"github.com/frank-515/fox-engine/pkg/input"
 	"github.com/frank-515/fox-engine/pkg/pak"
 	"github.com/frank-515/fox-engine/pkg/render"
+	"github.com/frank-515/fox-engine/pkg/ui"
+
+	"github.com/frank-515/fox-engine/internal/demohost"
 )
 
 // AssetsDir is where the manifest lives in a source checkout.
@@ -136,7 +139,6 @@ func NewWorld(opts WorldOptions) (*World, error) {
 	rd.TrackLastFrame = opts.TrackSprites
 
 	h := newHUD(cam, rd, g, loader, opts.HUD)
-	menu := newMenuModule(g, h, opts.Menu)
 
 	eng := engine.New(engine.Config{
 		Title:         "Fox Engine - topdown (headless)",
@@ -144,6 +146,23 @@ func NewWorld(opts WorldOptions) (*World, error) {
 		Height:        viewH,
 		WindowScale:   3,
 		Deterministic: opts.Deterministic,
+		// Esc opens the pause screen. The engine's own Esc would quit the program
+		// on the keystroke a player uses to pause.
+		NoQuitKey: true,
+	})
+	g.eng = eng
+	menu := newMenuModule(g, opts.Menu)
+	g.pause = menu.Pause
+	// Esc arrives through the game's own bindable action, so it can be rebound and
+	// so `press pause` works headlessly; everything else the pause screen reads is
+	// the same device adapter as before.
+	menu.Pause.SetInput(func(c *engine.Ctx) ui.Input {
+		in := demohost.ReadUIInput(c)
+		// Assigned, not OR-ed: once pause is an action, Escape is only special
+		// because it is that action's default key. A player who rebinds pause to P
+		// must not find Escape still working behind their back.
+		in.Cancel = g.in.JustPressed(actPause)
+		return in
 	})
 	eng.Add(
 		&inputModule{m: in},
@@ -395,6 +414,7 @@ var gameBindings = []bindingDef{
 	{"fire", actFire, []ebiten.Key{ebiten.KeySpace}},
 	{"assets.reload", actReload, []ebiten.Key{ebiten.KeyF5}},
 	{"audio.mute", actMute, []ebiten.Key{ebiten.KeyM}},
+	{"pause", actPause, []ebiten.Key{ebiten.KeyEscape}},
 }
 
 // bindAll installs the game's bindings into a map. The one gamepad binding stays
@@ -411,8 +431,13 @@ func bindAll(in *input.Map) {
 // ordering is visible where every other priority is declared.
 type inputModule struct{ m *input.Map }
 
-func (i *inputModule) Name() string       { return "input" }
-func (i *inputModule) Priority() int      { return 1 }
+func (i *inputModule) Name() string { return "input" }
+
+// Priority 0, before everything: a module that reads the map in Update (the pause
+// screen does, for its bindable Escape) must see this frame's keys, not last
+// frame's. Sampling is the cheapest thing in the frame and nothing depends on it
+// running late.
+func (i *inputModule) Priority() int      { return 0 }
 func (i *inputModule) Update(*engine.Ctx) { i.m.Update() }
 
 // envString reads an environment variable, falling back to def when it is unset

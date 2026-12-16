@@ -85,7 +85,14 @@ type Host struct {
 // world has no UI layer" true for a sprite demo instead of turning it into an
 // interactive world with zero widgets.
 func New(g Game) headless.World {
-	h := &Host{game: g}
+	// A harness knows where its pointer is and a window does not: point every
+	// input adapter (the widget scene and the pause screen) at this host's
+	// pointer, so a gesture moves both and a screenshot never inherits the OS
+	// cursor's position. The window demos do not go through here and keep the
+	// real mouse; -1,-1 is off the canvas, which is what "nobody is pointing"
+	// means to a widget.
+	h := &Host{game: g, pointer: image.Pt(-1, -1)}
+	Cursor = func() (image.Point, bool) { return h.pointer, true }
 	if u, ok := g.(UI); ok {
 		h.ui = u
 		return &UIHost{Host: h}
@@ -148,7 +155,7 @@ func (h *Host) Actions() []string                      { return h.game.Actions()
 // Reset clears the pointer too: a gesture that survives a reset would leave the
 // first frame of the new run hovering something the caller never pointed at.
 func (h *Host) Reset() error {
-	h.pointer = image.Point{}
+	h.pointer = image.Pt(-1, -1)
 	return h.game.Reset()
 }
 

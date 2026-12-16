@@ -23,7 +23,7 @@
 | 相机 | 正交 + 等距（2:1）+ 任意旋转/缩放、边界夹取、平滑跟随、震屏、屏幕↔世界互转、像素对齐 |
 | 动画 | 帧动画片段 + 播放器（幂等 Play、变速、非循环结束判定）；**事件帧**（`Clip.At(frame,name).AtArg(frame,name,arg)`，`Update` 返回本帧事件（帧号/名/参数/轨道），循环回绕分段处理，`Set.Validate()` 一次报全部内容错误）；**混合器** `Mixer`（Play/Queue/Fade/Blend1D/Layer，权重互补、出场轨道不发事件、同帧同名去重） |
 | 流程 | 关卡切换编排：淡出 → 释放旧场景 → 加载新场景 → 淡入 |
-| 存档 | 原子写（临时文件 + Sync + Rename）、"没有"与"坏了"分开报错、用户配置目录；**schema 版本 + 迁移链**（`Codec`、`RenameKey`/`EditKeys`、高版本拒绝、断链指名） |
+| 存档 | 原子写（临时文件 + Sync + Rename）、"没有"与"坏了"分开报错、用户配置目录；**schema 版本 + 迁移链**（`Codec`、`RenameKey`/`EditKeys`、高版本拒绝、断链指名）；**槽位**（`Slotted`：1 自动 + 3 手动，meta 走旁路 `slots.json`，旧单文件 `Adopt` 迁入） |
 | 背景 | 多层视差，可平铺，整像素瓦片自动对齐 |
 | 文字 | 中文/日文/韩文（Fusion Pixel 12px 像素字体），字形缓存；**UAX #14 自动断行 + 中文禁则**、富文本（按段上色，超行补 `…`）、字面链兜底、缺字可查（`Has`/`Missing`，缺字照画方块不静默吞掉） |
 | 物理 | AABB 空间：六层 + 独立 Sensor、轴分离滑动、子步进防穿透、单向平台、斜坡、台阶辅助、Enter/Stay/Exit 走队列 |
@@ -33,7 +33,7 @@
 | 素材 | 单一 `manifest.json`、按场景加载/卸载（引用计数）、fsnotify 热重载（61ms）+ 轮询退路、F5 强制重载 |
 | 打包 | `atlasgen` 图集工具、`pakgen` → `.pak`（zip + 清单 + 逐文件 SHA-256）、字体子集化（7.3 MB → 741 KB） |
 | 调试 | F1 浮层（FPS/帧时间/alpha/缩放）、F3 分区（`Section{Title,Lines}`：场景树、音频 voice、素材计数）、F2 线框；**浮层文本可无头 dump**（`overlay` 命令 + `scene.json.debug[]`） |
-| 工程 | 视觉回归（14 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移；**PR 门禁在 CI 上跑（Linux：fmt/vet/test/doc/registry/build + 脚手架往返），GPU 作业走 macOS nightly**；MIT 许可证；**`fox new` 一条命令开新 demo** |
+| 工程 | 视觉回归（15 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移；**PR 门禁在 CI 上跑（Linux：fmt/vet/test/doc/registry/build + 脚手架往返），GPU 作业走 macOS nightly**；MIT 许可证；**`fox new` 一条命令开新 demo** |
 | 玩法零件 | `prefab`（代码构造 + JSON 覆盖）、`attr`（属性 + 变化事件）、`particles`（确定性池）、`feedback`（顿帧/闪白/飘字） |
 | 剧情 | **关卡脚本** `pkg/script`（条件 flag/var/AND/NOT；动作用引擎自执行 set/unset/add/setvar + 交游戏处理的 say/spawn/goto/sfx/shake；`Timeline` 按延迟）；**触发器** `pkg/trigger`（矩形 zone、once、条件、按 id 排序求值、`Forget` 跨关卡）；**对话** `pkg/dialogue`（图 + 打字机 + 条件选项 + `{变量}` 替换 + 看过哪段进存档）；**对话框** `pkg/ui.DialogueBox`（`dlg.*` 控件名，可点可选，向上生长） |
 | 音频 | WAV/OGG/MP3 按魔数嗅探解码、按名播放、BGM 交叉淡变、静音、`nil` 后端可无头跑；**优先级 + 16 voice 上限**（UI<Effect<Weapon，严格更低才抢占，同级只丢，丢弃不解码，`Stolen`/`Dropped` 可观测） |
@@ -59,8 +59,8 @@
 
 ## 二、代码地图
 
-**67 个包**（37 个 `pkg` + 14 个 `internal` + 5 个 `cmd` + 11 个示例包），约 60.9k 行 Go（含测试），
-**726 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck）全绿。
+**67 个包**（37 个 `pkg` + 14 个 `internal` + 5 个 `cmd` + 11 个示例包），约 64.4k 行 Go（含测试），
+**778 个测试函数 + 5 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -70,7 +70,7 @@
 | `camera` | 正交 + 等距 + 自由旋转相机（跟随/缩放/边界/震屏/像素对齐） | core |
 | `anim` / `scene` / `save` | 帧动画（含事件帧）+ 混合器、关卡切换编排、存档（版本 + 迁移） | image / 无 / 标准库 |
 | `vm` | 关卡脚本字节码 VM：编译、燃料、反汇编、trace | 标准库 |
-| `settings` | 玩家设置：窗口模式/分辨率/垂直同步/音量/主题/语言；旧文件升级、坏值修复并报告、原子写入 | 标准库 |
+| `settings` | 玩家设置：窗口模式/分辨率/垂直同步/音量/主题/语言 + **键位表**（v2）；旧文件升级、坏值修复并报告、原子写入 | 标准库 |
 | `lockstep` / `netgame` | 命令型 lockstep（预测/回滚/校验和）+ 游戏面向层（时钟、四字节输入、参考世界、`Match`、房间码大厅、N 人星形中继） | 标准库（`netgame` 另需 `lockstep`） |
 | `script` / `trigger` / `dialogue` | 关卡脚本（条件 + 动作 + 时间线）、触发器（矩形 zone/once/条件）、对话图（打字机/条件选项/变量替换）；**三个都只依赖 `script.Env`，互不 import** | 标准库（`dialogue` 另需 `script`） |
 | `parallax` | 多层视差背景 | core、ebiten |
@@ -99,7 +99,7 @@
 | `internal/archtest` | 分层规则（`go list` 真实 import 图）：core 是叶子、engine 只依赖 core、子系统互不依赖（**明列两条允许边**：`ui→text`、`internal/demos→examples`） | 标准库 |
 | `internal/visreg` / `playtest` | 逐像素回归比对、机器人报告判定 | 标准库 |
 
-`examples/topdown`：900×400 世界、200 个箱子、射击与破坏、F3 暂停菜单、抓帧钩子、自走机器人。
+`examples/topdown`：900×400 世界、200 个箱子、射击与破坏、Esc 共享暂停菜单（原 F3 私有菜单已删）、抓帧钩子、自走机器人。
 `examples/platformer`：1600×270 世界、跑跳 + 单向平台 + 斜坡 + 台阶辅助、两关切换 + 存档、三层视差、全程序化美术（零素材）。
 `examples/crates`：Box2D 验证台（不是第三个示例游戏），20 箱 + 2 球 + 求解器线框。
 `examples/uilab`：UI 试验台（480×270 设置页）：三页签、三滑块、三开关、三选项行、确认弹窗、toast、提示行，
@@ -125,7 +125,7 @@
 | 3D 场景 | 11 物体 / 530 三角形 / 剔除 162 / 绘制 361 / 覆盖 80 474 px / 被遮 2 426 px / 合批 1 / 1 个点光源 / 1 个 glTF 网格（480×270，第 40 帧） | `fox_headless_state` |
 | 3D 光栅成本（480×270） | 满屏地面 + 点光源 **1.56–1.61 ms/帧**（≈635 fps 的余量，`Apple M4`，`-benchtime 2s -count 2`） | `go test ./pkg/gfx3d -bench BenchmarkDraw480x270` |
 | 3D 光栅成本（960×540） | 同一场景 **5.82–6.13 ms/帧**（像素 ×4，耗时 ×3.8——三角形装配被摊薄，不是纯线性） | `go test ./pkg/gfx3d -bench BenchmarkDraw960x540` |
-| 视觉回归 | 14 张基线（`topdown`/`platformer`/`platformer-story`/`crates`/`uilab`/`uilab-chat`/`uilab-modal`/`enchant` 四态/`diorama`/`diorama-ember`/`diorama-menu`）**129600 px 完全一致** | `make visreg` |
+| 视觉回归 | 15 张基线（`topdown`/`topdown-menu`/`platformer`/`platformer-story`/`crates`/`uilab`/`uilab-chat`/`uilab-modal`/`enchant` 四态/`diorama`/`diorama-ember`/`diorama-menu`）**1944000 px 完全一致** | `make visreg` |
 | playtest | 300 帧 = 535 单位 / 34 发 / 6 破坏 / 13 伤害 / 209 实体 / 49.5 fps | `make playtest` |
 | 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧、UI 页第 20 帧、附魔台第 20 帧（背包开着）、陈列室第 20 帧（木箱展品）同样相同 | `make headless-check`（**155 条全过**） |
 | 无头吞吐 | `step 600` ≈ 数十毫秒（命令排空，不等 60 次 tick） | `fox_headless_step` 实测 180 帧 6.1 ms |
@@ -198,11 +198,11 @@
 做法是给 `Field` 一个水平偏移（`Scroll` 复用）、一个 `Undo` 栈（按编辑事务记，不按帧）。
 风险：这是唯一"改坏了会丢用户输入"的子系统，测试要比别的多。
 
-### 候选 B｜设置页接进剩下三个入口（1 天）
+### 候选 B｜（R1 已关闭）设置页接进剩下的入口
 
-现在只有 `cmd/fox` 的选单有 F10；`cmd/fox-arena`、五个 demo 直跑都没有（F11 是全局的，因为 hook 在 engine）。
-做法是把 `demohost.Page` 包一层 `Host` 能力，让 arena 与 demo 的 `World` 都能挂同一个覆盖层。
-价值：设置才能真正叫"闭环"——玩家在哪个入口都能改。
+原计划：把 `demohost.Page` 包一层让 arena 与 demo 都能挂。R1 之后这条已落地：
+两个游戏用共享暂停菜单（含设置与存读档），三个 UI 实验室用 `F10` 打开同一套设置页，
+`cmd/fox` 选单的 F10 仍在。剩下的只有 `cmd/fox-arena`——它是手写的 `ebiten.Game`，接的同一天再补。
 
 ### 候选 C｜示例用上脚本 VM 与触发器（3–4 天）
 

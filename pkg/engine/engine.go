@@ -34,7 +34,7 @@ type Engine struct {
 	inits   []Initializer
 	updates []Updater
 	fixeds  []FixedUpdater
-	draws   []Drawer
+	draws   []drawOrdered
 
 	prepared bool
 	last     time.Time
@@ -44,6 +44,10 @@ type Engine struct {
 	// can run several updates between two draws, so "the first draw at frame >= N"
 	// would photograph frame N+2 and a baseline would flap.
 	frozen bool
+	// quit is set by Quit and honoured at the top of the next frame. A widget's
+	// Press callback cannot return ebiten.Termination — it returns nothing — so a
+	// pause menu's "exit" row needs a way to say "stop" that the loop can hear.
+	quit bool
 
 	// inited is keyed by module name (classify has already proved the names are
 	// unique). A module that was initialised is never initialised again, even if
@@ -178,7 +182,7 @@ type phases struct {
 	inits   []Initializer
 	fixeds  []FixedUpdater
 	updates []Updater
-	draws   []Drawer
+	draws   []drawOrdered
 }
 
 // classify sorts modules by priority (ties broken by name) and buckets them by
@@ -214,11 +218,33 @@ func classify(modules []Module) (phases, error) {
 			p.updates = append(p.updates, v)
 		}
 		if v, ok := m.(Drawer); ok {
-			p.draws = append(p.draws, v)
+			p.draws = append(p.draws, drawOrdered{v})
 		}
 	}
+	// Draw order is its own sort: see DrawOrder. Stable, by name on ties, for the
+	// same reason as above — a baseline may not depend on slice order.
+	sort.SliceStable(p.draws, func(i, j int) bool {
+		pi, pj := p.draws[i].drawPriority(), p.draws[j].drawPriority()
+		if pi == pj {
+			return p.draws[i].drawName() < p.draws[j].drawName()
+		}
+		return pi < pj
+	})
 	return p, nil
 }
+
+// drawOrdered is a Drawer plus the order it draws in, so one sort can serve both
+// modules that override the order and modules that do not.
+type drawOrdered struct{ Drawer }
+
+func (d drawOrdered) drawPriority() int {
+	if o, ok := d.Drawer.(DrawOrder); ok {
+		return o.DrawPriority()
+	}
+	return d.Drawer.(Module).Priority()
+}
+
+func (d drawOrdered) drawName() string { return d.Drawer.(Module).Name() }
 
 // prepare sorts modules into phases and runs their Init once. It happens on the
 // first frame rather than in Run, because allocating Ebiten images before the
@@ -279,6 +305,13 @@ func (l *gameLoop) Update() error {
 	raw := now.Sub(e.last).Seconds()
 	e.last = now
 
+	// A menu that asked to quit is honoured before the frame does any work: half a
+	// frame of movement after "exit" was pressed is the kind of detail a player
+	// reads as the game fighting them.
+	if e.quit {
+		return ebiten.Termination
+	}
+
 	if _, err := e.Step(raw); err != nil {
 		return err
 	}
@@ -328,6 +361,18 @@ func (e *Engine) Prepare() error {
 // frame. There is no Thaw: a frozen engine is a photograph, and a game that
 // wants to pause keeps stepping with a zero time scale instead.
 func (e *Engine) Freeze() { e.frozen = true }
+
+// Quit asks the loop to end on the next frame. It is the hook a pause menu needs:
+// a widget's Press callback returns nothing, and os.Exit from a UI callback skips
+// every Close, so a menu that exits that way leaks the audio device and drops the
+// save it just wrote.
+//
+// Outside Run the flag is readable through Quitting, which is how a headless test
+// asserts "the exit row works" without exiting anything.
+func (e *Engine) Quit() { e.quit = true }
+
+// Quitting reports whether Quit was called.
+func (e *Engine) Quitting() bool { return e.quit }
 
 // Frozen reports whether the world has been frozen.
 func (e *Engine) Frozen() bool { return e.frozen }

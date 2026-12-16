@@ -11,12 +11,14 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
+	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/camera"
 	"github.com/frank-515/fox-engine/pkg/debug"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/headless"
 	"github.com/frank-515/fox-engine/pkg/input"
 	"github.com/frank-515/fox-engine/pkg/render"
+	"github.com/frank-515/fox-engine/pkg/ui"
 )
 
 // bindingDef is one action and the keys that produce it. Bindings are listed
@@ -34,6 +36,22 @@ var gameBindings = []bindingDef{
 	{"jump", actJump, []ebiten.Key{ebiten.KeySpace, ebiten.KeyW, ebiten.KeyUp}},
 	{"crouch", actDown, []ebiten.Key{ebiten.KeyS, ebiten.KeyDown}},
 	{"interact", actTalk, []ebiten.Key{ebiten.KeyE, ebiten.KeyEnter}},
+	{"pause", actPause, []ebiten.Key{ebiten.KeyEscape}},
+}
+
+// applyBindings installs a rebind without a restart. The game's own table is the
+// base, so keys this demo has and the shared default does not (crouch, the second
+// interact key) survive a player editing one row.
+func (g *game) applyBindings(over map[string][]string) {
+	tbl := input.Table{Keys: map[string][]string{}}
+	for _, b := range gameBindings {
+		names := make([]string, 0, len(b.keys))
+		for _, k := range b.keys {
+			names = append(names, k.String())
+		}
+		tbl.Keys[b.name] = names
+	}
+	g.in.ApplyTable(tbl.With(over))
 }
 
 // bindAll installs the game's bindings into a map.
@@ -118,6 +136,9 @@ func NewWorld(opts WorldOptions) *World {
 		Height:        viewH,
 		WindowScale:   3,
 		Deterministic: opts.Deterministic,
+		// Esc belongs to the pause screen now. Left at the default, the engine
+		// would quit on Esc and the menu would never be reachable.
+		NoQuitKey: true,
 	})
 	rd.TrackLastFrame = opts.TrackSprites
 
@@ -130,6 +151,24 @@ func NewWorld(opts WorldOptions) *World {
 		&overlay{g: g},
 		&storyModule{g: g},
 	)
+
+	// The pause screen is a module, not an engine feature: the engine has no idea
+	// what a menu is, and every demo wants a different set of rows.
+	pause := demohost.NewPauseFor(eng, viewW, viewH,
+		// The story box has its own modal and its own Esc. While it is open, Esc
+		// belongs to the dialogue, not to the menu.
+		func() bool { return g.ui == nil },
+		func() demohost.Layer { return g.savePage(viewW, viewH) },
+		g.applyBindings)
+	eng.Add(pause)
+	g.pause = pause
+	// Esc is the pause action's default key, not a special case inside the pause
+	// screen: it rebinds like everything else and a harness can press it by name.
+	pause.SetInput(func(c *engine.Ctx) ui.Input {
+		in := demohost.ReadUIInput(c)
+		in.Cancel = g.in.JustPressed(actPause)
+		return in
+	})
 
 	w := &World{opts: opts, eng: eng, cam: cam, rd: rd, in: in, keys: keys, g: g}
 	if opts.Debug {
@@ -295,7 +334,7 @@ func (w *World) World() *game               { return w.g }
 // Module priorities. Same numbers as the other demo on purpose: a game that needs
 // a different order should be able to see the difference at a glance.
 const (
-	prioInput   = 1
+	prioInput   = 0 // sample before anything reads the map, pause screen included
 	prioWorld   = 10
 	prioBG      = 400
 	prioRender  = 500

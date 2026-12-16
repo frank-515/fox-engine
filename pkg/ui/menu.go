@@ -66,8 +66,21 @@ func NewMenu(sc *Scene, title string, rows []MenuRow) *Menu {
 	m := &Menu{scene: sc, st: menuState{n: len(rows)}}
 	th := sc.Theme
 
-	rowH := 16
+	// Rows are sized from the font, not from a number picked when the font was
+	// half this size. A 12px CJK face has no spare pixel: a 16px row left the
+	// glyphs touching both borders, and the focus ring (two pixels outside the
+	// row) then read as a second ruling line through the label — the pause menu
+	// looked like doubled text. Eight pixels of breathing room is one ring plus
+	// two rows of margin on each side.
+	rowH := int(sc.Line) + 8
+	// Width follows the longest label so a longer row (or a translation) widens
+	// the panel instead of clipping. 28 is the ring and the hint arrow's room.
 	w := 156
+	for _, r := range rows {
+		if need := sc.measure(r.Label) + th.Pad*2 + 28; need > w {
+			w = need
+		}
+	}
 	h := th.Pad*2 + len(rows)*(rowH+th.Spacing) - th.Spacing
 	if title != "" {
 		h += int(sc.Line) + th.Spacing

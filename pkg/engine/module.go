@@ -46,6 +46,21 @@ type Drawer interface {
 	Draw(*Ctx, *ebiten.Image)
 }
 
+// DrawOrder is the optional half of Priority for modules whose two orders differ.
+//
+// Update order and draw order are not the same question, and one screen hit the
+// contradiction: the pause menu must update before the world (so Escape stops the
+// game on the keystroke) and draw after it (so the menu covers the game). With a
+// single Priority it had to pick one and be wrong about the other — and what it
+// picked was "update first", which put the menu under the world's sprites and
+// under the debug wireframes at 900.
+//
+// A module that implements this is sorted by it for drawing only. Lower draws
+// first, exactly like Priority.
+type DrawOrder interface {
+	DrawPriority() int
+}
+
 // Closer releases what Init acquired: open files, watchers, goroutines, audio
 // voices. It is optional, and run once in reverse Init order — the engine calls
 // it on the way out of Run, and a harness calls it through Engine.Close.

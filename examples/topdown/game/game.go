@@ -17,6 +17,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/vector"
 	"github.com/yohamta/donburi"
 
+	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/assets"
 	"github.com/frank-515/fox-engine/pkg/attr"
 	"github.com/frank-515/fox-engine/pkg/audio"
@@ -108,6 +109,10 @@ const (
 	actFire   input.Action = "fire"
 	actReload input.Action = "assets.reload"
 	actMute   input.Action = "audio.mute"
+	// Pause is an action, not a hard-coded key: it shows up in the rebinding page
+	// like every other control, and a headless harness can press it by name
+	// (`press pause`) instead of synthesising an OS keystroke.
+	actPause input.Action = "pause"
 )
 
 var (
@@ -210,7 +215,12 @@ type game struct {
 	// paused freezes the world while a menu is up. The engine keeps running its
 	// three phases; only this game's simulation stops, which is what the UI has
 	// to be able to ask for.
-	paused bool
+	// pause is the shared pause screen. The sim asks it instead of keeping a flag,
+	// so "is a menu up" has one answer rather than two that can disagree.
+	pause *demohost.Pause
+	// eng is kept for the one thing a widget callback cannot do: ask the loop to
+	// stop without skipping Close.
+	eng *engine.Engine
 
 	hotReload bool
 	watch     *assets.Watcher // nil when watching is off or unavailable
@@ -419,7 +429,7 @@ func (g *game) refreshFrames() error {
 // FixedUpdate owns gameplay: input, movement, shooting and the physics step, all
 // on the fixed clock so behaviour does not change with the frame rate.
 func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
-	if !g.seeded || g.paused {
+	if !g.seeded || g.paused() {
 		return
 	}
 	stepStart := time.Now()
@@ -487,7 +497,7 @@ func (g *game) FixedUpdate(c *engine.Ctx, dt float64) {
 // Update advances the camera and polls the asset files. Variable-rate work, as
 // promised by the three-phase loop.
 func (g *game) Update(c *engine.Ctx) {
-	if !g.seeded || g.paused {
+	if !g.seeded || g.paused() {
 		return
 	}
 	g.alpha = c.Clock.Alpha
@@ -795,8 +805,10 @@ func (g *game) setupAudio() {
 		}
 		log.Printf("audio: %s -> %s", path, f)
 	}
-	g.au.SetSfxVolume(0.7)
-	g.au.SetMusicVolume(0.45)
+	// Volumes come from the player's settings, not from a constant: the knob in
+	// the settings screen has to be the knob that changes what you hear.
+	demohost.BindAudio(g.au)
+	demohost.ApplyAudio(demohost.Live())
 	if err := g.au.PlayMusic(clipBGM, 2.5); err != nil {
 		log.Printf("audio: music: %v", err)
 	}
@@ -1177,4 +1189,26 @@ func (g *game) drawGround(dst *ebiten.Image) {
 		p := g.cam.WorldToScreen(core.V(view.X, y))
 		vector.DrawFilledRect(dst, float32(math.Round(p.X)), float32(math.Round(p.Y)), float32(g.cam.ViewW), float32(z), colGrid, false)
 	}
+}
+
+// paused is one question asked from two places (the sim and the module gate):
+// is a menu over the field.
+func (g *game) paused() bool { return g.pause != nil && g.pause.Paused() }
+
+// engine is the engine the pause screen quits through. It is nil only inside the
+// constructors, before the world has one.
+func (g *game) engine() *engine.Engine { return g.eng }
+
+// applyBindings installs a rebind into the live map, with this game's own table as
+// the base so keys the shared default does not know (fire, reload, mute) survive.
+func (g *game) applyBindings(over map[string][]string) {
+	tbl := input.Table{Keys: map[string][]string{}}
+	for _, b := range gameBindings {
+		names := make([]string, 0, len(b.keys))
+		for _, k := range b.keys {
+			names = append(names, k.String())
+		}
+		tbl.Keys[b.name] = names
+	}
+	g.in.ApplyTable(tbl.With(over))
 }

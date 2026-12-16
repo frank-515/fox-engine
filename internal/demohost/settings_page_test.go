@@ -4,6 +4,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/frank-515/fox-engine/pkg/settings"
@@ -123,7 +124,7 @@ func TestPageResetRestoresDefaultsAndSaves(t *testing.T) {
 
 	p.Scene.FocusOn("settings.reset")
 	p.Scene.Update(ui.Input{Activate: true})
-	if p.S != settings.Default() {
+	if !reflect.DeepEqual(p.S, settings.Default()) {
 		t.Fatalf("reset left %+v", p.S)
 	}
 	back, _, err := settings.Load(path)

@@ -27,6 +27,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 
+	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/text"
 	"github.com/frank-515/fox-engine/pkg/ui"
@@ -162,6 +163,10 @@ func NewWorld(opts Options) (*World, error) {
 		NoQuitKey: true,
 	})
 	eng.Add(&screenModule{w: w})
+	// F10 opens the one real settings screen. These demos draw their own panels on
+	// purpose — a pause menu on top would be chrome over the exhibit — so they get
+	// the settings page without the menu.
+	eng.Add(demohost.NewKeysPage(viewW, viewH, nil))
 	w.eng = eng
 	return w, nil
 }

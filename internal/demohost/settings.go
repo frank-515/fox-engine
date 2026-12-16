@@ -8,6 +8,7 @@ import (
 
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/settings"
+	foxtext "github.com/frank-515/fox-engine/pkg/text"
 )
 
 // LoadSettings reads the player's settings file and reports what it had to repair.
@@ -53,6 +54,20 @@ var current = settings.Default()
 
 // Live is the settings in force right now.
 func Live() settings.Settings { return current }
+
+// OpenSettings is the settings screen every demo opens from its pause menu: live
+// values, applied through ApplyAudio, and written to the player's file.
+func OpenSettings(w, h int, font *foxtext.Font, push func(Layer), onBindings func(map[string][]string)) *Page {
+	p := NewPage(w, h, font, Live(), nil)
+	p.Path = SettingsPath()
+	p.Push = push
+	p.OnBindings = onBindings
+	// Rebuild: the 控制 button only exists when there is somewhere to open it, and
+	// the constructor ran before Push was known — a button that does nothing is
+	// worse than no button.
+	p.build(w, h, font)
+	return p
+}
 
 // SettingsPath is where this machine keeps the player's settings, or "" when there
 // is no config directory (a locked-down container, a test).

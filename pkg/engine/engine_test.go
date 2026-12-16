@@ -115,3 +115,36 @@ func TestNewWiresContext(t *testing.T) {
 		t.Fatal("context must share the engine clock and bus")
 	}
 }
+
+// drawOver is a module that draws late but updates early: the pause menu's shape.
+type drawOver struct {
+	probe
+	drawAt int
+}
+
+func (d *drawOver) DrawPriority() int { return d.drawAt }
+
+func TestClassifyGivesDrawItsOwnOrder(t *testing.T) {
+	// Update order: early (1) then late (500). Draw order: late (500) then early
+	// (950), and the two must not be the same slice — this is the pause menu under
+	// the world's sprites if they are.
+	early := &drawOver{probe: probe{name: "a-menu", priority: 1, update: false}, drawAt: 950}
+	late := &drawOver{probe: probe{name: "z-world", priority: 500}, drawAt: 500}
+
+	p, err := classify([]Module{late, early})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := p.updates[0].(Module).Name(); got != "a-menu" {
+		t.Fatalf("update order: got %q first, want the menu", got)
+	}
+	if got := p.draws[0].drawName(); got != "z-world" {
+		t.Fatalf("draw order: got %q first, want the world under the menu", got)
+	}
+	// A module with no DrawPriority still draws by Priority.
+	plain := &probe{name: "hud", priority: 700, draw: true}
+	p2, _ := classify([]Module{plain, early})
+	if got := p2.draws[0].drawName(); got != "hud" {
+		t.Fatalf("plain drawer: got %q first, want hud (700 < 950)", got)
+	}
+}

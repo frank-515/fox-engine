@@ -17,6 +17,10 @@ import (
 	"fmt"
 	"image"
 
+	"github.com/hajimehoshi/ebiten/v2"
+
+	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/input"
 	"github.com/frank-515/fox-engine/pkg/settings"
 	foxtext "github.com/frank-515/fox-engine/pkg/text"
 	"github.com/frank-515/fox-engine/pkg/ui"
@@ -36,8 +40,18 @@ type Page struct {
 	// Path is where commits are written. Empty means "do not persist", which is
 	// what a capture and a test want.
 	Path string
+	// Push opens a nested page (the controls screen) above this one. nil disables
+	// the 控制 button, which is what a test that only cares about the window rows
+	// wants.
+	Push func(Layer)
+	// OnBindings is told the new table whenever the player rebinds a key, so a
+	// running game applies it without a restart.
+	OnBindings func(map[string][]string)
 
 	apply   func(settings.Settings)
+	w, h    int
+	font    *foxtext.Font
+	theme   ui.Theme
 	status  *ui.Node
 	note    string
 	saveErr error
@@ -68,11 +82,30 @@ func (p *Page) Closed() bool { return p.closeen }
 // Close asks the screen to go away, for a host that has its own Esc handling.
 func (p *Page) Close() { p.closeen = true }
 
+// Update feeds one frame of intent. It makes Page a Layer, so the pause menu can
+// push it on top of a stopped game without knowing what a settings row is.
+func (p *Page) Update(c *engine.Ctx) {
+	if p.Scene == nil {
+		return
+	}
+	p.Scene.Update(readUIInput(c))
+}
+
+// Draw paints the page.
+func (p *Page) Draw(dst *ebiten.Image) {
+	if p.Scene == nil || dst == nil {
+		return
+	}
+	p.Scene.Draw(dst)
+}
+
 // build lays the whole page out for the current theme. It is called again when the
 // theme changes, because the theme is a parameter of the scene and not a colour
 // swap: rebuilding is cheaper to reason about than mutating every node.
 func (p *Page) build(w, h int, font *foxtext.Font) {
-	sc := ui.NewScene(w, h, themeFor(p.S.Theme), nil, 12)
+	p.w, p.h, p.font = w, h, font
+	p.theme = themeFor(p.S.Theme)
+	sc := ui.NewScene(w, h, p.theme, nil, 12)
 	if font != nil {
 		sc.SetFont(font)
 	}
@@ -190,18 +223,31 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 		p.commit()
 	}
 
-	// Buttons.
+	// Buttons. Widths adapt to the canvas: the settings page is used on 480-wide
+	// demos and on the 660-wide launcher, and three fixed 110px buttons overflow
+	// the first one.
 	by := y + 8
-	win.Add(&ui.Node{Kind: ui.Button, Name: "settings.reset",
-		Rect: image.Rect(x, by, x+110, by+28), Text: "恢复默认",
-		Press: func(*ui.Node) {
-			p.S = settings.Default()
-			p.applyAndSave()
-			p.build(w, h, font)
-		}})
-	win.Add(&ui.Node{Kind: ui.Button, Name: "settings.close",
-		Rect: image.Rect(x+120, by, x+230, by+28), Text: "关闭",
-		Press: func(*ui.Node) { p.closeen = true }})
+	bw, bgap := 100, 8
+	if cw < 3*bw+2*bgap {
+		bw = (cw - 2*bgap) / 3
+	}
+	bx := x
+	button := func(name, label string, act func()) {
+		win.Add(ui.NewButton(name, label, image.Rect(bx, by, bx+bw, by+28), func(*ui.Node) { act() }))
+		bx += bw + bgap
+	}
+	button("settings.reset", "恢复默认", func() {
+		p.S = settings.Default()
+		p.applyAndSave()
+		p.build(w, h, font)
+	})
+	if p.Push != nil {
+		button("settings.controls", "控制", func() {
+			p.Push(NewControlsPage(p.w, p.h, p.font, p.theme,
+				input.DefaultTable().With(p.S.Bindings), p.bindControls))
+		})
+	}
+	button("settings.close", "关闭", func() { p.closeen = true })
 
 	p.status = &ui.Node{Kind: ui.Label, Name: "settings.status",
 		Rect: image.Rect(x, by+38, x+cw, by+58), Text: p.statusLine()}
@@ -220,6 +266,26 @@ func (p *Page) build(w, h int, font *foxtext.Font) {
 	}
 	sc.FocusOn("settings.mode")
 	sc.SetFocusRing(true)
+}
+
+// SetPush is how the pause stack hands a page the ability to open another one.
+func (p *Page) SetPush(f func(Layer)) {
+	if p.Push == nil && f != nil && p.w > 0 {
+		p.Push = f
+		p.build(p.w, p.h, p.font)
+		return
+	}
+	p.Push = f
+}
+
+// bindControls stores a rebind and tells the running game, in that order: the file
+// and the live map must not be able to disagree after the player closes the screen.
+func (p *Page) bindControls(tbl map[string][]string) {
+	p.S.Bindings = tbl
+	p.commit()
+	if p.OnBindings != nil {
+		p.OnBindings(tbl)
+	}
 }
 
 // commit validates, applies and saves — in that order, so a value that got repaired
@@ -247,6 +313,9 @@ func (p *Page) applyAndSave() {
 	if p.Path != "" {
 		p.saveErr = settings.Save(p.Path, s)
 	}
+	// The mixer is the one consumer of these values that is not the window, and it
+	// has to hear about a change on the same frame the row moved.
+	ApplyAudio(s)
 }
 
 // statusLine is what the player needs to know: whether it stuck, and where.
@@ -283,6 +352,10 @@ func themeIndex(name string) int {
 
 // themeFor maps a stored name onto a skin, falling back to the default: an unknown
 // name from a newer build must not blank the screen.
+// ThemeFor is the name-to-theme mapping, exported for the demos: a save screen or a
+// pause screen built outside this package must look like the settings screen.
+func ThemeFor(name string) ui.Theme { return themeFor(name) }
+
 func themeFor(name string) ui.Theme {
 	switch name {
 	case "light":

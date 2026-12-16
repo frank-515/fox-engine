@@ -104,7 +104,11 @@ type System struct {
 	master       float64 // smoothed, applied to every voice
 	masterTarget float64
 	masterRate   float64 // units per second while ramping
-	muted        bool
+	// volume is the player's own master setting, kept separate from master so a
+	// mute does not destroy it: unmuting must come back to the slider's value and
+	// not to 1.
+	volume float64
+	muted  bool
 
 	sfxVol   float64
 	musicVol float64
@@ -135,6 +139,7 @@ func New(be Backend) *System {
 		clips:        make(map[string]*PCM),
 		master:       1,
 		masterTarget: 1,
+		volume:       1,
 		sfxVol:       defaultSfx,
 		limit:        defaultLimit,
 		musicVol:     defaultMusic,
@@ -323,17 +328,33 @@ func (s *System) SfxVolume() float64   { return s.sfxVol }
 func (s *System) MusicVolume() float64 { return s.musicVol }
 
 // Mute silences everything by ramping the master volume, so the change is not a
-// click. Unmuting ramps back to the previous level.
+// click. Unmuting ramps back to the player's own volume, not to 1: a player who
+// muted at 30% expects to come back at 30%.
 func (s *System) Mute(on bool) {
 	s.muted = on
 	if on {
 		s.masterTarget = 0
 		s.mutedBy++
 	} else {
-		s.masterTarget = 1
+		s.masterTarget = s.volume
 	}
 	s.masterRate = 1 / masterRampSeconds
 }
+
+// SetMaster sets the player's master volume, 0..1, and ramps to it. It is the
+// player's slider, not the value in effect: while muted the system stays silent
+// and keeps the number, so the settings screen and the mixer cannot disagree.
+func (s *System) SetMaster(v float64) {
+	s.volume = clamp01(v)
+	if !s.muted {
+		s.masterTarget = s.volume
+	}
+	s.masterRate = 1 / masterRampSeconds
+}
+
+// Volume is the player's master volume, the value a settings slider shows. The
+// value actually applied this frame is Master.
+func (s *System) Volume() float64 { return s.volume }
 
 // ToggleMute flips the state and returns the new one.
 func (s *System) ToggleMute() bool {

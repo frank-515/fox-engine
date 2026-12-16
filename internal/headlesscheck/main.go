@@ -542,14 +542,37 @@ func checkUI() {
 	ok("ui: cancelling leaves the page as it was", findUI(after.UI, "confirm.yes") == nil && findUI(after.UI, "resolution") != nil,
 		fmt.Sprintf("%d widgets after cancel", after.Count))
 
-	// A world without widgets must say so instead of inventing an empty screen.
-	// topdown is that world: the shooter draws its HUD from the renderer and has no
-	// control tree at all.
-	sprites := start("ui-none", "-game", "topdown")
+	// A world with no UI layer still has to say so rather than fake an empty
+	// screen. Every demo now gets a *demohost.UIHost (the widget demos always had
+	// one; the shooter grew a pause menu in R1), so that refusal is proved by the
+	// protocol's own unit test (pkg/headless/ui_test.go) instead of by a demo that
+	// no longer exists in that shape.
+
+	// The shooter: a closed menu is "no widgets", and the pause action opens one
+	// that a name-walking tool can then click through to the settings page. This is
+	// the whole "AI 操作器" premise in one assertion — if it holds, a tool can drive
+	// any screen without knowing a single pixel coordinate.
+	sprites := start("ui-topdown", "-game", "topdown")
 	defer sprites.stop()
-	none := sprites.cmd(headless.Request{Cmd: "ui"})
-	ok("ui: a sprite-only world refuses to list widgets", !none.OK && strings.Contains(none.Error, "no UI layer"),
-		fmt.Sprintf("ok=%v err=%s", none.OK, none.Error))
+	closed := sprites.cmd(headless.Request{Cmd: "ui"})
+	ok("ui: the shooter's closed menu lists no widgets and is not an error",
+		closed.OK && closed.Count == 0,
+		fmt.Sprintf("ok=%v count=%d err=%s", closed.OK, closed.Count, closed.Error))
+
+	// hold, not press: press only queues a tap for the next step, and this check is
+	// about the frame the menu opens on.
+	sprites.cmd(headless.Request{Cmd: "hold", Action: "pause", N: 1})
+	opened := sprites.cmd(headless.Request{Cmd: "ui"})
+	setting := findUI(opened.UI, "menu.设置")
+	if setting == nil {
+		fail("ui: the pause action opens the menu", fmt.Sprintf("count=%d err=%s", opened.Count, opened.Error))
+		return
+	}
+	went := sprites.cmd(headless.Request{Cmd: "click", X: centerX(setting.Rect), Y: centerY(setting.Rect)})
+	walked := sprites.cmd(headless.Request{Cmd: "ui"})
+	ok("ui: a tool can walk the pause menu to the settings page by name",
+		went.OK && went.Hit == "menu.设置" && findUI(walked.UI, "settings.volume") != nil,
+		fmt.Sprintf("hit=%q widgets=%d err=%s", went.Hit, walked.Count, went.Error))
 
 	// The platformer gained a UI layer in P20 (the dialogue box), and it starts
 	// hidden: the honest answer is "no widgets on screen", not an error and not a
