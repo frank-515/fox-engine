@@ -14,7 +14,9 @@ import (
 	"image/color"
 	"io"
 	"io/fs"
+	"math"
 	"os"
+	"strings"
 	"sync/atomic"
 
 	gtfont "github.com/go-text/typesetting/font"
@@ -42,6 +44,20 @@ const (
 type Font struct {
 	Size        float64
 	LineSpacing float64
+
+	// Snap rounds a single-line string's left edge and top to whole pixels.
+	//
+	// A pixel font is drawn by a shaper that antialiases outlines: put a 12px
+	// glyph at x=212.25 and every stroke lands between two pixels, so 汉字 comes
+	// out as grey mush instead of solid strokes. Snapping is what keeps the text
+	// layer on the same grid as the art. It is on by default; turn it off only
+	// for text that is meant to move smoothly, like a scrolling ticker.
+	Snap bool
+
+	// Shadow, when non-nil, is drawn one pixel right and down before the text.
+	// HUD text sits on a noisy 3D floor: even a perfect glyph reads as blur
+	// without a dark edge to separate it from what is behind it.
+	Shadow color.Color
 
 	// id keys the per-font caches (rune advances, wrapped layouts). Two fonts cut
 	// from the same source at the same size are separate entries; that only
@@ -107,7 +123,7 @@ func LoadBytes(data []byte, size float64) (*Font, error) {
 	face := &etext.GoTextFace{Source: src, Size: size}
 	parsed, perr := gtfont.ParseTTF(bytes.NewReader(data))
 
-	f := &Font{Size: size, id: int(nextFontID.Add(1)), face: face}
+	f := &Font{Size: size, Snap: true, id: int(nextFontID.Add(1)), face: face}
 	if perr == nil {
 		f.sources = []*gtfont.Face{parsed}
 	}
@@ -150,6 +166,29 @@ func (f *Font) DrawAlign(dst *ebiten.Image, s string, x, y float64, align Align,
 	if f == nil || dst == nil || s == "" {
 		return
 	}
+	// Align is resolved here rather than handed to the shaper, because only then
+	// can the result be rounded: AlignCenter inside the shaper centres on a
+	// half-advance and the string lands half a pixel to the left, which is the
+	// blur this method exists to avoid. Multi-line strings keep the shaper's own
+	// alignment, since a block's x is the block's edge and not a baseline.
+	if f.Snap && !strings.ContainsRune(s, '\n') {
+		w, _ := f.Measure(s)
+		switch align {
+		case Center:
+			x -= w / 2
+		case Right:
+			x -= w
+		}
+		x, y, align = math.Round(x), math.Round(y), Left
+	}
+	if f.Shadow != nil {
+		f.draw(dst, s, x+1, y+1, align, f.Shadow)
+	}
+	f.draw(dst, s, x, y, align, clr)
+}
+
+// draw is one pass of DrawAlign with the alignment already decided.
+func (f *Font) draw(dst *ebiten.Image, s string, x, y float64, align Align, clr color.Color) {
 	op := &etext.DrawOptions{}
 	op.LineSpacing = f.LineSpacing
 	switch align {

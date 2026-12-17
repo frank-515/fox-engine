@@ -2079,3 +2079,33 @@ go test ./pkg/gfx3d -run SubPixel -v
 FOX_CAPTURE=/tmp/p0 FOX_CAPTURE_FRAME=190 go run ./examples/ember -auto -seed 7 -map 0
 make visreg        # 26 baselines match
 ```
+
+---
+
+## ㊻ 文本层：汉字为什么会糊，以及怎么止住
+
+### 它保证什么
+
+- **用设计字号，不缩放**：Fusion Pixel 是 12px 的脸（`fusion-pixel-12px-sc.ttf`）。`Examples/ember` 之前用 11 号，等于把轮廓整体缩了 11/12——**每一个汉字的边缘都落在两个像素之间**，而着色器（shaper）永远开着抗锯齿，于是笔画被摊成灰色。同一句「光会咬人」：11 号下图里的「口」已经碎掉，「会」的横竖连不上；12 号下是干净的 12px 像素字。这不是渲染后端的问题，是字号没对准设计值。
+- **单行文本落在整像素上（`Font.Snap`，默认开）**：居中和右对齐以前是交给 shaper 的 `AlignCenter/AlignEnd` 去算的，基准点因此经常落在半像素上——一个字都还没画，整串已经虚了。现在 `DrawAlign` 自己量宽、自己减半、再 `math.Round`，然后把对齐方式改成左对齐交给 shaper。多行块保留 shaper 的对齐（块的 x 是块的边，不是基线）。
+- **HUD 文字有 1px 暗边（`Font.Shadow`）**：字压在会动、有噪点的地板上，就算像素完美也读成模糊。阴影先画一遍 `(x+1, y+1)`，再画正面；`ember` 里设成 `RGBA{0,0,0,190}`。
+- **所有示例一起变清楚**：`Snap` 在 `LoadBytes` 里默认打开，所以 `uilab`/`enchant`/`sokoban`/`platformer` 和暂停菜单的文字也走在整像素上（这四类画面本来就落在整数坐标，26 张基线里只有 `ember` 两张真的变了像素）。
+
+### 它不保证什么
+
+- **不换字体、不做字形替换**：仍是一个 12px 的脸，没有 24px 的标题脸。`sokoban` 的 24 号大字是同一张脸放大——**放大就是糊**，那是一处待改的地方。
+- **不做字距/断行优化**：`DrawBlock` 仍是按宽度硬换行，中文没有避头尾。
+- **阴影只有一个方向**：`(+1,+1)`，没有描边（四向）。压在纯黑区域上的白字会少一点厚度。
+- **`Snap` 会让缓慢滚动的文字跳**：它按整像素取整，滚动条一类的动画文字要显式关掉。
+
+### 怎么验（不要声音）
+
+```bash
+export CGO_ENABLED=0 FOX_NO_AUDIO=1
+
+# 两张 ember 基线：HUD 与横幅的汉字应该是实心笔画 + 1px 暗边
+make visreg        # 26 baselines match
+
+# 放大看：把 480x270 的帧裁一块放大 6 倍，笔画应当是纯色方块而不是灰阶渐变
+FOX_CAPTURE=/tmp/tt FOX_CAPTURE_FRAME=190 go run ./examples/ember -auto -seed 7 -map 0
+```

@@ -32,7 +32,17 @@ func loadFont(path string) (*text.Font, error) {
 			}
 		}
 	}
-	return text.LoadFile(path, 11)
+	// 12 is the design size of Fusion Pixel 12px. At 11 the outline is scaled
+	// by 11/12 and every CJK edge lands between two pixels, so the shaper's
+	// antialiasing turns 汉字 into grey mush; at the design size the outlines
+	// sit on the grid and rasterise as solid pixels.
+	// A 1px dark edge: this text sits on a lit, mottled floor, and a glyph with
+	// no separation behind it reads as blur even when it is pixel-perfect.
+	f, err := text.LoadFile(path, 12)
+	if err == nil {
+		f.Shadow = color.RGBA{0, 0, 0, 190}
+	}
+	return f, err
 }
 
 // drawDot is one spark or one HUD pip: a filled circle with no texture.
