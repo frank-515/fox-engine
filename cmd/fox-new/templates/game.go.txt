@@ -16,6 +16,7 @@ import (
 
 	"github.com/frank-515/fox-engine/pkg/core"
 	"github.com/frank-515/fox-engine/pkg/engine"
+	"github.com/frank-515/fox-engine/pkg/headless"
 )
 
 const (
@@ -109,6 +110,47 @@ func (w *World) Snapshot() (any, error) {
 		Frame: w.frame,
 		Pos:   [2]float64{w.pos.X, w.pos.Y},
 		Speed: w.vel.Len(),
+	}, nil
+}
+
+// Sprites is the last frame's draw list, for "what is on screen". Naming the
+// square is what makes pick and hierarchy answer with a name instead of a rect;
+// a real game returns its render queue here in the same shape.
+func (w *World) Sprites() []headless.Sprite {
+	const half = 8.0
+	box := [4]float64{w.pos.X - half, w.pos.Y - half, w.pos.X + half, w.pos.Y + half}
+	s := headless.Sprite{
+		Order: 0, Name: "square", Layer: 1, SortY: w.pos.Y,
+		Pos: [2]float64{w.pos.X, w.pos.Y}, Bounds: box, Screen: box,
+	}
+	return []headless.Sprite{s}
+}
+
+// Hierarchy implements headless.Hierarchical: the frame explained as a camera
+// and an ordered node list. The camera is the identity view because this demo
+// draws in canvas coordinates; a camera-based game fills in its view here.
+func (w *World) Hierarchy() (headless.Hierarchy, error) {
+	sprites := w.Sprites()
+	nodes := make([]headless.Node, 0, len(sprites))
+	drawn, culled := 0, 0
+	for i, s := range sprites {
+		n := headless.Node{Order: i, Name: s.Name, Layer: s.Layer, SortY: s.SortY,
+			World: s.Bounds, Screen: s.Screen, Culled: s.Culled}
+		if n.Culled {
+			culled++
+		} else {
+			drawn++
+		}
+		nodes = append(nodes, n)
+	}
+	return headless.Hierarchy{
+		Camera:  headless.CameraInfo{Zoom: 1, Projection: "ortho", View: [4]float64{0, 0, viewW, viewH}},
+		Layers:  headless.GroupLayers(nodes),
+		Nodes:   nodes,
+		Sprites: len(nodes),
+		Drawn:   drawn,
+		Culled:  culled,
+		Frame:   w.frame,
 	}, nil
 }
 

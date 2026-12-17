@@ -39,8 +39,8 @@ tools/font-src/*.ttf
 # binaries built by hand at the repo root
 /fox-arena
 /fox
-/topdown
-/platformer
-/diorama
-/enchant
-/uilab
+/hello
+/ember
+/splinter
+/smash
+/storeart

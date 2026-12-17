@@ -1,17 +1,20 @@
-# Fox Engine 现状与下一步
+# Fox Engine 现状
 
-- 版本：`v0.20.0-story`
-- 日期：2026-12-16
-- 用途：一页看懂"现在有什么、缺什么、下一步做什么"。细节在 `docs/SUBSYSTEMS.md`（API）、
-  `docs/ACCEPTANCE.md`（12 项验收，逐项证据+命令）、`docs/DEPENDENCIES.md`（依赖）、
-  `docs/DECISIONS.md`（每个决定的理由）、`docs/AUDIT.md`（启动链路与生命周期审计）、`PLAN.md`（原始路线图）。
+- 分支：`main`（**引擎模板**，只有引擎 + 起步 demo `examples/hello`）
+- 用途：一页看懂引擎现在有什么、缺什么、怎么起一个新游戏。
+  细节在 `docs/SUBSYSTEMS.md`（API）、`docs/STABILITY.md`（每个包的稳定级别）、
+  `docs/HEADLESS.md`（无头协议）、`docs/MCP.md`（AI 开发桥）、`docs/WORKFLOW.md`（分支怎么用）、
+  `docs/DECISIONS.md`（每个决定的理由）、`docs/ACCEPTANCE.md`（引擎验收历史）、`PLAN.md`（原始路线图）。
+
+游戏项目不在 `main` 上：`ember`（《余烬擂台》Ember Ring）和 `splinter`（《碎光》Splinter）
+各自是一个从模板拉出来的分支，见 `docs/WORKFLOW.md`。
 
 ---
 
 ## 一、它现在是什么
 
-一个 **Go + Ebiten 的 2D 通用引擎**：不绑定视角（俯视/横版/单屏共用一套正交相机），
-不绑定玩法，游戏通过模块注册接入。游戏示例只是验收手段，不是产品。
+一个 **Go + Ebiten 的 2D/3D 通用引擎**：不绑定视角、不绑定玩法，游戏通过模块注册接入。
+`main` 上唯一的示例是 `examples/hello`（`fox new` 脚手架生成的方块），它是模板的活体测试。
 
 能做到：
 
@@ -19,207 +22,108 @@
 | --- | --- |
 | 循环 | Update / FixedUpdate / Render 三阶段，各有优先级；固定 60Hz + 渲染插值（alpha） |
 | 时间 | 时间缩放（暂停、顿帧、慢动作共用一条通路） |
-| 渲染 | 立即模式绘制队列（图层 → 同层按 y 排序 → 插入顺序稳定）、视口剔除、整数缩放、480×270 逻辑画布 |
+| 渲染 | 立即模式绘制队列（图层 → 同层按 y 排序 → 插入顺序稳定）、视口剔除、整数缩放、480×270 逻辑画布；像素/平滑两种呈现（`FOX_STYLE`） |
 | 相机 | 正交 + 等距（2:1）+ 任意旋转/缩放、边界夹取、平滑跟随、震屏、屏幕↔世界互转、像素对齐 |
-| 动画 | 帧动画片段 + 播放器（幂等 Play、变速、非循环结束判定）；**事件帧**（`Clip.At(frame,name).AtArg(frame,name,arg)`，`Update` 返回本帧事件（帧号/名/参数/轨道），循环回绕分段处理，`Set.Validate()` 一次报全部内容错误）；**混合器** `Mixer`（Play/Queue/Fade/Blend1D/Layer，权重互补、出场轨道不发事件、同帧同名去重）；**状态机** `Machine`（节点 + 箭头 + `AnyState` + `ExitTime`/`Duration`/`Interrupt`，参数 float/bool/trigger，条件 `> < == !=`，同 tick 取列表第一条、trigger 只在胜出的那条里消费，`Update` 输出 `[]Sample` 与事件，`History` 留 16 条）；**混合树** `Tree`（1D 按 X 相邻两点分权、2D simple 三重心权重，节点内 N 条片段同时前进）；**FSM JSON** `LoadFSM` + `Reload`（坏文件保留旧定义并报错） |
+| 动画 | 帧动画片段 + 播放器；事件帧；混合器 `Mixer`；状态机 `Machine`（JSON 可重载）；1D/2D 混合树 `Tree` |
 | 流程 | 关卡切换编排：淡出 → 释放旧场景 → 加载新场景 → 淡入 |
-| 存档 | 原子写（临时文件 + Sync + Rename）、"没有"与"坏了"分开报错、用户配置目录；**schema 版本 + 迁移链**（`Codec`、`RenameKey`/`EditKeys`、高版本拒绝、断链指名）；**槽位**（`Slotted`：1 自动 + 3 手动，meta 走旁路 `slots.json`，旧单文件 `Adopt` 迁入） |
+| 存档 | 原子写、schema 版本 + 迁移链、1 自动 + 3 手动槽位（meta 旁路） |
 | 背景 | 多层视差，可平铺，整像素瓦片自动对齐 |
-| 文字 | 中文/日文/韩文（Fusion Pixel 12px 像素字体），字形缓存；**UAX #14 自动断行 + 中文禁则**、富文本（按段上色，超行补 `…`）、字面链兜底、缺字可查（`Has`/`Missing`，缺字照画方块不静默吞掉） |
-| 物理 | AABB 空间：六层 + 独立 Sensor、轴分离滑动、子步进防穿透、单向平台、斜坡、台阶辅助、Enter/Stay/Exit 走队列 |
-| 刚体 | Box2D v3（纯 Go 移植）：堆叠/斜坡/关节、Hit 事件、求解器线框，与 AABB 空间并存 |
-| 输入 | 动作名 → 键/手柄绑定，可注入输入源（录像、脚本、测试），设备自动切换，死区 |
-| ECS | donburi 薄包装：延迟销毁、`Position`/`Velocity`/`Name` 三个约定组件 |
-| 素材 | 单一 `manifest.json`、按场景加载/卸载（引用计数）、fsnotify 热重载（61ms）+ 轮询退路、F5 强制重载 |
-| 打包 | `atlasgen` 图集工具、`pakgen` → `.pak`（zip + 清单 + 逐文件 SHA-256）、字体子集化（7.3 MB → 741 KB） |
-| 画面 | **着色器**：精灵可挂 Kage（`Sprite.Shader`/`Uniforms`）；**后处理链**：世界 → 离屏目标 → N 个全屏 pass（两池 ping-pong、半分辨率、加法混合）→ 屏幕；内置 11 段（dissolve/outline/wave/scanline/grayscale/radial + bright/blur/vignette/chromatic/crt），`Bloom` 配方现成；坐标系跟 device scale 与图集偏移无关（D-370） |
-| 调试 | F1 浮层（FPS/帧时间/alpha/缩放）、F3 分区（`Section{Title,Lines}`：场景树、每总线电平表、素材计数）、F2 线框；**浮层文本可无头 dump**（`overlay` 命令 + `scene.json.debug[]`） |
-| 工程 | 视觉回归（3 张基线逐像素比对，表驱动，全部来自《余烬擂台》）、无头自走对局（`-duel` 报告判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表（现在只有一条：《余烬擂台》）；`doccheck`/`democheck` 挡文档漂移与注册表漂移；**PR 门禁在 CI 上跑（Linux：fmt/vet/test/doc/registry/build + 脚手架往返），GPU 作业走 macOS nightly**；MIT 许可证；**`fox new` 一条命令开新 demo** |
-| 本地化 | `pkg/i18n`：zh/en 两张平铺文本表（112 键）、`T/SetLang/Lang/Langs/N/NativeName`；未知语言回退 zh 不 panic；数字按 locale 走 `message.Printer`（en 下 12345 → `12,345`）；设置页语言行即时生效、写盘、重建整页；`i18ncheck` 挡三种漂移（代码键 ⊆ zh 表、zh 与 en 键集相等、表里无孤儿键）；`FOX_LOCALE=en` 让截图和工具强制一种语言 |
-| 玩法零件 | `prefab`（代码构造 + JSON 覆盖）、`attr`（属性 + 变化事件）、`particles`（确定性池）、`feedback`（顿帧/闪白/飘字） |
-| 剧情 | **关卡脚本** `pkg/script`（条件 flag/var/AND/NOT；动作用引擎自执行 set/unset/add/setvar + 交游戏处理的 say/spawn/goto/sfx/shake；`Timeline` 按延迟）；**触发器** `pkg/trigger`（矩形 zone、once、条件、按 id 排序求值、`Forget` 跨关卡）；**对话** `pkg/dialogue`（图 + 打字机 + 条件选项 + `{变量}` 替换 + 看过哪段进存档）；**对话框** `pkg/ui.DialogueBox`（`dlg.*` 控件名，可点可选，向上生长） |
-| 音频 | WAV/OGG/MP3 按魔数嗅探解码、按名播放、BGM 交叉淡变、静音、`nil` 后端可无头跑；**优先级 + 48 voice 上限**（UI<Effect<Weapon<Voice，严格更低才抢占，同级只丢，丢弃不解码，`Stolen`/`Dropped` 可观测）；**六条总线**（master/music/sfx/ui/voice/ambient，音量 = 推子 × 主音量 × duck，`PlayOn` 指定总线、`SetBusGain` 实时生效）；**ducking**（voice 在播 → music 淡到 0.4，停后 0.5s 回升；调用方自己 `Duck` 过的总线自动规则不抢）；**流式音乐**（`OpenMusic` 分块解码 0.5s 环形缓冲，内存与曲长无关，EOF 自回绕循环）；**电平表** `Levels()`（每总线峰值 dB + 活跃 voice 数，地板 −60 dB） |
-| UI | **一套 API**：`ui.Scene` + 树形 `ui.Node`（相对父节点坐标、每帧布局）。控件 11 种：面板/文字/按钮/开关/滑块/选项/列表/槽位/进度条/分隔线/精灵；浮动窗口可拖可叠可关，槽位可拖放交换，列表滚轮+拖动+惯性，提示与 toast 齐备；控件（`control.go`）与包装（`chrome.go`，`Chrome` 接口可替换）分离 |
-| UI 皮肤 | `Theme` token（16 色 + 6 度量）、三套预设（dark/light/ember）、运行时换肤 |
-| UI 数据量 | **变高列表**（换行行高不一，滚动按像素，1000 行只遍历可见的 ≤12 行）、**虚拟网格**（216 格背包不是 216 个节点）、**单行输入框**（打字/退格/MaxLen/Hint）；布局助手 `Place`/`VBox`/`HBox`/`Theme.Inset`（九宫锚点，不写死坐标） |
-| **3D** | `pkg/gfx3d`：**CPU 光栅 + z-buffer**（逐像素深度、透视正确属性插值、逐像素光照），不再排序、不再细分；`Texture` 是 CPU 位图（测试与无头可读），带 **mip 链**（惰性构建、预乘盒式降采样、环绕采样，逐三角形 LOD；level 0 默认最近邻、`Material.Smooth` 才双线性）、`Material.UVScale` 控制贴图尺度；不透明/`BlendAlpha`/`BlendAdd` 三种混合，先不透明后由远及近两趟；**点光源**（位置 + 半径 + 颜色 + 强度，平滑衰减到零，不投影）；**阴影**（256² 光空间深度图、按场景包围盒自适应、slope-scaled bias + 3×3 PCF）；**法线贴图**（逐顶点切线 + TBN 扰动，`NormalStrength` 0 表示 1）；**后处理**（暗角/泛光/对比度/饱和度/有序抖动，纯函数、逐帧确定性）；**glTF 2.0**（`.gltf`/`.glb`，节点层级烘进顶点、baseColor 线性→sRGB、`KHR_materials_unlit`、`alphaMode`，不取骨骼/动画/相机/灯光）＋ OBJ ＋ billboard；同一渲染器能画满屏，也能画进 UI 里 110×94 的转台，未覆盖像素保持全透明 |
-| **脚本 VM** | `pkg/vm`：自研字节码 VM（26 条指令、闭集），源码 → 字节码（`let` / 赋值 / `if`·`else if` / `while` / `yield` / `return` / 宿主调用），逐帧**燃料**上限（默认 2 万条）、栈上限 64、`Disasm` 反汇编、`Trace` 逐指令钩子、错误带源码行；脚本只能碰宿主给的全局量与宿主函数，无表/闭包/文件/时钟 |
-| 地图 | Tiled `.tmx` → 纯数据（图集/图层/对象/属性），剔除绘制、翻转位、图层偏移与不透明度 |
-| 网络 | `pkg/lockstep`：**命令型 lockstep**（每 tick 每玩家 4 字节，不传状态）、输入延迟 + 预测 + 回滚重演、周期性交换校验和并报 tick + 双方哈希；传输层两实现（`InProc` 可注入延迟/丢包用于无时钟测试，`TCP` 走真 socket，读写各一个 goroutine、队列满报 `ErrBacklog` 而不是阻塞）；单线程 poll 驱动，无 goroutine（除 TCP 的读写泵）、无锁 |
-| AI 开发桥 | MCP over stdio，50 个工具 / 11 个 provider，11 个固定任务，抓帧 + 场景快照契约 + 无头控制 + **控件拾取与点击** + **浮层文本 dump**；可托管的 demo 名单直接查注册表 |
-| **AI 操作器** | 替代可视化编辑器：`pkg/edit`（内容文档按路径读写，8 个动词，**类型不许变 + 错路径喊名字 + 先校验后换树**）、活状态 `inspect/get/set/call/undo`、崩溃包 `pkg/crash`（report/stack/scene/frame）+ `fox_crash`；见 [docs/OPERATOR.md](OPERATOR.md) |
+| 文字 | 中文/日文/韩文像素字体（Fusion Pixel 12px）、字形缓存、UAX #14 断行 + 中文禁则、富文本 span、缺字回退 |
+| 物理 | AABB 空间：六层 + Sensor、轴分离滑动、子步进、单向平台、斜坡、台阶辅助、Enter/Stay/Exit 队列 |
+| 刚体 | Box2D v3（纯 Go 移植）：堆叠/斜坡/关节、Hit 事件、求解器线框 |
+| 输入 | 动作名 → 键/手柄绑定，可注入输入源，设备自动切换，死区；`pkg/settings` 键位表 |
+| ECS | donburi 薄包装：延迟销毁、`Position`/`Velocity`/`Name` |
+| 素材 | 单一 `manifest.json`、按场景加载/卸载（引用计数）、热重载 + 轮询退路、`atlasgen` / `pakgen` / 字体子集化 |
+| 画面 | Kage 着色器、后处理链（11 段内置 + `Bloom` 配方）、2D 光照 `pkg/light` |
+| 调试 | F1 浮层、F3 分区、F2 线框；浮层文本可无头 dump；崩溃包 `pkg/crash` |
+| 本地化 | `pkg/i18n`：zh/en 两张表（69 键）、`T/SetLang/...`；`i18ncheck` 挡漂移；`FOX_LOCALE` 强制语言 |
+| 玩法零件 | `prefab`、`attr`、`particles`、`feedback`、`script`、`trigger`、`dialogue`、`replay`、`playtest`、`vm` |
+| 音频 | WAV/OGG/MP3 解码、BGM 交叉淡变、优先级 + 48 voice 上限、六条总线、ducking、流式音乐、电平表、`nil` 后端可无头跑 |
+| UI | `ui.Scene` + 树形 `ui.Node`、11 种控件、Theme token 三套预设、变高列表、虚拟网格、输入框、`Custom` 节点 |
+| 3D | `pkg/gfx3d`：CPU 光栅 + z-buffer、mip 链、点光源、阴影、法线贴图、后处理、glTF 2.0 / OBJ / billboard |
+| 地图 | Tiled `.tmx` → 纯数据，剔除绘制、翻转位、图层偏移与不透明度 |
+| 网络 | `pkg/lockstep`（命令型 lockstep、预测/回滚/校验和）+ `pkg/netgame`（时钟、房间码大厅、N 人星形中继） |
+| AI 开发桥 | MCP over stdio，50 个工具 / 11 个 provider，抓帧 + 场景快照 + 无头控制 + 控件拾取与点击 |
+| **AI 操作器** | `pkg/edit`（内容文档按路径读写）、活状态 `inspect/get/set/call/undo`、崩溃包；见 `docs/OPERATOR.md` |
+| 工程 | 视觉回归（1 张基线：`hello`，表驱动，全部来自模板 demo）、无头自走、`-race`、确定性时钟；示例注册表一处声明（`internal/demos`），宿主/MCP/Makefile 查表；`doccheck`/`democheck`/`i18ncheck`/`stabilitycheck` 挡漂移；CI 在 Linux 上跑 `make check` + 脚手架往返；MIT；**`fox new` 一条命令开新 demo** |
 
 做不到（有意为之，不是漏做）：
 
-- 骨骼动画（状态机与混合树做在**帧片段**上，没有骨骼/蒙皮/root motion；也没有子状态机嵌套）、雾、HDR/色调映射、多重采样抗锯齿；阴影只做**一盏主光的单张静态图**（无级联、无点光立方图、无体积光）；glTF 只取 bind pose（不读 skin 与动画、不读文件里的相机与灯光）
+- 骨骼动画、子状态机嵌套、雾、HDR/色调映射、多重采样抗锯齿；阴影只做一盏主光的单张静态图
 - 触屏 / 虚拟摇杆（用户已否决）
-- 多平台发行（只保证 macOS 本机 `CGO_ENABLED=0` 构建）
-- **可视化编辑器**（拖拽、面板、属性检查器窗口）：替代品是 AI 操作器（`fox_inspect` / `fox_edit` / `fox_crash`，见 `docs/OPERATOR.md`）；地图仍用 Tiled 或代码，UI 仍是代码，素材仍用脚本
-- 网络同步**到大厅为止**：`pkg/lockstep` 有命令型 lockstep、预测、回滚、校验和交换；`pkg/netgame` 有 60 Hz 逻辑时钟、四字节输入编码、参考世界（`Arena`，定长快照 + 1/256 精度校验和）、每帧门面（`Match`）、房间码大厅（`Room`/`Client`）和 N 人星形中继（`relay`）。**没有**匹配服务、NAT 穿透、中继服务器、加密、运行中重连、服务端权威模拟；`examples/` 五个示例仍是单机，但有了 `cmd/fox-arena`：两个人（最多八个）开两个进程、一个房间码就能对打，无窗口模式（`-seconds N`）连开箱脚本都能验
-- 回放录制：没有录制/回放文件格式，`lockstep` 的帧日志可以为它将来的落点
-- 脚本 VM **没有**函数、闭包、数组/表、`break`/`continue`、字符串库；`yield` 是唯一的并发原语；本期没有任何示例使用它（示例本期删除）
+- 可视化编辑器（拖拽、面板、属性检查器窗口）：替代品是 AI 操作器（`fox_inspect` / `fox_edit` / `fox_crash`）
+- 网络同步到大厅为止：没有匹配服务、NAT 穿透、加密、运行中重连、服务端权威模拟
+- 脚本 VM 没有函数、闭包、数组/表、`break`/`continue`、字符串库
+- 3D 1080p 不做保证：CPU 光栅成本随像素走（480×270 1.6 ms → 960×540 6 ms）
+- Tiled 等距地图：只有正交
 
 ## 二、代码地图
 
-**68 个包**（44 个 `pkg` + 18 个 `internal` + 4 个 `cmd` + 2 个示例包），约 69.5k 行 Go（含测试），
-**878 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
+**68 个包**（44 个 `pkg` + 18 个 `internal` + 4 个 `cmd` + 2 个示例包），约 63.3k 行 Go（含测试），
+**856 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability）全绿。
 
-| 包 | 干什么 | 依赖 |
-| --- | --- | --- |
-| `core` | 数学（`Vec2`/`Rect`）、事件总线、时钟 | 无 |
-| `engine` | 三阶段循环、模块注册、逻辑画布、帧统计 | 仅 `core` |
-| `render` | 绘制队列、排序、剔除、帧快照；**离屏目标 + 多 pass 链**（`Target`/`Pass`/`Chain`/`Bloom`）、精灵挂 Kage（`Sprite.Shader`） | ebiten、`shader` |
-| `shader` | Kage 注册表：懒编译、同名同源缓存、11 个内置程序（6 精灵效果 + 5 后处理） | ebiten |
-| `camera` | 正交 + 等距 + 自由旋转相机（跟随/缩放/边界/震屏/像素对齐） | core |
-| `anim` / `scene` / `save` | 帧动画（含事件帧）+ 混合器、关卡切换编排、存档（版本 + 迁移） | image / 无 / 标准库 |
-| `vm` | 关卡脚本字节码 VM：编译、燃料、反汇编、trace | 标准库 |
-| `settings` | 玩家设置：窗口模式/分辨率/垂直同步/音量/主题/语言 + **键位表**（v2）；旧文件升级、坏值修复并报告、原子写入 | 标准库 |
-| `lockstep` / `netgame` | 命令型 lockstep（预测/回滚/校验和）+ 游戏面向层（时钟、四字节输入、参考世界、`Match`、房间码大厅、N 人星形中继） | 标准库（`netgame` 另需 `lockstep`） |
-| `script` / `trigger` / `dialogue` | 关卡脚本（条件 + 动作 + 时间线）、触发器（矩形 zone/once/条件）、对话图（打字机/条件选项/变量替换）；**三个都只依赖 `script.Env`，互不 import** | 标准库（`dialogue` 另需 `script`） |
-| `parallax` | 多层视差背景 | core、ebiten |
-| `playtest` | 机器人报告 + 阈值判定 | 标准库 |
-| `physics/box2d` | Box2D v3 适配器 + 求解器线框 | `physics`、ebiten |
-| `text` | 字体加载与绘制、`Face()` 给 UI 用 | ebiten text/v2 |
-| `debug` / `debugdraw` | FPS/帧时间面板、线框层 | engine |
-| `ecs` | donburi 包装 + 延迟销毁 | donburi |
-| `input` | 动作映射、注入源、设备切换 | ebiten |
-| `physics` | AABB 空间、六层 + Sensor、接触事件 | core |
-| `assets` | 清单、场景引用计数、Texture 抽象、监听/轮询热重载 | fsnotify |
-| `pak` | `.pak` 读写与校验 | 标准库 |
-| `prefab` / `attr` | 实体模板、属性与变化订阅 | 无（纯逻辑） |
-| `particles` / `feedback` | 粒子池、顿帧/闪白/飘字 | 无（纯逻辑） |
-| `audio` | 解码 + 混音器，后端由使用方实现 | go-mp3 / oggvorbis |
-| `ui` | 单 API 控件层（含 `Custom` 节点：`OnDraw(dst, rect)` 把任意绘制挂进布局树）：`kind.go`（**Kind 行为表**）、`node.go`（树/控件语义）、`scene.go`（拾取/输入/拖放/物理/焦点/Tab 环/`Cancel`）、`edit.go`（文本框：光标/选区/剪贴板，按 rune）、`control.go`、`chrome.go`、`draw.go`、`theme.go`、`input.go`（键鼠 + 手柄十键映射） | ebiten text/v2 |
-| `gfx3d` | 3D：数学/相机/网格/基本体/**CPU 光栅 + z-buffer**/点光源/glTF 2.0/OBJ | ebiten |
-| `headless` | 无头协议（27 命令、`As[T]` 能力链）、会话、客户端、控件拾取/拖放/滚动；**只依赖 ebiten + 标准库** | ebiten |
-| `tilemap` | Tiled 加载 + 剔除渲染 | go-tiled / core |
-| `internal/atlasgen` `pakgen` | 图集打包、`.pak` 生成 | 标准库 |
-| `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、50 个工具（11 个 provider） | 标准库 |
-| `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空；`-game ember` 只调 `demohost.New` | `pkg/headless`、`internal/demohost` |
-| `internal/headlesscheck` | 无头验收（168 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、**对话与选择**、**文档编辑 11 条与活状态 7 条**、与窗口逐字节对比） | 标准库 + `pkg/headless` |
-| `internal/demohost` | **示例胶水**：一套 `Host`/`UIHost` 顶替过去 5 份 `capture.go` + 3 份 UI 适配器；设置读写与 F11 落盘；`settings_page.go` 是唯一的设置界面 | `pkg/headless`、`pkg/ui`、`pkg/settings`、`pkg/engine` |
-| `cmd/fox-new` | **脚手架**：`-name` 生成两个文件（`main.go` + `game/game.go`）并往注册表插一行（`go/format` 后写入），`-remove` 原路拆掉，`-dry` 只看 | 标准库 |
-| `internal/archtest` | 分层规则（`go list` 真实 import 图）：core 是叶子、engine 只依赖 core、子系统互不依赖（**明列两条允许边**：`ui→text`、`internal/demos→examples`） | 标准库 |
-| `internal/visreg` / `playtest` | 逐像素回归比对、机器人报告判定 | 标准库 |
+| 包 | 干什么 |
+| --- | --- |
+| `core` / `engine` | 数学、事件、时钟；三阶段循环、模块注册、逻辑画布 |
+| `render` / `shader` / `light` / `camera` | 绘制队列、离屏/后处理链、Kage 着色器、2D 光照、相机 |
+| `anim` / `scene` / `save` / `settings` | 帧动画与状态机、关卡切换编排、存档迁移与槽位、玩家设置与键位 |
+| `ui` / `text` / `i18n` | 控件层、皮肤 token；文本断行/富文本/缺字；i18n 表 |
+| `input` / `assets` / `pak` / `tilemap` / `parallax` | 输入映射、素材清单与热重载、`.pak` 容器、Tiled、视差 |
+| `physics` / `physics/box2d` / `ecs` | AABB 空间与接触事件；Box2D v3 适配；donburi 包装 |
+| `audio` | 混音器与总线（后端由使用方实现） |
+| `gfx3d` | 3D CPU 光栅、glTF/OBJ、灯光阴影 |
+| `particles` / `feedback` / `attr` / `prefab` | 粒子、打击感、属性、模板 |
+| `script` / `trigger` / `dialogue` / `vm` | 关卡脚本、触发器、对话图、字节码 VM |
+| `replay` / `playtest` / `lockstep` / `netgame` | 回放、机器人报告、命令型 lockstep、联网大厅 |
+| `headless` / `edit` / `inspect` / `crash` / `debug` / `debugdraw` | 无头协议、内容编辑、活对象检查、崩溃包、调试浮层 |
+| `internal/demohost` | 示例胶水：`Host`/`UIHost`、抓帧、暂停与设置页 |
+| `internal/demos` | 示例注册表：`All/Names/Has/Build/Dir/Default`、基线 `Shot` 表 |
+| `internal/archtest` / `visreg` / `doccheck` / `democheck` / `i18ncheck` / `stabilitycheck` | 门禁与回归工具 |
+| `internal/captureall` / `soak` / `headlesscheck` | 批量抓帧、内存浸泡、无头协议验收（能力感知，demo 没有的项打印 skip） |
+| `internal/atlasgen` / `pakgen` / `appbundle` / `iconmk` / `version` | 素材与打包小工具 |
+| `internal/mcpserver` / `cmd/fox-mcp` | MCP 协议、50 个工具（11 个 provider） |
+| `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，`-game` 默认取注册表第一行 |
+| `cmd/fox-new` | 脚手架：`-name` 生成 `examples/<name>/{main.go,game/game.go}` 并往注册表插一行，`-remove` 拆掉，`-dry` 只看 |
+| `cmd/fox-arena` | lockstep/netgame 的双人演示（引擎工具，不是游戏） |
 
-`examples/topdown`：900×400 世界、200 个箱子、射击与破坏、Esc 共享暂停菜单（原 F3 私有菜单已删）、抓帧钩子、自走机器人。
-`examples/platformer`：1600×270 世界、跑跳 + 单向平台 + 斜坡 + 台阶辅助、两关切换 + 存档、三层视差、全程序化美术（零素材）。
-`examples/crates`：Box2D 验证台（不是第三个示例游戏），20 箱 + 2 球 + 求解器线框。
-`examples/uilab`：UI 试验台（480×270 设置页）：三页签、三滑块、三开关、三选项行、确认弹窗、toast、提示行，
-全部按名字可列、按坐标可点；`-tab`/`-modal` 让截图直接落到指定页面。
-`examples/diorama`：3D 陈列室（480×270）：地面 + 基座 + 棱台拼的狐狸雕像 + OBJ 木箱 + **glTF 灯笼（点光源在它体内）** + 3 个 billboard 余烬，
-灯光与展品两块面板、顶栏两个 3D 图标、转台预览；拖空白处轨道旋转、滚轮缩放；`-menu`/`-exhibit`/`-theme`/`-no-embers`
-让截图落到指定状态。
-`examples/enchant`：附魔台（480×270）：可拖动的附魔窗口（两个输入槽 + 三行价格 + 等级进度 + 状态行）、
-12 行可滚动背包窗口（含描述与「放进附魔槽」）、可换肤的设置窗口、5 格快捷栏；槽位之间拖放是**交换**；
-`-bag`/`-set`/`-theme` 让截图落到指定窗口与皮肤。
-`examples/ember`：《余烬擂台》展示项目（480×270，3D 斜俯视 + 2D 光照）：一期是垂直切片（3 种敌人 + Boss、火焰/冷兵器双资源、CC0 素材 + 程序化回退）；
-二期加了 **回放**（`pkg/replay`：种子 + 每帧掩码 + 校验和，`-record` 落盘、`-play <file>` 重放、游戏里 `V` 回看上一局）、
-**无头 bot 对打**（`-duel N -limit S`：N 局规则 bot，报告存活时间/到达波次/词条分布，并把最长的一局**重放自校验**）、
-**词条**（8 条、按冲突组去重、`-seed` 决定三条）与**每日种子**（`-daily`）。
-三期是出口：**3 张地图**（`maps.go`：余烬擂台/断柱厅/灯冢，半宽、环境光、地板瓦片、相机距离、火盆数与波次表逐张写死，`-map 0|1|2`，标题页 ←→ 换）、
-**2 套火形态**（`-form 0|1`，`R`/`Y` 切：火池落一个，火墙沿瞄准法线落三个）、**Boss 二阶段**（12 发固定角度灰潮环，缺口可学）、
-**本地记录本**（`records.json`，局数/胜场/最好时间/最多击杀/最远波次，破纪录单独报）、**手柄环**（Start 暂停、Y 切形态、死亡页 Y 看回放）、
-**帧预算**（`FOX_PERF=1` 报 p50/p95/p99，实测 p99 9.93 ms）、
-**一遍手感/美术打磨**（0.14s 输入缓冲、挥砍前冲、按受击者分级的顿帧、冲刺残影、小怪死亡溶解、相机 lead 滞后、火焰地面烧痕）、**发行物**（`dist/ember` / `Ember Ring.app` / `Ember Ring.dmg`）与**三十秒自剪宣传片**（`-movie` 抓帧 + `tools/mktrailer.swift` 编码）。
+`examples/hello`：模板 demo（480×270 一个方块，四个动作），`fox new` 生成的形状：
+`Name/Size/Run/Add/Advance/Buffer/Snapshot/Reset/SetAction/Actions/Priority/Update/Draw/Sprites/Hierarchy`。
 
 ## 三、实测数字（不是估算）
 
 | 项目 | 数字 | 怎么来的 |
 | --- | --- | --- |
-| AABB 物理步进 | 1.16–1.29 ms/step（1300 体，含 1000 子弹） | 物理基准测试 |
-| 刚体 300 箱 | **0.574 ms/步**（帧预算 3.4%） | `make bench` |
-| 刚体 300 箱 + 1000 子弹 | **2.714 ms/步**（帧预算 16%） | `make bench` |
-| 渲染排序 | 18.9 µs/帧（1300 精灵） | 基准测试 |
-| 热重载 | 写入 → 重载 **61 ms** | `pkg/assets` 单测实测（去抖 60ms） |
-| 字体 | 7 316 996 B → **741 120 B / 3 919 字** | `make font` |
-| 素材目录 / `.pak` | 7.8 MB → **840 KB**；`game.pak` **324 KB**（源的 35%） | `make pak` |
-| 3D 场景 | 11 物体 / 530 三角形 / 剔除 162 / 绘制 361 / 覆盖 80 474 px / 被遮 2 426 px / 合批 1 / 1 个点光源 / 1 个 glTF 网格（480×270，第 40 帧） | `fox_headless_state` |
-| 3D 光栅成本（480×270） | 满屏地面 + 点光源 **1.56–1.61 ms/帧**（≈635 fps 的余量，`Apple M4`，`-benchtime 2s -count 2`） | `go test ./pkg/gfx3d -bench BenchmarkDraw480x270` |
-| 3D 光栅成本（960×540） | 同一场景 **5.82–6.13 ms/帧**（像素 ×4，耗时 ×3.8——三角形装配被摊薄，不是纯线性） | `go test ./pkg/gfx3d -bench BenchmarkDraw960x540` |
-| 视觉回归 | 23 张基线（`topdown`/`topdown-vision`/`topdown-lights`/`topdown-menu`/`platformer`/`platformer-dissolve`/`platformer-story`/`platformer-anim`/`crates`/`uilab`/`uilab-chat`/`uilab-modal`/`enchant` 四态/`diorama`/`diorama-bloom`/`diorama-lit`/`diorama-ember`/`diorama-menu`/`settings-en`/`settings-audio`/`ember`/`ember-hounds`）逐像素比对 | `make visreg` |
-| playtest | 300 帧 = 535 单位 / 34 发 / 6 破坏 / 13 伤害 / 209 实体 / 49.5 fps | `make playtest` |
-| 无头 vs 窗口 | 平台第 200 帧 **3512 B / sha `9ea681973e866596` 逐字节相同**；俯视第 72 帧、UI 页第 20 帧、附魔台第 20 帧（背包开着）、陈列室第 20 帧（木箱展品）同样相同 | `make headless-check`（**168 条全过**） |
-| 无头吞吐 | `step 600` ≈ 数十毫秒（命令排空，不等 60 次 tick） | `fox_headless_step` 实测 180 帧 6.1 ms |
-| 测试 | 842 个函数 + 10 基准，`make check` 全绿，71 包 | `go test ./...` |
-| 数据竞争 | `make race` 31 包全 ok（无 DATA RACE） | `make race` |
+| 刚体 300 箱 | **0.574 ms/步** | `make bench` |
+| 3D 光栅成本（480×270） | 满屏地面 + 点光源 **1.6 ms/帧** | `go test ./pkg/gfx3d -bench BenchmarkDraw480x270` |
+| 字体 | 7.3 MB → **741 KB / 3919 字** | `make font` |
+| 视觉回归 | 1 张基线（`hello`）逐像素比对 | `make visreg` |
+| 无头 vs 窗口 | 第 60 帧逐字节相同；`dist/fox-headless` 通过 `make headless-check` | `make headless-check` |
+| 测试 | 856 个函数 + 12 基准，68 包 | `go test ./...` |
 
-## 四、AI 原生开发桥
+## 四、怎么起项目
 
-- `fox_frame` / `fox_zoom` / `fox_pixels` / `fox_scene`：抓一帧、放大、取像素颜色、读结构化场景快照。
-- 13 个仓库类工具：读文件、搜代码、改文件、构建、测试、git、文档检索。
-- **18 个无头工具**：`fox_headless_start/step/input/press/hold/state/sprites/frame/actions/reset/status/stop`
-  + `ui`/`click`/`hover`/`drag`/`scroll`/`type` —— AI 现在能"起一个世界、快进到第 180 帧、点一下跳、读玩家的 y、
-  抓帧看像素"，也能"列出界面控件的树（含父子与深度）、按坐标点一下、把快捷栏的剑拖进附魔槽、滚一下背包、
-  往输入框里打一句中文、看它变成什么值"，全程不用窗口。见 `docs/HEADLESS.md`。
-- 11 个任务：`shot` `shot-pak` `shot-fx` `shot-menu` `shot-ui` `shot-enchant` `check` `atlas` `pak` `bench-render` `lint`。
-- 抓帧契约：`scene.json` 字段**只增不改名**；`FOX_CAPTURE_ON=impact` 抓"顿帧 + 火花 + 飘字"同帧；
-  `FOX_MENU=1` 开着菜单启动；`FOX_HUD=0` 关面板。
+1. `git switch -c <游戏名> main`（或从已有游戏分支开始）。
+2. `go run ./cmd/fox-new -name <demo名>` —— 生成 `examples/<demo名>` 两份文件并在注册表加一行。
+3. 往 `internal/demos/demos.go` 的 `shots` 表加基线行，`make baseline` 拍第一张图。
+4. 游戏自己的文档、打包目标、商店素材等放在这个分支上，不合并回 `main`。
+5. 引擎改进先落 `main`，再 `git switch <游戏分支> && git merge main`。
 
-## 五、上一版点名的 12 项：全部关闭
+详细的规则、合并顺序、发版方式见 `docs/WORKFLOW.md`。
 
-`docs/ACCEPTANCE.md` 里逐项写了"做了什么 / 证据 / 怎么复跑"，这里只记账。
+## 五、现在真正的缺口（按"还会不会挡路"排）
 
-| # | 缺口 | 状态 | 一行证据 |
-| --- | --- | --- | --- |
-| ① | 精灵帧动画 | 关闭 | `pkg/anim`，9 测试，示例 idle/run |
-| ② | 单向平台 / 斜坡 | 关闭 | `OneWay`/`DropThrough`/`Slope`/`SurfaceAt`/`SlopeRise`/`StepUp`，44 测试 |
-| ③ | 关卡切换编排 | 关闭 | `pkg/scene`，7 测试，示例 hills⇄cave |
-| ④ | 字体 7.3 MB | 关闭 | 741 120 B / 3 919 字；pak 1.9 MB → 324 KB |
-| ⑤ | 刚体物理 | 关闭 | `pkg/physics/box2d`（纯 Go），12 测试 + 2 基准，0.574 ms/300 箱 |
-| ⑥ | 等距 / 自由相机 | 关闭 | `Projection`/`Rotation`/`IsoRatio`，camera 17 测试 |
-| ⑦ | 存档 | 关闭 | `pkg/save`，8 测试，切关自动存 |
-| ⑧ | 视差背景 | 关闭 | `pkg/parallax`，6 测试，示例三层 |
-| ⑨ | 视觉回归 | 关闭 | `internal/visreg`，3 基线 129600 px 一致 |
-| ⑩ | 自动 playtest | 关闭 | 机器人 300 帧 + 阈值判定，`make playtest` |
-| ⑪ | `-race` | 关闭 | Xcode SDK + box2d checkptr 例外，35 包全 ok |
-| ⑫ | 第二个示例 | 关闭 | `examples/platformer`，零素材，与俯视示例零共享玩法代码 |
-| ⑬ | 地面闪 + 穿模（你上手后追加） | 关闭 | 渲染像素对齐 + 视差瓦片取整 + 物理子步进 + 楔形美术 + 台阶辅助 |
-| ⑭ | UI 层级可拾取、可点（你追加） | 关闭 | `pkg/ui` 控件层 21 测试 + `examples/uilab` 三页/弹窗 + `ui`/`click`/`hover` 三命令 + 13 条无头验收 |
-| ⑮ | 简单 3D：场景里、UI 里、贴图 + 平行光、OBJ、程序化基本体 | 关闭 | `pkg/gfx3d` 9 文件，27 测试（含 2 条守拐点的白盒）；`examples/diorama`；`ui.Custom` + `OnDraw`；15 条无头断言 + 与窗口逐字节相同 |
-| ⑰ | 3D 补到可用：z-buffer、三种混合、点光源、glTF、选型结论（你追加） | 关闭 | `pkg/gfx3d` 12 文件（`raster.go`/`texture.go`/`gltf.go` 新），33 测试 + 2 基准；`internal/gltfmk` 生成灯笼 `.glb`（字节比对进 `go test`）；`make gltf`；3 张 3D 基线重拍 |
-| ⑯ | 文本换行/富文本/缺字、列表虚拟化、布局器、输入框（你追加的三件 + 一个问题） | 关闭 | `pkg/text` 的 `wrap.go`/`rich.go`/`chain.go`（18 测试）、`pkg/ui` 的 `Rows`/`Grid`/`Field`/`Place`（17 断言）、`uilab -tab 3` 聊天页、`type` 无头命令、`checkChat` 12 条、第 9 张基线 |
+1. **等距地图**：`pkg/tilemap` 只有正交。
+2. **富文本只有颜色**：没有字号/描边/图文混排。
+3. **1080p 的 3D**：CPU 光栅随像素线性涨。
+4. **3D 光照项**：无级联阴影、点光立方图、体积光；glTF 只取 bind pose。
+5. **网络**：没有匹配、NAT 穿透、重连、权威服务端。
+6. **内容管线**：关卡仍是代码或脚本，没有关卡编辑器（替代品是 `fox_inspect` / `fox_edit`）。
+7. **文本编辑的光标选区**等 UI 编辑细节按需再加。
 
-## 六、现在真正的缺口（按"还会不会挡路"排）
+## 六、下一步候选
 
-3D 补到可用之后，剩下的都不是"每个游戏都要"的东西了：
+- **A｜等距 Tiled 地图**（200 行：菱形切图 + 深度排序）——想做等距/斜俯视游戏前的最后一块空白。
+- **B｜输入录制 → 回放文件**：`replay` 已有，缺的是从 `input.Source` 录一遍再放的壳。
+- **C｜`fox new` 生成可选项**：`--pixel` / `--smooth` 模板，新游戏不用再抄 hello 改风格。
 
-1. **等距的地图**：`pkg/tilemap` 读得进正交 `.tmx`，**没有等距**（全仓 `Isometric` 零处）。
-   真要做等距游戏，这一层要重写 200 行：菱形切图 + y 排序 + 深度偏移。
-2. **文本编辑的光标**：`Field` 只有"末尾追加 + 退格"（D-219）。要拖选、要中间插入、要复制粘贴，
-   就得先有一层自己的文本模型（光标、选区、撤销栈），不是一个字段的事。
-3. **富文本只有颜色**：`Span` 不带字号/粗体/描边/上标，也不能嵌图片。做物品名后缀、伤害数字够用；
-   做图文混排不够（那是排版引擎）。
-4. **1080p 的 3D**：光栅器逐像素算，成本随像素走。480×270 是 **1.57 ms**，960×540 是 **5.98 ms**；
-   1920×1080 没测，按像素推算是 **≈24 ms/帧**——那是"24 fps 封顶"，不是"够用"。
-5. **3D 的视觉项**：阴影（一盏主光的静态深度图）、法线贴图、后处理已经在 P25 交付（见代码地图里 `gfx3d` 一行）；
-   光照本体仍是 **Lambert + wrap(0.2) + 半球环境光**（㊼），所以没有 SH/软阴影/遮蔽，点光在 `DefaultLightRadius`
-   处硬截断成 0，地面会出现一圈可辨认的边界。仍没有的是级联阴影、点光立方图、体积光和 glTF 的骨骼/动画/相机/灯光（只取 bind pose）。
-6. **网络 / 回放**：`Deterministic` 保证"同帧同画面"，但没有输入录制→重放的通路。
-   `input.Source` 注入是现成的钩子（录成 `[]Action` 序列即可），但没有实现，也没有测试。
-7. **地形仍然程序化**：`zones.json`/`dialogue.json` 让**内容**走数据，地形不走（D-260）。
-   没有关卡编辑器。
-
-## 七、下一步候选（挑一个，不要都做）
-
-设置页、键盘/手柄导航、文本光标三件已经在 P28 交付（见 `docs/ACCEPTANCE.md` ㉝、D-318..D-326）。
-剩下这三个是"打磨"里最明显的下一层：
-
-### 候选 A｜文本框的横向滚动与撤销栈（2 天）
-
-现在光标、选区、剪贴板都有，但文字长过框宽会画到框外，也没有撤销：退格删了一整段就回不去了。
-做法是给 `Field` 一个水平偏移（`Scroll` 复用）、一个 `Undo` 栈（按编辑事务记，不按帧）。
-风险：这是唯一"改坏了会丢用户输入"的子系统，测试要比别的多。
-
-### 候选 B｜（R1 已关闭）设置页接进剩下的入口
-
-原计划：把 `demohost.Page` 包一层让 arena 与 demo 都能挂。R1 之后这条已落地：
-两个游戏用共享暂停菜单（含设置与存读档），三个 UI 实验室用 `F10` 打开同一套设置页，
-`cmd/fox` 选单的 F10 仍在。剩下的只有 `cmd/fox-arena`——它是手写的 `ebiten.Game`，接的同一天再补。
-
-### 候选 C｜示例用上脚本 VM 与触发器（3–4 天）
-
-`pkg/vm`、`pkg/script`、`pkg/trigger`、`pkg/dialogue` 都有测试，但《余烬擂台》一行都没用过（旧 demo 删除后更清楚：这些是给别人用的零件，不是这一款游戏要的）。
-价值：证明"内容走数据"这条路真的能跑；风险：容易变成写关卡，而不是打磨引擎。
-
-推荐顺序：**B（一小时级，直接补闭环）→ A（输入手感）→ C（内容管线）**。
+挑一个做，不要都做。

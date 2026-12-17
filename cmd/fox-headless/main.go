@@ -43,11 +43,11 @@ import (
 
 func main() {
 	var (
-		gameName = flag.String("game", "ember", "which world to host: ember")
+		gameName = flag.String("game", demos.Default(), "which world to host (default: the first demo in the registry)")
 		overlay  = flag.Bool("overlay", false, "turn the debug overlay on (its text lands in scene.json as debug[])")
 		auto     = flag.Bool("auto", false, "let the game play itself (same as the window's FOX_AUTO_BOOL=1)")
-		mapIdx   = flag.Int("map", 0, "which room to build: 0 Ember Ring, 1 Pillar Hall, 2 Lantern Tomb")
-		formIdx  = flag.Int("form", 0, "which fire shape to start in: 0 pool, 1 wall")
+		mapIdx   = flag.Int("map", 0, "a game-specific room index (demos.Options.Arena)")
+		formIdx  = flag.Int("form", 0, "a game-specific variant index (demos.Options.Form)")
 		seed     = flag.Uint64("seed", 1, "run seed: the same seed and inputs give the same run")
 		tps      = flag.Int("tps", 60, "Ebiten updates per second; 0 = uncapped (commands are batched either way)")
 		visible  = flag.Bool("visible", false, "show the window, for debugging a headless-only failure")

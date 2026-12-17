@@ -5,7 +5,7 @@
 //	go run ./cmd/fox-headless -game {{.Name}}          # headless, over stdin
 //
 // Arrow keys move the square. Nothing here is specific to this demo: the entry
-// point is the same shape as the five shipped ones, which is why the headless
+// point is the same shape every game branch uses, which is why the headless
 // host and the MCP tools work on it without a line of glue.
 package main
 
@@ -23,13 +23,14 @@ func main() {
 
 	w, err := game.NewWorld(game.Options{
 		Deterministic: cap.Deterministic(),
-		Auto:          demohost.EnvBool("FOX_AUTO_RUN", false),
+		Auto:          demohost.EnvBool("FOX_AUTO_BOOL", false),
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
 	// The capture module photographs this world at the asked frame. A capture
 	// settles for a moment first so a simulation has moved before the shutter.
+	// FOX_AUTO_BOOL is the one auto-play spelling every demo and tool shares.
 	if m := cap.Module(w, demohost.WithSettle(0.2)); m != nil {
 		w.Add(m)
 	}

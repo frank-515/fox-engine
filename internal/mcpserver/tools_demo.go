@@ -12,17 +12,19 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/frank-515/fox-engine/internal/demos"
 )
 
 // The capture tool drives the demo the same way a developer would:
 //
-//	FOX_CAPTURE=<dir> FOX_CAPTURE_FRAME=<n> go run ./examples/topdown
+//	FOX_CAPTURE=<dir> FOX_CAPTURE_FRAME=<n> go run ./examples/hello
 //
 // The demo writes frame.png and scene.json and exits. That indirection is what
 // lets an AI see the game: it cannot watch a window, but it can read a PNG.
 
-// sceneFile mirrors examples/topdown/capture.go. It is duplicated on purpose:
-// internal/mcpserver must not import the demo, and the JSON field names are the
+// sceneFile mirrors the capture JSON every demo writes (internal/demohost). It
+// is duplicated on purpose: internal/mcpserver must not import the demo, and the
 // contract between them (documented in docs/MCP.md).
 type sceneFile struct {
 	Frame  int `json:"frame"`
@@ -99,7 +101,7 @@ func (s *Server) capture(ctx context.Context, frames int) (dir string, sc *scene
 
 	res := s.runEnv(ctx, "",
 		[]string{"FOX_CAPTURE=" + dir, "FOX_CAPTURE_FRAME=" + strconv.Itoa(frames)},
-		"go", "run", "./examples/ember")
+		"go", "run", "./examples/"+demos.Default())
 	if !res.ok() {
 		return dir, nil, res.summary() + "\n" + truncate(res.Output, 3000, 5000),
 			fmt.Errorf("the demo did not produce a frame")

@@ -53,11 +53,11 @@ func (p *headlessProvider) Tools() []*Tool {
 				"The game runs with a hidden window: no frame is ever presented, but the picture is real, so frame works. " +
 				"Call fox_headless_stop when done; only one game runs at a time.",
 			Schema: objSchema(map[string]any{
-				"game":    strProp("which demo to host (default ember): " + strings.Join(demos.Names(), ", ")),
+				"game":    strProp("which demo to host (default " + demos.Default() + "): " + strings.Join(demos.Names(), ", ")),
 				"auto":    boolProp("let the game play itself", false),
 				"overlay": boolProp("start with the debug overlay on", false),
-				"map":     intProp("which room to build: 0 Ember Ring, 1 Pillar Hall, 2 Lantern Tomb", 0),
-				"form":    intProp("which fire shape to start in: 0 pool, 1 wall", 0),
+				"map":     intProp("a game-specific room index (demos.Options.Arena)", 0),
+				"form":    intProp("a game-specific variant index (demos.Options.Form)", 0),
 				"seed":    intProp("run seed: the same seed and inputs give the same run", 1),
 				"rebuild": boolProp("force a rebuild of dist/fox-headless", false),
 				"tps":     intProp("Ebiten updates per second; commands are batched, so this barely matters", 60),
@@ -78,7 +78,7 @@ func (p *headlessProvider) Tools() []*Tool {
 			Name:  "fox_headless_input",
 			Title: "Press or release an action",
 			Description: "Hold an action down (or release it) without stepping. Named actions, not keys: " +
-				"move.left, move.right, jump, crouch for the platformer; move.up/down/left/right, fire, assets.reload, " +
+				"move.left, move.right, move.up, move.down (whatever the demo declares); assets.reload, " +
 				"audio.mute for the shooter. Call fox_headless_actions to list them.",
 			Schema: objSchema(map[string]any{
 				"action": strProp("action name, e.g. move.right"),
@@ -338,7 +338,7 @@ func (p *headlessProvider) Tools() []*Tool {
 				"touches the world — a rejected edit changes nothing. Take a shot before and after to see it.",
 			Schema: objSchema(map[string]any{
 				"verb":  strProp("list, get, set, insert, delete, save, revert or json"),
-				"doc":   strProp("document id, e.g. platformer/actors"),
+				"doc":   strProp("document id, e.g. <demo>/<doc>"),
 				"path":  strProp("path inside the document, e.g. levels.hills[1].pos[0]"),
 				"value": strProp("JSON text for set/insert: 140, \"text\", {…}"),
 				"index": intProp("position for insert (0..len); len appends", -1),
@@ -457,7 +457,7 @@ func (s *Server) setHeadless(sess *session) *session {
 }
 
 func (s *Server) toolHeadlessStart(ctx context.Context, args map[string]any) (*callResult, error) {
-	game := argString(args, "game", "platformer")
+	game := argString(args, "game", demos.Default())
 	// The registry is the whitelist: a demo that exists there can be hosted, and
 	// one that does not cannot. A second list here is how a demo becomes
 	// "unknown" to a tool that should have seen it.

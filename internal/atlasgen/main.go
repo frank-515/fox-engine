@@ -199,7 +199,7 @@ func (s *Sheet) Write(pngPath, jsonPath, sheetName string) error {
 
 func main() {
 	var (
-		src      = flag.String("src", "examples/ember/assets", "directory of .png files")
+		src      = flag.String("src", "examples/hello/assets", "directory of .png files")
 		out      = flag.String("out", "dist/atlas/actors.png", "sheet to write")
 		jsonOut  = flag.String("json", "dist/atlas/actors.json", "frame table to write")
 		maxWidth = flag.Int("max-width", defaultMaxWidth, "maximum sheet width in pixels")

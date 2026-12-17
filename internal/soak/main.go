@@ -28,6 +28,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/frank-515/fox-engine/internal/demos"
 	"github.com/frank-515/fox-engine/pkg/headless"
 	"github.com/frank-515/fox-engine/pkg/meminfo"
 )
@@ -47,19 +48,26 @@ var (
 	verbose = flag.Bool("v", false, "print every sample")
 )
 
-// demos is the list the host supports, kept here rather than read from the
-// registry so a demo that stops answering shows up as a failure instead of
-// quietly leaving the soak.
-var demos = []struct {
+// list is the demos the host supports, read from the registry so a new demo is
+// soaked without editing this file and a demo that was removed cannot linger.
+func list() []struct {
 	name string
 	args []string
 	env  map[string]string
-}{
-	{name: "platformer", args: []string{"-game", "platformer", "-auto"}, env: map[string]string{"FOX_AUTO": "run"}},
-	{name: "topdown", args: []string{"-game", "topdown", "-auto", "-hud=false"}, env: map[string]string{"FOX_AUTO": "run", "FOX_LUA": "1"}},
-	{name: "uilab", args: []string{"-game", "uilab"}},
-	{name: "diorama", args: []string{"-game", "diorama", "-exhibit", "crate"}},
-	{name: "enchant", args: []string{"-game", "enchant", "-bag"}},
+} {
+	var out []struct {
+		name string
+		args []string
+		env  map[string]string
+	}
+	for _, d := range demos.All() {
+		out = append(out, struct {
+			name string
+			args []string
+			env  map[string]string
+		}{name: d.Name, args: []string{"-game", d.Name, "-auto"}})
+	}
+	return out
 }
 
 func main() {
@@ -74,7 +82,7 @@ func main() {
 
 	failures := 0
 	ran := 0
-	for _, d := range demos {
+	for _, d := range list() {
 		if *only != "" && !strings.Contains(d.name, *only) {
 			continue
 		}

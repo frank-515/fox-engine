@@ -103,9 +103,7 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           go build ./...
-          for d in platformer topdown uilab diorama enchant; do
-            go build -o "/tmp/fox-$d.exe" "./examples/$d"
-          done
+          go build -o /tmp/fox-hello.exe ./examples/hello
 
       - name: vet for windows
         env:

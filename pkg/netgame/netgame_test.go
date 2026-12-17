@@ -386,20 +386,19 @@ func TestThreePlayerMatchOverTCP(t *testing.T) {
 		}
 	}
 	// Find the newest tick every peer has confirmed. Waiting is normal; three peers
-	// on sockets do not step in lockstep frame by frame.
-	tick, ok := uint64(0), false
-	for t := matches[0].Tick(); t > 0; t-- {
-		tick = t - 1
-		ok = true
+	// on sockets do not step in lockstep frame by frame, and the kernel's socket
+	// wakeups are not instant on a busy machine — so give the relay a little wall
+	// clock (stepping in the meantime) instead of reading the confirmations once.
+	tick, ok := commonConfirmed(matches)
+	for deadline := time.Now().Add(3 * time.Second); !ok && time.Now().Before(deadline); {
 		for _, m := range matches {
-			if !m.Confirmed(tick) {
-				ok = false
-				break
+			m.Input(Input{})
+			if _, err := m.Update(Step); err != nil {
+				t.Fatalf("confirm wait: %v", err)
 			}
 		}
-		if ok {
-			break
-		}
+		time.Sleep(2 * time.Millisecond)
+		tick, ok = commonConfirmed(matches)
 	}
 	if !ok || tick < 100 {
 		t.Fatalf("no tick confirmed by all three peers (newest %d): the relay is not carrying", tick)
@@ -417,4 +416,22 @@ func TestThreePlayerMatchOverTCP(t *testing.T) {
 			t.Fatalf("tick %d: peer %d hashes %016x, host %016x", tick, i+1, got, want)
 		}
 	}
+}
+
+// commonConfirmed is the newest tick every peer has confirmed, or 0/false.
+func commonConfirmed(matches []*Match) (uint64, bool) {
+	for t := matches[0].Tick(); t > 0; t-- {
+		tick := t - 1
+		ok := true
+		for _, m := range matches {
+			if !m.Confirmed(tick) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return tick, true
+		}
+	}
+	return 0, false
 }
