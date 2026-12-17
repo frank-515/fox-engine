@@ -55,6 +55,7 @@ func (w *World) Checksum() uint64 {
 	vec(p.face)
 	i(p.hp)
 	i(p.charges)
+	i(p.form)
 	f(p.chargeT)
 	f(p.dashT)
 	f(p.dashCD)

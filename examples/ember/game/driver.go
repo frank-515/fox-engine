@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ const (
 	bitAttack
 	bitDash
 	bitFire
+	bitForm
 	bitStart
 )
 
@@ -47,6 +49,7 @@ var bitNames = []struct {
 	{bitAttack, actAttack},
 	{bitDash, actDash},
 	{bitFire, actFire},
+	{bitForm, actForm},
 	{bitStart, "start"},
 }
 
@@ -116,6 +119,9 @@ func (d *replayDriver) Pump(w *World, _ float64) {
 func (w *World) startRecording() {
 	w.rec = replay.NewRecorder("ember", w.seed, 60, 60)
 	w.rec.SetMeta("mods", modIDs(w.mods))
+	// The room is part of the run: a replay that only recorded the seed would play
+	// a Hall run back inside the Ring and diverge on the first wall.
+	w.rec.SetMeta("arena", strconv.Itoa(w.arenaIdx))
 	if w.opts.Daily != "" {
 		w.rec.SetMeta("daily", w.opts.Daily)
 	}
@@ -135,6 +141,12 @@ func (w *World) RecordTick(mask uint32) {
 
 // finishRun saves the recording once, when a run stops being playable.
 func (w *World) finishRun(result string) {
+	// The book is written first and unconditionally: whether this run was
+	// recorded is a different question from whether it counted.
+	if w.opts.tracksRecords() && !w.noted {
+		w.noted = true
+		w.noteResult(result)
+	}
 	if w.rec == nil || w.recSaved {
 		return
 	}

@@ -12,10 +12,6 @@ import (
 	"github.com/frank-515/fox-engine/pkg/i18n"
 )
 
-// arenaHalf is how far from the origin an actor may stand. The walls sit a
-// little further out, so nobody clips through the stone.
-const arenaHalf = 7.4
-
 // states
 const (
 	stateTitle = iota
@@ -40,6 +36,7 @@ const (
 	actAttack = "attack"
 	actDash   = "dash"
 	actFire   = "fire"
+	actForm   = "form"
 )
 
 // player verbs and their numbers. The feel of the game is these numbers, so they
@@ -62,11 +59,18 @@ const (
 	fireLife      = 9.0
 	fireRadius    = 2.7
 	fireBurn      = 2.4 // hp per second inside the fire
+	maxFires      = 12  // live patches of fire; a wall spends three at once
 	shotSpeed     = 8.4
 	shotTravel    = 0.62
 	hurtInvuln    = 0.55
 	retryDelay    = 1.25
 	bossSnuffCD   = 5.6
+	bossSnuffCD2  = 3.9 // phase 2 snuffs faster: the light goes out for good
+	ashCD         = 4.4 // gap between phase-2 ash rings
+	ashTelegraph  = 0.55
+	ashShots      = 12
+	ashShotSpeed  = 4.6
+	ashShotLife   = 0.95
 	bossChargeCD  = 3.4
 	bossChargeDur = 0.42
 	bossChargeSpd = 6.2
@@ -74,6 +78,7 @@ const (
 
 type player struct {
 	pos     core.Vec2
+	form    int // which fire the player throws; see fireForms
 	face    core.Vec2
 	hp      int
 	charges int
@@ -91,6 +96,24 @@ type fire struct {
 	pos  core.Vec2
 	life float64
 	age  float64
+	r    float64 // burn/light radius, in world units
+	burn float64 // hp per second at the centre
+}
+
+// fireForms is the two shapes a thrown fire can take. Same resource, two verbs:
+// the pool is where you stand and fight, the wall is where you refuse to let the
+// crowd come from. Order is the file format for replays (form is in the mask), so
+// append only.
+var fireForms = []struct {
+	key  string // i18n key for the HUD chip
+	r    float64
+	life float64
+	burn float64
+}{
+	{key: i18n.Key("ember.form.pool"), r: fireRadius, life: fireLife, burn: fireBurn},
+	// A wall is three short-lived patches at right angles to the throw: wider
+	// denial, half the total life, hotter per patch so it still kills.
+	{key: i18n.Key("ember.form.wall"), r: 1.5, life: 4.6, burn: fireBurn * 1.45},
 }
 
 // brazier is a standing fire the arena owns: the boss can put it out, and it
@@ -120,6 +143,7 @@ type mob struct {
 	charge float64
 	snuff  float64
 	burst  float64
+	volley float64 // boss phase 2: countdown to the next ash ring
 	phase  int
 	dead   bool
 	flash  float64
@@ -173,9 +197,13 @@ func (w *World) lightAt(p core.Vec2) float64 {
 		if f.life <= 0 {
 			continue
 		}
+		rad := f.r
+		if rad <= 0 {
+			rad = fireRadius
+		}
 		d := dist(p, f.pos)
-		if d < fireRadius {
-			best = math.Max(best, 1-d/fireRadius)
+		if d < rad {
+			best = math.Max(best, 1-d/rad)
 		}
 	}
 	for _, b := range w.braziers {
@@ -186,6 +214,37 @@ func (w *World) lightAt(p core.Vec2) float64 {
 		if d < fireRadius*1.1 {
 			best = math.Max(best, 1-d/(fireRadius*1.1))
 		}
+	}
+	return best
+}
+
+// burnAt is the damage a point takes per second from standing in fire. It is not
+// lightAt: a wall is a bright short-lived line, a pool is a big slow burn, and the
+// numbers are per form rather than one global multiplier.
+func (w *World) burnAt(p core.Vec2) float64 {
+	best := 0.0
+	for _, f := range w.fires {
+		if f.life <= 0 {
+			continue
+		}
+		rad := f.r
+		if rad <= 0 {
+			rad = fireRadius
+		}
+		d := dist(p, f.pos)
+		if d >= rad {
+			continue
+		}
+		// Only the inner 60% burns at full rate; the rim is light, not damage.
+		k := (1 - d/rad) / 0.4
+		if k > 1 {
+			k = 1
+		}
+		b := f.burn
+		if b <= 0 {
+			b = w.tu.fireBurn
+		}
+		best = math.Max(best, b*k)
 	}
 	return best
 }
@@ -207,18 +266,24 @@ func norm(a core.Vec2) core.Vec2 {
 	}
 	return core.Vec2{X: a.X / l, Y: a.Y / l}
 }
-func clampArena(p core.Vec2) core.Vec2 {
-	if p.X > arenaHalf {
-		p.X = arenaHalf
+
+// clampArena keeps an actor inside the room it is actually in. The extent lives
+// on the arena definition rather than in a constant because phase three has three
+// rooms of three sizes, and a fox that can walk through the wall of two of them is
+// the kind of bug a single room never shows.
+func (w *World) clampArena(p core.Vec2) core.Vec2 {
+	half := w.def.half
+	if p.X > half {
+		p.X = half
 	}
-	if p.X < -arenaHalf {
-		p.X = -arenaHalf
+	if p.X < -half {
+		p.X = -half
 	}
-	if p.Y > arenaHalf {
-		p.Y = arenaHalf
+	if p.Y > half {
+		p.Y = half
 	}
-	if p.Y < -arenaHalf {
-		p.Y = -arenaHalf
+	if p.Y < -half {
+		p.Y = -half
 	}
 	return p
 }
@@ -252,18 +317,24 @@ func (w *World) resetRun() {
 	// The run's numbers come from the seed's modifiers. Every reader in this file
 	// goes through w.tu, so a modifier is one assignment instead of a branch.
 	w.tu = tuneFor(w.mods)
+	// Footage, not a duel: in movie mode the fox survives the whole cut, so the
+	// trailer is the fight and not a death at second nine. Damage still lands.
+	if w.opts.Movie != "" {
+		w.tu.hp = 999
+	}
 	w.p = player{
 		pos:     core.Vec2{},
 		face:    core.Vec2{X: 0, Y: 1},
 		hp:      w.tu.hp,
 		charges: w.tu.charges,
+		form:    w.opts.Form % len(fireForms),
 	}
 	w.fires = w.fires[:0]
 	w.shots = w.shots[:0]
 	w.mobs = w.mobs[:0]
 	w.sparks = w.sparks[:0]
 	w.braziers = w.braziers[:0]
-	for _, p := range brazierSpots {
+	for _, p := range w.def.braziers {
 		w.braziers = append(w.braziers, brazier{pos: p, lit: !w.tu.noLights})
 	}
 	w.wave = -1
@@ -307,17 +378,8 @@ func (w *World) resetRun() {
 	}
 }
 
-// Six braziers: four corners and two on the long axis. The two in the middle are
-// what keep a fight in the centre of the room readable; the corners are the ones
-// the boss takes away.
-var brazierSpots = []core.Vec2{
-	{X: -6.4, Y: -6.4},
-	{X: 6.4, Y: -6.4},
-	{X: -6.4, Y: 6.4},
-	{X: 6.4, Y: 6.4},
-	{X: 0, Y: -5.6},
-	{X: 0, Y: 5.6},
-}
+// The rooms and their braziers live in maps.go: a brazier is part of an arena, not
+// of the game.
 
 // say raises a banner: the tutorial line, the wave title, the death line.
 func (w *World) say(text string, seconds float64) {
@@ -397,9 +459,9 @@ func (w *World) stepPlayer(dt float64) {
 	}
 
 	if p.dashT > 0 {
-		p.pos = clampArena(add(p.pos, mul(p.face, dashSpeed*dt)))
+		p.pos = w.clampArena(add(p.pos, mul(p.face, dashSpeed*dt)))
 	} else if move.X != 0 || move.Y != 0 {
-		p.pos = clampArena(add(p.pos, mul(move, w.tu.speed*dt)))
+		p.pos = w.clampArena(add(p.pos, mul(move, w.tu.speed*dt)))
 	}
 
 	if w.pressed(actDash) && p.dashCD <= 0 {
@@ -413,6 +475,13 @@ func (w *World) stepPlayer(dt float64) {
 		p.atkT = w.tu.windup + atkActive
 		p.atkHit = false
 		w.slashAt(p.atkT - atkActive)
+	}
+
+	// Swapping form is free and instant: it is a stance, not a resource. The chip
+	// in the HUD and the banner are the whole feedback.
+	if w.pressed(actForm) {
+		p.form = (p.form + 1) % len(fireForms)
+		w.say(i18n.T(fireForms[p.form].key), 1.2)
 	}
 
 	if w.pressed(actFire) && p.charges > 0 {
@@ -517,14 +586,35 @@ func (w *World) stepFires(dt float64) {
 		if m.dead {
 			continue
 		}
-		if w.lightAt(m.pos) > 0.35 {
+		if b := w.burnAt(m.pos); b > 0.35 {
 			m.stun = math.Max(m.stun, 0.10)
-			m.hp -= int(w.tu.fireBurn * dt * 10)
+			m.hp -= int(b * dt * 10)
 			if m.hp <= 0 && !m.dead {
 				m.dead = true
 				w.kills++
 			}
 		}
+	}
+}
+
+// ignite lays down the fire the hit leaves behind, in the player's current form.
+// Every burn in the game starts here, so the two forms differ in one function.
+func (w *World) ignite(at, dir core.Vec2) {
+	form := fireForms[w.p.form%len(fireForms)]
+	if w.p.form == 0 {
+		w.fires = append(w.fires, fire{pos: at, life: form.life, r: form.r, burn: form.burn})
+	} else {
+		// Perpendicular to the throw, three patches touching, so the wall is a
+		// single line the player can stand behind rather than three islands.
+		perp := core.Vec2{X: -dir.Y, Y: dir.X}
+		for _, o := range []float64{-1.4, 0, 1.4} {
+			w.fires = append(w.fires, fire{
+				pos: add(at, mul(perp, o)), life: form.life, r: form.r, burn: form.burn,
+			})
+		}
+	}
+	if len(w.fires) > maxFires {
+		w.fires = w.fires[len(w.fires)-maxFires:]
 	}
 }
 
@@ -550,7 +640,7 @@ func (w *World) stepShots(dt float64) {
 			}
 		}
 
-		if s.life > 0 && math.Abs(s.pos.X) < arenaHalf+0.5 && math.Abs(s.pos.Y) < arenaHalf+0.5 {
+		if s.life > 0 && math.Abs(s.pos.X) < w.def.half+0.5 && math.Abs(s.pos.Y) < w.def.half+0.5 {
 			alive = append(alive, s)
 			continue
 		}
@@ -561,11 +651,8 @@ func (w *World) stepShots(dt float64) {
 			}
 			continue
 		}
-		w.fires = append(w.fires, fire{pos: s.pos, life: fireLife})
+		w.ignite(s.pos, norm(s.vel))
 		w.addRing(s.pos, 3.4, 0.42, color.RGBA{255, 150, 70, 255})
-		if len(w.fires) > 6 {
-			w.fires = w.fires[1:]
-		}
 		for i := 0; i < 8; i++ {
 			a := w.rng.rangeF(0, math.Pi*2)
 			w.sparks = append(w.sparks, spark{
@@ -646,8 +733,23 @@ func (w *World) stepMobs(dt float64) {
 			}
 			m.snuff -= dt
 			m.burst -= dt
-			if m.charge > 0 {
+			m.volley -= dt
+			// Phase 2 is the same boss with a second verb: it gathers itself and
+			// throws an ash ring — twelve hostile embers outward, no aiming. It is
+			// not a damage race, it is a "stop standing in one place" — the one
+			// thing a player does when the room goes dark.
+			if m.phase == 2 && m.tele > 0 {
+				m.tele -= dt
+				speed = 0
+				if m.tele <= 0 {
+					w.ashRing(m.pos)
+					m.volley = ashCD
+				}
+			} else if m.charge > 0 {
 				m.charge -= dt
+				speed = 0
+			} else if m.phase == 2 && m.volley <= 0 {
+				m.tele = ashTelegraph
 				speed = 0
 			} else if m.burst <= 0 {
 				m.charge = bossChargeDur
@@ -664,6 +766,10 @@ func (w *World) stepMobs(dt float64) {
 						w.braziers[i].lit = false
 						w.braziers[i].relit = 999
 					}
+					m.snuff = bossSnuffCD2
+					m.volley = ashTelegraph // the ring is the phase change's second beat
+				} else if m.phase == 2 {
+					m.snuff = bossSnuffCD2
 				}
 				w.snuffFires()
 			}
@@ -672,18 +778,18 @@ func (w *World) stepMobs(dt float64) {
 		if m.stun <= 0 && speed > 0 && m.charge <= 0 {
 			switch {
 			case d > stand:
-				m.pos = clampArena(add(m.pos, mul(dir, speed*dt)))
+				m.pos = w.clampArena(add(m.pos, mul(dir, speed*dt)))
 			case m.kind != kindBoss:
 				// Close enough: circle instead of piling into the fox. The fox
 				// can then read three shapes around it and pick a gap.
 				side := core.Vec2{X: -dir.Y * m.side, Y: dir.X * m.side}
-				m.pos = clampArena(add(m.pos, mul(side, speed*0.55*dt)))
+				m.pos = w.clampArena(add(m.pos, mul(side, speed*0.55*dt)))
 			}
 		}
 		// Charge and knockback both live in vel: it decays fast, so a knockback
 		// reads as a shove and not as a slide.
 		if m.vel.X != 0 || m.vel.Y != 0 {
-			m.pos = clampArena(add(m.pos, mul(m.vel, dt)))
+			m.pos = w.clampArena(add(m.pos, mul(m.vel, dt)))
 			m.vel = mul(m.vel, math.Max(0, 1-dt*9))
 			if math.Hypot(m.vel.X, m.vel.Y) < 0.2 {
 				m.vel = core.Vec2{}
@@ -705,6 +811,25 @@ func (w *World) stepMobs(dt float64) {
 		}
 	}
 	w.spread()
+}
+
+// ashRing throws twelve hostile embers outward, evenly spaced. Deterministic in
+// angle, so the gaps are the same every time: the ring is a puzzle, not a dice
+// roll, and a player can learn the gap and run through it.
+func (w *World) ashRing(at core.Vec2) {
+	for i := 0; i < ashShots; i++ {
+		a := float64(i) / float64(ashShots) * math.Pi * 2
+		dir := core.Vec2{X: math.Cos(a), Y: math.Sin(a)}
+		w.shots = append(w.shots, shot{
+			pos:     add(at, mul(dir, 1.1)),
+			vel:     mul(dir, ashShotSpeed),
+			life:    ashShotLife,
+			hostile: true,
+		})
+	}
+	w.addRing(at, 5.0, 0.5, color.RGBA{150, 140, 190, 255})
+	w.shake = math.Max(w.shake, 2.2)
+	w.flash = math.Max(w.flash, 0.5)
 }
 
 // snuffFires is the boss's whole identity: it does not take your health, it takes
@@ -734,7 +859,7 @@ func (w *World) hurtPlayer(n int, dir core.Vec2) {
 	w.p.hp -= n
 	w.p.invuln = hurtInvuln
 	w.p.hurtT = 0.25
-	w.p.pos = clampArena(sub(w.p.pos, mul(dir, 0.35)))
+	w.p.pos = w.clampArena(sub(w.p.pos, mul(dir, 0.35)))
 	w.hitstop = 0.09
 	w.shake = math.Max(w.shake, 1.6)
 	w.flash = 1
@@ -818,9 +943,9 @@ func (w *World) stepSparks(dt float64) {
 // a run always knows what it is doing next.
 func (w *World) stepWaves() {
 	next := w.wave + 1
-	if next < len(waves) && w.clock >= waves[next].at {
+	if next < len(w.def.waves) && w.clock >= w.def.waves[next].at {
 		w.wave = next
-		def := waves[next]
+		def := w.def.waves[next]
 		w.say(waveTitle(next), 2.6)
 		for i := 0; i < def.bugs+w.tu.extra; i++ {
 			w.spawn(kindBug)
@@ -856,8 +981,11 @@ func waveTitle(i int) string {
 
 func (w *World) spawn(kind int) {
 	a := w.rng.rangeF(0, math.Pi*2)
-	r := w.rng.rangeF(5.6, 7.0)
-	pos := clampArena(core.Vec2{X: w.p.pos.X + math.Cos(a)*r, Y: w.p.pos.Y + math.Sin(a)*r})
+	// Spawn at the edge of the room, not at a fixed distance: the Tomb is five and
+	// a half units across and the old radius would have put every hound on top of
+	// the fox the moment it arrived.
+	r := w.rng.rangeF(w.def.half*0.74, w.def.half*0.94)
+	pos := w.clampArena(core.Vec2{X: w.p.pos.X + math.Cos(a)*r, Y: w.p.pos.Y + math.Sin(a)*r})
 	m := &mob{kind: kind, pos: pos}
 	switch kind {
 	case kindBug:
@@ -898,8 +1026,8 @@ func (w *World) spread() {
 				dist = 1
 			}
 			push := mul(norm(d), (1.0-dist)*0.5)
-			a.pos = clampArena(add(a.pos, push))
-			b.pos = clampArena(sub(b.pos, push))
+			a.pos = w.clampArena(add(a.pos, push))
+			b.pos = w.clampArena(sub(b.pos, push))
 		}
 	}
 }
@@ -907,7 +1035,7 @@ func (w *World) spread() {
 func (w *World) spawnBoss() {
 	w.mobs = append(w.mobs, &mob{
 		kind:  kindBoss,
-		pos:   core.Vec2{X: 0, Y: 6.2},
+		pos:   core.Vec2{X: 0, Y: w.def.half * 0.84},
 		hp:    60,
 		maxHP: 60,
 		phase: 1,
@@ -921,6 +1049,11 @@ func (w *World) spawnBoss() {
 // already past, so nothing respawns twice.
 func (w *World) retryWave() {
 	w.state = statePlay
+	// A retry is a new attempt: it gets its own line in the book, and it can set
+	// its own record. Without this the first death of a session is the only one
+	// that ever counts.
+	w.noted = false
+	w.newBest = false
 	w.stateT = 0
 	w.p.hp = w.tu.hp
 	w.p.charges = w.tu.charges
@@ -935,8 +1068,8 @@ func (w *World) retryWave() {
 	// Clear whatever is left and respawn this wave's cast, so a retry is the same
 	// fight and not the leftovers of the last attempt.
 	w.mobs = w.mobs[:0]
-	if w.wave >= 0 && w.wave < len(waves) {
-		def := waves[w.wave]
+	if w.wave >= 0 && w.wave < len(w.def.waves) {
+		def := w.def.waves[w.wave]
 		for i := 0; i < def.bugs+w.tu.extra; i++ {
 			w.spawn(kindBug)
 		}

@@ -34,6 +34,9 @@ func main() {
 	play := flag.String("play", "", "watch a .foxrep file, verifying it as it plays")
 	duel := flag.Int("duel", 0, "play N bot matches and print a balance report")
 	limit := flag.Float64("limit", 300, "duel: game seconds per match")
+	formIdx := flag.Int("form", 0, "starting fire form: 0 pool, 1 wall")
+	arenaIdx := flag.Int("map", 0, "which room: 0 Ember Ring, 1 Pillar Hall, 2 Lantern Tomb")
+	mov := flag.String("movie", "", "write a 30-second trailer (raw RGBA frames) into this directory")
 	flag.Parse()
 
 	today := time.Now().Format("2006-01-02")
@@ -49,6 +52,9 @@ func main() {
 		Auto:          *auto,
 		Bot:           *bot,
 		Record:        *record || *bot,
+		Arena:         *arenaIdx,
+		Form:          *formIdx,
+		Movie:         *mov,
 	}
 	if *daily {
 		opts.Daily = today

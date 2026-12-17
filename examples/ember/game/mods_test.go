@@ -121,8 +121,12 @@ func TestMaskRoundTrip(t *testing.T) {
 			t.Errorf("%q still held after a mask that did not set it", b.name)
 		}
 	}
-	if len(bitNames) != 8 {
-		t.Fatalf("bitNames has %d entries; the file format is 8 bits", len(bitNames))
+	// The mask travels as a uvarint, so the width is not a hard byte limit — but
+	// a mask wider than 16 bits starts costing an extra byte per run for nothing,
+	// and every bit added here is a bit older replays will read as "not held".
+	// Sixteen is the ceiling the format was sized for (nine are in use).
+	if len(bitNames) > 16 {
+		t.Fatalf("bitNames has %d entries; the mask is sized for 16 bits", len(bitNames))
 	}
 }
 

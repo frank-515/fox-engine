@@ -61,8 +61,8 @@
 
 ## 二、代码地图
 
-**84 个包**（44 个 `pkg` + 20 个 `internal` + 5 个 `cmd` + 15 个示例包），约 82.5k 行 Go（含测试），
-**905 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
+**84 个包**（44 个 `pkg` + 20 个 `internal` + 5 个 `cmd` + 15 个示例包），约 83.7k 行 Go（含测试），
+**908 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -117,6 +117,10 @@
 二期加了 **回放**（`pkg/replay`：种子 + 每帧掩码 + 校验和，`-record` 落盘、`-play <file>` 重放、游戏里 `V` 回看上一局）、
 **无头 bot 对打**（`-duel N -limit S`：N 局规则 bot，报告存活时间/到达波次/词条分布，并把最长的一局**重放自校验**）、
 **词条**（8 条、按冲突组去重、`-seed` 决定三条）与**每日种子**（`-daily`）。
+三期是出口：**3 张地图**（`maps.go`：余烬擂台/断柱厅/灯冢，半宽、环境光、地板瓦片、相机距离、火盆数与波次表逐张写死，`-map 0|1|2`，标题页 ←→ 换）、
+**2 套火形态**（`-form 0|1`，`R`/`Y` 切：火池落一个，火墙沿瞄准法线落三个）、**Boss 二阶段**（12 发固定角度灰潮环，缺口可学）、
+**本地记录本**（`records.json`，局数/胜场/最好时间/最多击杀/最远波次，破纪录单独报）、**手柄环**（Start 暂停、Y 切形态、死亡页 Y 看回放）、
+**帧预算**（`FOX_PERF=1` 报 p50/p95/p99，实测 p99 9.93 ms）、**发行物**（`dist/ember` / `Ember Ring.app` / `Ember Ring.dmg`）与**三十秒自剪宣传片**（`-movie` 抓帧 + `tools/mktrailer.swift` 编码）。
 
 ## 三、实测数字（不是估算）
 

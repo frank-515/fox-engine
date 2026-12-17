@@ -13,6 +13,9 @@ import (
 	"image/color"
 	"log"
 	"math"
+	"os"
+	"strconv"
+	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
@@ -35,7 +38,6 @@ const (
 	viewH = 270
 
 	camPitch = 0.92
-	camDist  = 8.8
 	camLead  = 0.55 // the camera looks a little ahead of the fox
 )
 
@@ -56,6 +58,18 @@ type Options struct {
 	Record bool
 	// Daily marks the run as today's seed, so the file says so.
 	Daily string
+	// Arena is which room to build: an index into maps.go. A replay overrides it
+	// with the room it was recorded in, because a run is a room plus an input log.
+	Arena int
+
+	// Movie, when set, is a directory: the game cuts its own 30-second trailer
+	// there, one raw RGBA frame per rendered frame. See movie.go.
+	Movie string
+
+	// Form is the fire shape the run starts in: 0 pool, 1 wall. It exists so a
+	// capture or a trailer can photograph the other verb without a scripted
+	// input file; the player swaps it live with the form key.
+	Form int
 }
 
 // World is one running arena.
@@ -65,6 +79,11 @@ type World struct {
 	face *textFont
 
 	hall *gfx3d.World
+
+	// def is the room this world is in. Everything that used to be a constant —
+	// the extent, the braziers, the cast — is read from here.
+	def      *arenaDef
+	arenaIdx int
 
 	texFloor, texStone, texEmber, texPool          *gfx3d.Texture
 	texSlash, texRing                              *gfx3d.Texture
@@ -106,6 +125,15 @@ type World struct {
 	stateT float64
 
 	emberT float64
+
+	book    Record // the local record book, loaded once at start
+	newBest bool   // this run set a personal best; the screen says so
+	noted   bool   // this run is already in the book
+
+	movie *movie // trailer director, nil except in -movie mode
+
+	perf      perf      // frame-time sampler, on when FOX_PERF=1
+	perfStart time.Time // start of the frame being measured
 
 	hitstop float64
 	flash   float64
@@ -169,18 +197,16 @@ func NewWorld(opts Options) (*World, error) {
 		pending: map[string]bool{},
 		actions: []string{
 			"move.up", "move.down", "move.left", "move.right",
-			"attack", "dash", "fire",
+			"attack", "dash", "fire", "form",
 		},
 	}
 
+	if opts.tracksRecords() {
+		w.book = LoadRecord()
+	}
+	w.perf.on = perfOn()
 	w.texFloor = floorTexture()
 	w.texStone = stoneTexture()
-	// Six fires, one heat field each: they must not animate in lockstep, and a
-	// shared field would make the room's six braziers one fire painted six times.
-	w.flames = make([]*fireField, len(brazierSpots))
-	for i := range w.flames {
-		w.flames[i] = newFireField()
-	}
 	w.texEmber = emberTexture()
 	w.texPool = poolTexture()
 	w.texSlash = slashTexture()
@@ -218,6 +244,9 @@ func NewWorld(opts Options) (*World, error) {
 		w.drv = &replayDriver{p: w.rp}
 	case opts.Bot:
 		w.drv = &botDriver{}
+	case opts.Movie != "":
+		// The director presses the buttons itself; no driver and no keyboard.
+		w.drv = nil
 	case opts.Auto:
 		w.drv = autoDriver{}
 	default:
@@ -225,7 +254,20 @@ func NewWorld(opts Options) (*World, error) {
 	}
 
 	w.bindInput()
-	w.buildRoom()
+	// Replays carry their room; a fresh run starts wherever the command line or the
+	// title screen says.
+	arena := opts.Arena
+	if opts.Replay != nil {
+		if v := opts.Replay.Meta["arena"]; v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				arena = n
+			}
+		}
+	}
+	w.setArena(arena)
+	if opts.Movie != "" {
+		w.movie = newMovie(opts.Movie)
+	}
 
 	w.lit = render.NewTarget(viewW, viewH)
 	w.room = render.NewTarget(viewW, viewH)
@@ -240,7 +282,7 @@ func NewWorld(opts Options) (*World, error) {
 	// A recording and a playback both need a fixed step, or frame N is a
 	// different amount of time on a 144 Hz monitor than in the file. Captures
 	// asked for the same thing for the same reason.
-	det := opts.Deterministic || opts.Record || opts.Replay != nil
+	det := opts.Deterministic || opts.Record || opts.Replay != nil || opts.Movie != ""
 	eng := engine.New(engine.Config{
 		Title:         "Fox Engine - Ember Ring",
 		Width:         viewW,
@@ -249,7 +291,7 @@ func NewWorld(opts Options) (*World, error) {
 		NoQuitKey:     true,
 	})
 	eng.Add(&screenModule{w: w})
-	if !opts.Deterministic && opts.Replay == nil && !opts.Bot {
+	if !opts.Deterministic && opts.Replay == nil && !opts.Bot && opts.Movie == "" {
 		// The pause screen every demo shares: Escape, settings, controls, exit.
 		// A capture run does not get one, because it must not read the keyboard.
 		w.pause = demohost.NewPauseFor(eng, viewW, viewH, nil, nil, w.applyBindings)
@@ -261,11 +303,46 @@ func NewWorld(opts Options) (*World, error) {
 
 // buildRoom places everything that never moves: the floor, the walls, the
 // pillars and the four standing braziers.
+// setArena swaps the room under the world. The title screen calls this when the
+// player cycles rooms, so the room behind the menu is the room the run happens
+// in: choosing a room you cannot see is a worse question than one you can.
+//
+// It rebuilds the scene graph, which is a handful of milliseconds and only ever
+// happens on the title screen — never mid-fight, where a hitch would be felt as a
+// dropped input.
+func (w *World) setArena(i int) {
+	n := len(arenas)
+	w.arenaIdx = ((i % n) + n) % n
+	w.def = arenaFor(w.arenaIdx)
+
+	// One heat field per brazier of *this* room: six in the Ring, eight in the
+	// Hall, four in the Tomb. They must not animate in lockstep, so each gets its
+	// own field rather than one shared texture painted at different offsets.
+	w.flames = make([]*fireField, len(w.def.braziers))
+	for k := range w.flames {
+		w.flames[k] = newFireField()
+	}
+
+	// The slots belong to the old room. Clearing them before the rebuild is what
+	// makes this reversible; without it the second room's fox is drawn by the
+	// first room's billboard and the old walls stay in the scene graph forever.
+	w.slotFox = nil
+	w.slotMobs = nil
+	w.slotFires = nil
+	w.slotFlames = nil
+	w.slotCoals = nil
+	w.slotPools = nil
+	w.slotShots = nil
+	w.slotRings = nil
+	w.buildRoom()
+}
+
 func (w *World) buildRoom() {
 	hall := gfx3d.New()
 	w.hall = hall
+	def := w.def
 	// Low ambient: the room is dark on purpose. The lights below are the picture.
-	hall.Ambient = 0.42
+	hall.Ambient = def.ambient
 	hall.Light = gfx3d.V3(-0.35, -0.9, -0.5).Normalize()
 
 	hall.Add(&gfx3d.Object{
@@ -275,34 +352,33 @@ func (w *World) buildRoom() {
 		// what made the far tiles crawl. Two triangles per stone is enough for the
 		// LOD to track the perspective, and the texture repeats 4.75 times across
 		// the room so a stone is about a metre — the fox is one and a half.
-		Mesh: gfx3d.Plane(19, 19, 4.75, 10),
-		Mat:  gfx3d.Material{Texture: w.texFloor},
+		Mesh: gfx3d.Plane(def.wallHalf*2, def.wallHalf*2, def.floorTiles, 10),
+		Mat:  gfx3d.Material{Texture: w.texFloor, Color: def.floorTint},
 	})
 
 	// Walls: four slabs, high enough to catch a light and low enough to see over.
 	// The stone texture is authored for a 3.6-world-unit tile (four 32px blocks a
 	// side): a box face maps 0..1, so a 19-unit wall needs UVScale 5.3 across and
 	// 1.5 up, or one block is smeared over four and a half metres of wall.
-	wallMat := gfx3d.Material{Texture: w.texStone, UVScale: gfx3d.V2(5.3, 1.5)}
+	wallMat := gfx3d.Material{Texture: w.texStone, Color: def.stoneTint, UVScale: def.wallUV}
 	// A pillar is 1.1 wide and 3.2 tall, so it wants the same block size, not the
 	// same repeat count.
-	pillarMat := gfx3d.Material{Texture: w.texStone, UVScale: gfx3d.V2(1.2, 1.7)}
-	const half = 9.0
+	pillarMat := gfx3d.Material{Texture: w.texStone, Color: def.stoneTint, UVScale: def.pillarUV}
+	half := def.wallHalf
 	hall.Add(&gfx3d.Object{Name: "wall.n", Mesh: gfx3d.Box(half*2+1, 5.0, 0.6), Mat: wallMat, Pos: gfx3d.V3(0, -0.8, -half)})
 	hall.Add(&gfx3d.Object{Name: "wall.s", Mesh: gfx3d.Box(half*2+1, 5.0, 0.6), Mat: wallMat, Pos: gfx3d.V3(0, -0.8, half)})
 	hall.Add(&gfx3d.Object{Name: "wall.w", Mesh: gfx3d.Box(0.6, 5.0, half*2+1), Mat: wallMat, Pos: gfx3d.V3(-half, -0.8, 0)})
 	hall.Add(&gfx3d.Object{Name: "wall.e", Mesh: gfx3d.Box(0.6, 5.0, half*2+1), Mat: wallMat, Pos: gfx3d.V3(half, -0.8, 0)})
 
-	// Pillars at the four corners and two mid-walls, tapered so the silhouette is
-	// not a stack of identical boxes.
-	for i, p := range [][2]float64{
-		{-7.2, -7.2}, {7.2, -7.2}, {-7.2, 7.2}, {7.2, 7.2}, {0, -8.0}, {0, 8.0},
-	} {
+	// Pillars, tapered so the silhouette is not a stack of identical boxes. The
+	// Hall's are stumps (short and wide): a full column in a room that big would
+	// fill the frame with stone.
+	for i, p := range def.pillars {
 		hall.Add(&gfx3d.Object{
 			Name:  fmt.Sprintf("pillar.%d", i),
-			Mesh:  gfx3d.Taper(1.1, 1.1, 0.8, 0.8, 3.2),
+			Mesh:  gfx3d.Taper(def.pillarBase, def.pillarBase, def.pillarTop, def.pillarTop, def.pillarH),
 			Mat:   pillarMat,
-			Pos:   gfx3d.V3(p[0], 0, p[1]),
+			Pos:   gfx3d.V3(p.X, 0, p.Y),
 			Scale: gfx3d.V3(1, -1, 1),
 		})
 	}
@@ -314,7 +390,7 @@ func (w *World) buildRoom() {
 	// ambient term (the fire's own light lands above them), so they came out as
 	// black slabs floating under a bright flame. An unlit warm tint is the honest
 	// cheat: they are stone that has been sitting next to a fire all night.
-	for i, p := range brazierSpots {
+	for i, p := range def.braziers {
 		hall.Add(&gfx3d.Object{
 			Name: fmt.Sprintf("brazier.%d", i),
 			Mesh: gfx3d.Box(0.5, 0.6, 0.5),
@@ -343,15 +419,18 @@ func (w *World) buildRoom() {
 	// Pools are indexed by fire first and brazier second, so there must be one per
 	// thrown fire *and* one per brazier: with eight slots the last two braziers
 	// lost their light pool the moment two fireballs were in the air.
-	for i := 0; i < 8+len(brazierSpots); i++ {
-		if i < 8 {
+	for i := 0; i < maxFires+len(def.braziers); i++ {
+		if i < maxFires {
 			w.slotFires = append(w.slotFires, hall.AddBillboard(
 				fmt.Sprintf("fx.fire.%d", i), w.texEmber, hide, gfx3d.V2(1.6, 1.6),
 				gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd, Smooth: true}))
 		}
 		w.slotPools = append(w.slotPools, w.addPool(fmt.Sprintf("fx.pool.%d", i)))
 	}
-	for i := 0; i < 8; i++ {
+	// Sixteen, not eight: a phase-2 ash ring is twelve embers at once, and with
+	// eight slots four of them would be invisible — the boss would look like it
+	// whiffed while the player takes damage from nothing.
+	for i := 0; i < 16; i++ {
 		w.slotShots = append(w.slotShots, hall.AddBillboard(
 			fmt.Sprintf("fx.shot.%d", i), w.texEmber, hide, gfx3d.V2(0.7, 0.7),
 			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd}))
@@ -361,14 +440,14 @@ func (w *World) buildRoom() {
 	// horizontal line exactly as wide as the card, which reads as a glowing shelf
 	// under the fire. The heat field already has a wedge for a silhouette.
 	// Smooth is on so the 28x42 grid bilinears instead of showing its cells.
-	for i := range brazierSpots {
+	for i := range def.braziers {
 		w.slotFlames = append(w.slotFlames, hall.AddBillboard(
 			fmt.Sprintf("fx.flame.%d", i), w.flames[i].tex, hide,
 			gfx3d.V2(1.25, 1.70),
 			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd, Smooth: true}))
 	}
 	// One coal bed per brazier, lying flat inside its bowl mouth.
-	for i := range brazierSpots {
+	for i := range def.braziers {
 		w.slotCoals = append(w.slotCoals, w.addFloorQuad(
 			fmt.Sprintf("fx.coals.%d", i), w.texEmber, 1.0,
 			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd, DoubleSided: true, Smooth: true}))
@@ -436,7 +515,7 @@ func (w *World) camera() gfx3d.Camera {
 	sh := w.shake
 	target.X += math.Sin(w.clock*61) * sh * 0.14
 	target.Y += math.Cos(w.clock*47) * sh * 0.12
-	return gfx3d.Orbit(gfx3d.V3(target.X, -0.2, target.Y), w.camYaw, camPitch, camDist)
+	return gfx3d.Orbit(gfx3d.V3(target.X, -0.2, target.Y), w.camYaw, camPitch, w.def.camDist)
 }
 
 // update runs one frame: input edges, then the simulation, then the lights.
@@ -449,6 +528,16 @@ func (w *World) update(dt float64) {
 	}
 	if w.drv != nil {
 		w.drv.Pump(w, dt)
+	}
+	if w.movie != nil {
+		if w.movie.done {
+			w.eng.Quit()
+			return
+		}
+		w.direct()
+		if w.state == statePlay {
+			w.movieInput(dt)
+		}
 	}
 	if w.rpDone {
 		// The recording ended: hold the last frame instead of running on with no
@@ -496,6 +585,18 @@ func (w *World) update(dt float64) {
 		// The title is a gate, not a screen: the room is already built behind it,
 		// so pressing start drops the player into the arena with no load.
 		w.titleT += dt
+		// Left/right picks the room. It is on the title only: mid-run the arena is
+		// part of the run, and a run that can change its walls is not replayable.
+		if w.pressed("move.left") {
+			w.setArena(w.arenaIdx - 1)
+			w.resetRun()
+			return
+		}
+		if w.pressed("move.right") {
+			w.setArena(w.arenaIdx + 1)
+			w.resetRun()
+			return
+		}
 		if w.pressed("start") || w.pressed("attack") || w.pressed("fire") {
 			w.state = statePlay
 			w.stateT = 0
@@ -530,10 +631,19 @@ func emberTable() input.Table {
 	t.Keys["attack"] = []string{"J", "Z"}
 	t.Keys["dash"] = []string{"K", "X"}
 	t.Keys["fire"] = []string{"L", "Space"}
+	t.Keys["form"] = []string{"R"}
 	t.Buttons["attack"] = []string{"X"}
 	t.Buttons["dash"] = []string{"B"}
 	t.Buttons["fire"] = []string{"A"}
+	t.Buttons["form"] = []string{"Y"}
 	return t
+}
+
+// tracksRecords is true only for a human playing a fresh run. Captures, the
+// bot, duels and replays all finish runs too, and none of them should write a
+// high score into the book the player reads.
+func (o Options) tracksRecords() bool {
+	return o.Devices && !o.Auto && !o.Bot && o.Replay == nil
 }
 
 // bindInput installs the player's saved bindings over the defaults.
@@ -546,10 +656,13 @@ func (w *World) applyBindings(m map[string][]string) { w.in.ApplyTable(emberTabl
 func (w *World) pressed(a string) bool { return w.held[a] && !w.prev[a] }
 func (w *World) down(a string) bool    { return w.held[a] }
 
-// wantsReplay is the V key on the death screen: watch the run that just ended.
-// It reads the keyboard directly instead of going through the action table,
-// because it must not be rebindable into a replay — a key that changes what the
-// file means is not a key, it is a second save format.
+// wantsReplay is V on the death screen: watch the run that just ended. It reads
+// the devices directly instead of going through the action table, because it
+// must not be rebindable into a replay — a key that changes what the file means
+// is not a key, it is a second save format.
+//
+// The pad's Y is the same request. On the death screen `form` has nothing left
+// to switch, so the two can share a button without either losing a press.
 func (w *World) wantsReplay() bool {
 	if w.opts.Replay != nil || w.opts.Bot || !w.opts.Devices {
 		return false
@@ -557,7 +670,21 @@ func (w *World) wantsReplay() bool {
 	if w.state != stateDead && w.state != stateWon {
 		return false
 	}
-	return w.lastReplay != "" && inpututil.IsKeyJustPressed(ebiten.KeyV)
+	return w.lastReplay != "" &&
+		(inpututil.IsKeyJustPressed(ebiten.KeyV) || padJustPressed(ebiten.StandardGamepadButtonRightTop))
+}
+
+// padJustPressed asks every connected pad whether one standard button went down
+// this frame. Everything else in the repo binds the standard-layout buttons
+// (pkg/ui/input.go), so a controller that reports the standard mapping needs no
+// per-device table — and one that does not is not claimed to work.
+func padJustPressed(b ebiten.StandardGamepadButton) bool {
+	for _, id := range ebiten.AppendGamepadIDs(nil) {
+		if inpututil.IsStandardGamepadButtonJustPressed(id, b) {
+			return true
+		}
+	}
+	return false
 }
 
 // playLast swaps the live run for its own recording.
@@ -653,11 +780,11 @@ func (w *World) lightFrame() {
 		lights = append(lights, gfx3d.PointLight{
 			Pos:    gfx3d.V3(b.pos.X, -1.1, b.pos.Y),
 			Color:  color.RGBA{255, 168, 96, 255},
-			Radius: 8.6, Intensity: 0.70 * glow,
+			Radius: 8.6, Intensity: 0.70 * glow * w.def.lightScale,
 		})
 		bx, by := toScreen(b.pos)
 		w.lmap.Add(light.Light{
-			Kind: light.Point, X: bx, Y: by, Radius: 150, Intensity: float32(0.46 * glow),
+			Kind: light.Point, X: bx, Y: by, Radius: 150, Intensity: float32(0.46 * glow * w.def.lightScale),
 			Color: [3]float32{1.0, 0.60, 0.30},
 		})
 	}
@@ -755,6 +882,11 @@ func (w *World) syncActors() {
 			// The last second of a fire's life is it shrinking, not blinking.
 			k := math.Min(1, f.life/1.0)
 			size := (1.5 + 0.25*math.Sin(f.age*9)) * (0.55 + 0.45*k)
+			// A wall patch is smaller than a pool; the flame card follows the radius
+			// so the picture agrees with the damage cone.
+			if f.r > 0 {
+				size *= 0.55 + 0.45*(f.r/fireRadius)
+			}
 			s.Scale = gfx3d.V3(size, size, 1)
 			place(s, f.pos, -0.62, true)
 			place(w.slotPools[i], f.pos, -0.06, true)
@@ -794,6 +926,15 @@ func (w *World) syncActors() {
 		}
 		b := w.braziers[i]
 		if b.lit {
+			// The pool is a 4.8-unit additive quad of warm light on the floor. In a
+			// room with eight braziers, eight of them tile the whole floor in orange
+			// and the room reads as overexposed. poolScale keeps the sum in check
+			// without touching the flame's own brightness.
+			k := w.def.poolScale
+			if k <= 0 {
+				k = 1
+			}
+			w.slotPools[slot].Scale = gfx3d.V3(k, k, k)
 			place(w.slotPools[slot], b.pos, -0.06, true)
 		} else {
 			place(w.slotPools[slot], core.Vec2{}, 0, false)
@@ -864,7 +1005,19 @@ func (w *World) Advance(dt float64) (int, error) {
 func (w *World) Buffer() *ebiten.Image { return w.eng.Buffer() }
 
 // Close releases the engine.
-func (w *World) Close() error { return w.eng.Close() }
+func (w *World) Close() error {
+	// The budget line goes to the terminal, not the log: it is read by whoever
+	// took the measurement, and on a capture that is the only output there is.
+	if line := w.perf.report(); line != "" {
+		fmt.Println(line)
+	}
+	if w.movie != nil {
+		if err := w.movie.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "ember: movie: %v\n", err)
+		}
+	}
+	return w.eng.Close()
+}
 
 // Freeze stops the world for a capture.
 func (w *World) Freeze() { w.eng.Freeze() }
@@ -904,6 +1057,11 @@ func (w *World) StartPlayback(r *replay.Replay) {
 		w.mods = nil
 	}
 	w.deaths = 0
+	if v := r.Meta["arena"]; v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n != w.arenaIdx {
+			w.setArena(n)
+		}
+	}
 	w.resetRun()
 	w.frames = 0
 }
@@ -1025,6 +1183,12 @@ func (m *screenModule) Init(*engine.Ctx) error { return nil }
 
 func (m *screenModule) Update(c *engine.Ctx) {
 	w := m.w
+	// One timestamp per frame, closed at the end of Draw: the number this game is
+	// accountable for is update + room + light + post + HUD, which is one frame of
+	// its own work.
+	if w.perf.on {
+		w.perfStart = time.Now()
+	}
 	dt := c.Clock.DeltaTime
 	if dt <= 0 {
 		dt = c.Clock.FixedStep
@@ -1038,7 +1202,7 @@ func (w *World) readDevices() {
 	// One map, not seven key checks: the pad, the dead zone and the player's
 	// rebinding all live in pkg/input, and this game only reads actions.
 	w.in.Update()
-	for _, a := range []string{"move.up", "move.down", "move.left", "move.right", "attack", "dash", "fire"} {
+	for _, a := range []string{"move.up", "move.down", "move.left", "move.right", "attack", "dash", "fire", "form"} {
 		w.held[a] = w.in.Pressed(input.Action(a))
 	}
 	// "Start" is not one of the table's actions: it belongs to the title, and a
@@ -1050,6 +1214,18 @@ func (w *World) readDevices() {
 
 func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 	w := m.w
+	if w.perf.on && !w.perfStart.IsZero() {
+		defer func() {
+			w.perf.mark(time.Since(w.perfStart))
+			w.perfStart = time.Time{}
+			// A capture exits without unwinding to Close, so the budget has to be
+			// printed while the frames are still happening: every ten seconds of
+			// measured frames is a line, and the last one is the summary.
+			if w.perf.frames%600 == 0 {
+				fmt.Println(w.perf.report())
+			}
+		}()
+	}
 	dst.Fill(color.RGBA{10, 9, 12, 255})
 
 	w.syncActors()
@@ -1072,6 +1248,9 @@ func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 	w.drawSparks(dst)
 	w.drawSlash(dst)
 	w.drawHUD(dst)
+	if w.movie != nil {
+		w.movie.writeFrame(dst)
+	}
 	if w.state == stateTitle {
 		w.drawTitle(dst)
 	}

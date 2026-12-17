@@ -1951,3 +1951,58 @@ stack 1.1 MB   goroutines 9
 [world]
 ...
 ```
+
+---
+
+## ㊸ 三期：《余烬擂台》三期出口（三张图、两套火、Boss 二阶段、记录本、p99、发行物）
+
+### 它保证什么
+
+- **三张地图是真的三张，不是一张换色**：`maps.go` 里 `arenas` 是三条 `arenaDef`，房间半宽 7.4 / 9.6 / 5.6，环境光 `.42/.30/.47`，地板瓦片 4.75/6.2/3.6，相机距离 8.8/12.4/7.2，火盆 6/8/4 个，波次表各写各的（`0.5,32,88,146,205` / `0.5,38,98,156,220` / `0.5,30,82,134,186`）。`sim.go`/`world.go` 里包级的 `arenaHalf`、`brazierSpots` 全删了，边界、出生半径、Boss 出生点、波次全部读 `w.def`。
+- **三张图一眼能分开**：三元色板 ring 暖灰、hall 冷青灰、tomb 暖砂岩；`hall` 泛粉的**真凶**是每个火盆脚下那张 4.8 单位的加法暖色光池（8 个铺满地面），不是 3D 灯——所以有了 `poolScale`，`hall` 缩到 0.8。
+- **两套火形态是可玩的取舍**：`池`（半径 2.7、地面燃烧 9 秒、伤害满额）落一个；`墙`（半径 1.5、寿命 4.6、燃烧 ×1.45）沿瞄准法线一次落三个（`-1.4/0/+1.4`）。`R` 切，`Y` 也是（手柄）。火池上限从 8 扩到 12，`emberTable()` 的 `form` 行进了动作表、回放位（`bitForm`）和校验和（`i(p.form)`）。
+- **Boss 二阶段不是"血少了跑快点"**：进二阶段立刻转 12 发固定角度的灰潮环（`ashRing`，`ashShots=12`、`ashShotSpeed=4.6`、`ashShotLife=0.95`、起手 `ashTelegraph=0.55`），角度固定所以缺口固定——**能学会**是设计，不是巧合；熄灭周期从 2.9 秒拉长到 3.9（`bossSnuffCD2`）。`slotShots` 从 8 扩到 16，否则 12 发里 4 发画不出来。
+- **一局结束会留下东西**：`records.go` 写 `~/Library/Application Support/Fox/ember/records.json`（`FOX_RECORD_DIR` 可改），字段 `Runs/Wins/BestTime/BestKills/BestWave`；写 `.tmp` 再 rename；坏文件只 log 不 fatal；死亡页/胜利页/标题页都印这行，破纪录再印一行「新纪录」。`retryWave` 清 `noted`，否则一个会话只有第一次死亡入账。
+- **手柄能走完整个环**：Start（`StandardGamepadButtonCenterRight`）开暂停——**不是 B**，B 在游戏里是冲刺，用 B 开暂停会让每次冲刺都弹菜单；`Pause` 是 `ui.Input` 的独立字段（注释里写了为什么和 `Cancel` 分开）；`in.Cancel` 在开菜单那一帧要清掉，否则菜单当帧就被自己关掉。死亡页 `Y` 看回放，和 `V` 等价。`TestEveryVerbIsBound` 对每个动词同时断言"有键"和"有手柄键"。
+- **帧预算有数字，不是形容词**：`perf.go` 采 2000 帧，报 p50/p95/p99/max；实测 `map 1, seed 7, 1200 帧`：**p50 5.88 ms / p95 6.72 ms / p99 9.93 ms / max 22.82 ms**，对 60 Hz 的 16.6 ms 有余量。
+- **发行物是三个文件**：`make build` 只产 `dist/ember`（终端可跑，18.6 MB）；`make app` 产 `dist/Ember Ring.app`（`Contents/MacOS/ember` + `Resources/{dcss,fonts,icon.icns}`，先拷资源再 `codesign`）；`make dmg` 产 `dist/Ember Ring.dmg`。`.app` 从 `cwd=/` 实机跑通过——抓帧里能看到素材与中文 HUD，说明 `dcss` 与字体都从包内 `../Resources` 找到了。
+- **三十秒宣传片是自剪的**：`-movie <dir>` 让 `direct()` 按 `movieBeats` 五段（0s/7.5s/15s/21.5s/27.5s，含一次人工触发的 Boss 二阶段与胜利页）导一遍，`writeFrame` 每帧回读 480×270 RGBA 落盘；`tools/mktrailer.swift` 用 AVFoundation 编码 H.264、最近邻 ×4 到 1920×1080、12 Mbps。成片 `dist/Ember Ring 预告.mp4`：900 帧 / 30 fps / 20.5 MB。
+
+### 它不保证什么
+
+- **没有真手柄插在机器上跑过**：本节的手柄证据是绑定表断言 + 模拟 `Pause` 输入 + 代码路径，不是"拿 xbox 手柄打了一局"。标准布局之外的第三方手柄没适配，也没测。
+- **p99 是一个房间一次运行的数字**：`map 1` 是最重的房间（8 火盆 + 双灯光系统），但一个 seed 一个样本，不是分布；`max 22.82 ms` 说明**存在**掉一帧的帧，p99 只是说 99% 的帧在预算内。
+- **`-movie` 的帧时间不能当预算**：那条路径每帧 `ReadPixels` 回读 + 写 518 KB，p50 会到 ~126 ms/帧，900 帧要 1 分 53 秒。这是工具开销，不是游戏帧预算。
+- **宣传片没有音轨**：`frames.rgba` 只有像素；配音/配乐是另一条活，现在没有。
+- **DMG 没公证**：ad-hoc 签名，别人机器上第一次要右键 → 打开。`make notarize` 缺凭据就跳过（不红），这条从 R8 起没变。
+- **三张图没有难度曲线承诺**：波次是拍的，`hall` 更宽更好逃、`tomb` 更小更挤，但"哪张该在第几关"没有数值验证。
+
+### 怎么验（不要声音）
+
+```bash
+export CGO_ENABLED=0 FOX_NO_AUDIO=1
+
+# 三张图 + 两套火形态，各抓一帧（产物 frame.png 480×270 + scene.json）
+for m in 0 1 2; do
+  FOX_CAPTURE=/tmp/m$m FOX_CAPTURE_FRAME=330 go run ./examples/ember -auto -seed 7 -map $m
+done
+FOX_CAPTURE=/tmp/f1 FOX_CAPTURE_FRAME=330 go run ./examples/ember -auto -seed 7 -form 1
+
+# 帧预算（非 movie 口径！）
+FOX_PERF=1 FOX_CAPTURE=/tmp/pf FOX_CAPTURE_FRAME=1200 \
+  go run ./examples/ember -auto -seed 7 -map 1
+# ember perf: frames=1200 window=1200 p50=5.88ms p95=6.72ms p99=9.93ms max=22.82ms
+
+# 记录本（不碰真目录，走 FOX_RECORD_DIR）
+go test ./examples/ember/game/ -run 'Record|NoteResult|Verb'
+FOX_RECORD_DIR=/tmp/rec go run ./examples/ember -auto -seed 7 -limit 400   # 跑完看 /tmp/rec/records.json
+
+# 发行物
+make build && make app && make dmg
+cd / && FOX_CAPTURE=/tmp/apptest FOX_CAPTURE_FRAME=100 \
+  "/Users/frank515/Desktop/fox-engine/dist/Ember Ring.app/Contents/MacOS/ember" -auto -seed 5
+dist/ember -version
+
+# 宣传片（约 2 分钟抓帧 + 3 分钟编码）
+make trailer       # dist/Ember Ring 预告.mp4
+```

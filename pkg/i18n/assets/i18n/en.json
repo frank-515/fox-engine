@@ -100,5 +100,17 @@
   "settings.title": "Settings",
   "settings.voice": "Voice",
   "settings.volume": "Volume",
-  "settings.vsync": "V-Sync"
+  "settings.vsync": "V-Sync",
+  "ember.arena.ring": "I · Ember Ring",
+  "ember.arena.hall": "II · Pillar Hall",
+  "ember.arena.tomb": "III · Lantern Tomb",
+  "ember.arena.pick": "left / right to move rooms",
+  "ember.arena.blurb.ring": "Six braziers, four walls. Learn the loop.",
+  "ember.arena.blurb.hall": "Eight braziers, no corner. Do not get surrounded.",
+  "ember.arena.blurb.tomb": "Four pillars, two fires. Nowhere to run.",
+  "ember.form.pool": "Ember pool",
+  "ember.form.wall": "Fire wall",
+  "ember.rec.line": "best %s · %d kills · %d runs, %d wins",
+  "ember.rec.none": "first run · nothing on record yet",
+  "ember.rec.new": "new record"
 }

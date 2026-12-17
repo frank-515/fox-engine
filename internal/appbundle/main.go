@@ -40,6 +40,7 @@ func main() {
 		build    = flag.String("build", "", "CFBundleVersion; default is the commit, else 1")
 		minMacOS = flag.String("min", "11.0", "LSMinimumSystemVersion")
 		bundleID = flag.String("id", "com.frank515.fox", "CFBundleIdentifier")
+		name     = flag.String("name", buildinfo.App, "CFBundleName/DisplayName, the name Finder shows")
 	)
 	flag.Parse()
 
@@ -55,7 +56,7 @@ func main() {
 
 	if err := buildBundle(bundle{
 		Bin: *bin, Out: *out, Pak: *pak, Icon: *icon, Modules: *modules,
-		Version: *version, BuildVersion: *build, MinMacOS: *minMacOS, ID: *bundleID,
+		Version: *version, BuildVersion: *build, MinMacOS: *minMacOS, ID: *bundleID, Name: *name,
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "appbundle: %v\n", err)
 		os.Exit(1)
@@ -73,6 +74,7 @@ type bundle struct {
 	BuildVersion string
 	MinMacOS     string
 	ID           string
+	Name         string
 }
 
 func buildBundle(b bundle) error {
@@ -92,7 +94,10 @@ func buildBundle(b bundle) error {
 		return err
 	}
 
-	exe := "fox"
+	// The executable is named after the binary it was given: Finder shows the
+	// .app name, but `ps`, the crash reporter and a shell all show this, and two
+	// products shipping a process called "fox" is a confusing afternoon.
+	exe := filepath.Base(b.Bin)
 	if err := copyFile(b.Bin, filepath.Join(macOS, exe), 0o755); err != nil {
 		return fmt.Errorf("copy binary: %w", err)
 	}
@@ -100,7 +105,7 @@ func buildBundle(b bundle) error {
 	// truth for the keys, and no second copy to forget to update.
 	plist := plistFor(plistOptions{
 		ID: b.ID, Version: b.Version, Build: b.BuildVersion,
-		MinMacOS: b.MinMacOS, Exe: exe, Name: buildinfo.App,
+		MinMacOS: b.MinMacOS, Exe: exe, Name: appName(b.Name),
 		Commit: buildinfo.Commit, Date: buildinfo.Date,
 	})
 	if err := os.WriteFile(filepath.Join(contents, "Info.plist"), []byte(plist), 0o644); err != nil {
@@ -145,6 +150,16 @@ func buildBundle(b bundle) error {
 		return err
 	}
 	return nil
+}
+
+// appName is the display name, with the App constant as the fallback: a caller
+// that ships a game under its own name passes -name, and one that does not gets
+// the engine's name instead of an empty CFBundleName.
+func appName(name string) string {
+	if strings.TrimSpace(name) == "" {
+		return buildinfo.App
+	}
+	return name
 }
 
 type plistOptions struct {

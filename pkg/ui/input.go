@@ -50,6 +50,7 @@ func ReadInput(mouse image.Point) Input {
 		Backspace: firstPressed(ebiten.KeyBackspace),
 		Delete:    firstPressed(ebiten.KeyDelete),
 		Cancel:    firstPressed(ebiten.KeyEscape),
+		Pause:     firstPressed(ebiten.KeyEscape),
 
 		Home: firstPressed(ebiten.KeyHome),
 		End:  firstPressed(ebiten.KeyEnd),
@@ -99,6 +100,7 @@ func readPad(in *Input) {
 		// decision: Ebiten's "right bottom" is the same physical button as A on an
 		// Xbox pad, and the south face button is "yes" everywhere.
 		in.Activate = in.Activate || btn(ebiten.StandardGamepadButtonRightBottom)
+		in.Pause = in.Pause || btn(ebiten.StandardGamepadButtonCenterRight)
 		in.Cancel = in.Cancel || btn(ebiten.StandardGamepadButtonRightRight)
 
 		if btn(ebiten.StandardGamepadButtonRightTop) {

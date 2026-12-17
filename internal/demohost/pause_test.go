@@ -31,7 +31,7 @@ func TestPauseOpensOnCancelAndResumesOnCancel(t *testing.T) {
 	// Escape opens it: this is the whole point of the change — Esc means "stop",
 	// not "quit the program".
 	p.Update(nil)
-	esc := ui.Input{Cancel: true}
+	esc := ui.Input{Cancel: true, Pause: true}
 	p.opts.Input = frame(esc)
 	p.Update(nil)
 	if !p.Paused() {
@@ -46,7 +46,7 @@ func TestPauseOpensOnCancelAndResumesOnCancel(t *testing.T) {
 
 func TestPauseHonoursAllow(t *testing.T) {
 	p := newTestPause(t, PauseOptions{Quit: func() {}, Allow: func() bool { return false }})
-	p.opts.Input = frame(ui.Input{Cancel: true})
+	p.opts.Input = frame(ui.Input{Cancel: true, Pause: true})
 	p.Update(nil)
 	if p.Paused() {
 		t.Fatal("Allow said no and the menu opened anyway")
@@ -69,7 +69,7 @@ func TestPauseQuitAsksBeforeItQuits(t *testing.T) {
 		t.Fatal("quit did not raise the confirmation panel")
 	}
 	// Cancel is the default focus, so one Escape backs out without quitting.
-	p.opts.Input = frame(ui.Input{Cancel: true})
+	p.opts.Input = frame(ui.Input{Cancel: true, Pause: true})
 	p.Update(nil)
 	if !p.confirm.Hidden || quits != 0 || !p.Paused() {
 		t.Fatalf("cancel: hidden=%v quits=%d paused=%v", p.confirm.Hidden, quits, p.Paused())

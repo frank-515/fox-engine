@@ -14,7 +14,7 @@ import (
 // that every reader is enumerated here.
 func TestEveryVerbIsBound(t *testing.T) {
 	table := emberTable()
-	for _, a := range []string{actAttack, actDash, actFire} {
+	for _, a := range []string{actAttack, actDash, actFire, actForm} {
 		if len(table.Keys[a]) == 0 {
 			t.Errorf("action %q is read by the simulation but has no key bound", a)
 		}
@@ -39,7 +39,7 @@ func TestTitleGateOpensOnAVerb(t *testing.T) {
 // advertises, and refuse anything else loudly.
 func TestSetActionNamesMatchTheVerbs(t *testing.T) {
 	w := &World{held: map[string]bool{}, actions: []string{
-		"move.up", "move.down", "move.left", "move.right", actAttack, actDash, actFire,
+		"move.up", "move.down", "move.left", "move.right", actAttack, actDash, actFire, actForm,
 	}}
 	if err := w.SetAction(actAttack, true); err != nil {
 		t.Fatalf("attack should be accepted: %v", err)
@@ -66,7 +66,7 @@ func TestOverridesLandOnTheSharedTable(t *testing.T) {
 	if len(mine.Keys[actAttack]) <= len(def.Keys[actAttack]) {
 		t.Fatalf("attack keys %v did not grow past the shared %v", mine.Keys[actAttack], def.Keys[actAttack])
 	}
-	for _, a := range []string{"move.up", "move.down", "move.left", "move.right", actAttack, actDash, actFire} {
+	for _, a := range []string{"move.up", "move.down", "move.left", "move.right", actAttack, actDash, actFire, actForm} {
 		if _, ok := mine.Keys[a]; !ok {
 			t.Fatalf("action %q is advertised but missing from the installed table", a)
 		}

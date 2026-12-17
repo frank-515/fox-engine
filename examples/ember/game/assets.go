@@ -37,6 +37,24 @@ import (
 var assetRoots = []string{
 	"examples/ember/assets/dcss",
 	"assets/dcss",
+	// Inside a shipped .app: Contents/MacOS/ember next to Contents/Resources/dcss.
+	"../Resources/dcss",
+}
+
+// exeRoots are the roots that only make sense relative to the running binary. A
+// double-clicked app has cwd "/", so a relative path is the one thing that cannot
+// work there; `make app` copies the tiles into Contents/Resources and this is the
+// line that finds them.
+func exeRoots() []string {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	dir := filepath.Dir(exe)
+	return []string{
+		filepath.Join(dir, "..", "Resources", "dcss"),
+		filepath.Join(dir, "assets", "dcss"),
+	}
 }
 
 type pack struct {
@@ -53,7 +71,8 @@ var (
 // use the procedural art.
 func loadPack() *pack {
 	packOnce.Do(func() {
-		for _, root := range assetRoots {
+		roots := append(append([]string{}, assetRoots...), exeRoots()...)
+		for _, root := range roots {
 			p := &pack{dir: root}
 			var ok bool
 			if p.fox, ok = loadTinted(filepath.Join(root, "fox.png"), tintFox); !ok {

@@ -100,5 +100,17 @@
   "settings.title": "设置",
   "settings.voice": "语音",
   "settings.volume": "音量",
-  "settings.vsync": "垂直同步"
+  "settings.vsync": "垂直同步",
+  "ember.arena.ring": "一 · 余烬擂台",
+  "ember.arena.hall": "二 · 断柱厅",
+  "ember.arena.tomb": "三 · 灯冢",
+  "ember.arena.pick": "← → 换地方",
+  "ember.arena.blurb.ring": "六个火盆，四面石墙。学怎么打。",
+  "ember.arena.blurb.hall": "八个火盆，没有角落。别被围住。",
+  "ember.arena.blurb.tomb": "四根柱子，两条火线。跑不远。",
+  "ember.form.pool": "余烬 · 火池",
+  "ember.form.wall": "火墙 · 三连",
+  "ember.rec.line": "最好 %s · 最多 %d 杀 · %d 局 %d 胜",
+  "ember.rec.none": "第一局 · 还没有记录",
+  "ember.rec.new": "新纪录"
 }

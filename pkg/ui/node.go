@@ -326,6 +326,13 @@ type Input struct {
 	// is the mouse button; Go has one namespace per struct.
 	KeyUp, KeyDown, KeyLeft, KeyRight, Activate bool
 
+	// Pause is "open the pause screen": Escape in a window, Start on a pad, and
+	// nothing else. It is separate from Cancel because on a pad B already means
+	// "go back" inside a menu and something else entirely inside a game — using B
+	// to open the pause screen in a game where B is also dash means every dash
+	// pauses. Cancel still closes the menu once it is open.
+	Pause bool
+
 	// Tab is the traversal of one Tab press: +1 forwards, -1 backwards (Shift+Tab),
 	// 0 for none. A direction rather than a bool, because a menu needs both ways
 	// and a caller reading Tab once should not have to look at another field.

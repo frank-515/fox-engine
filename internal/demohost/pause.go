@@ -317,6 +317,18 @@ func (p *Pause) Update(c *engine.Ctx) {
 	if p.opts.Input != nil {
 		in = p.opts.Input(c)
 	}
+	// Pause opens the screen: Escape, or Start on a pad. B never opens it — a game
+	// whose B is a verb would pause on every dash. B still closes, through Cancel
+	// below, so a pad-only player can get back out.
+	if in.Pause && !p.open {
+		if p.opts.Allow == nil || p.opts.Allow() {
+			p.Open()
+			// One press, one thing: Escape arrives as both Pause and Cancel, and
+			// leaving Cancel set lets the scene spend it on the menu it just opened.
+			in.Cancel = false
+		}
+		in.Pause = false
+	}
 	if in.Cancel && !p.open {
 		if p.opts.Allow != nil && !p.opts.Allow() {
 			return
