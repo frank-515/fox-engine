@@ -588,3 +588,123 @@ func scorchTexture() *gfx3d.Texture {
 	}
 	return t
 }
+
+// hash2 is a deterministic value hash: the same texture on every machine, which
+// matters because a capture compares pictures.
+func hash2(x, y int, seed uint32) float64 {
+	h := uint32(x)*374761393 + uint32(y)*668265263 + seed*2246822519
+	h = (h ^ (h >> 13)) * 1274126177
+	h ^= h >> 16
+	return float64(h) / 4294967295.0
+}
+
+// valueNoise is smooth noise on a unit lattice: the raw material for anything
+// that has to look grown rather than drawn.
+func valueNoise(x, y float64, seed uint32) float64 {
+	xi, yi := int(math.Floor(x)), int(math.Floor(y))
+	fx, fy := x-float64(xi), y-float64(yi)
+	ux := fx * fx * (3 - 2*fx)
+	uy := fy * fy * (3 - 2*fy)
+	a := hash2(xi, yi, seed)
+	b := hash2(xi+1, yi, seed)
+	c := hash2(xi, yi+1, seed)
+	d := hash2(xi+1, yi+1, seed)
+	return (a*(1-ux)+b*ux)*(1-uy) + (c*(1-ux)+d*ux)*uy
+}
+
+// grimeTexture is the dirt on the flagstones.
+//
+// It exists because nineteen metres of one tiling texture, repeated 4.75 times,
+// reads as wallpaper: the eye finds the tile grid in a second and after that the
+// floor is a pattern sliding under the fox, which is exactly what a "background"
+// looks like when it is only a bitmap. One low-frequency layer of soot at a
+// different scale breaks the grid, and it costs one alpha quad.
+func grimeTexture() *gfx3d.Texture {
+	const n = 160
+	t := tex(n, n)
+	clear(t, color.RGBA{0, 0, 0, 0})
+	for y := 0; y < n; y++ {
+		for x := 0; x < n; x++ {
+			fx := float64(x) / n * 3
+			fy := float64(y) / n * 3
+			v := valueNoise(fx, fy, 7)*0.5 + valueNoise(fx*2.1, fy*2.1, 11)*0.3 +
+				valueNoise(fx*4.3, fy*4.3, 23)*0.2
+			// Wipe the centre of the arena a little cleaner than the corners: the
+			// fight happens there, and a floor that is evenly filthy everywhere is
+			// another regular pattern.
+			dx := float64(x)/n - 0.5
+			dy := float64(y)/n - 0.5
+			mid := clamp01((math.Hypot(dx, dy) - 0.18) / 0.42)
+			a := clamp01((v-0.42)*2.2) * 0.62 * (0.35 + 0.65*mid)
+			if a <= 0.002 {
+				continue
+			}
+			c := mix(color.RGBA{18, 13, 11, 255}, color.RGBA{52, 30, 18, 255}, clamp01(v*1.1))
+			blend(t, x, y, c, a)
+		}
+	}
+	return t
+}
+
+// emblemTexture is the ring cut into the middle of the arena: the room is called
+// the Ember Ring, and until now that name was only in the menu.
+//
+// Drawn in bands so it reads at 480x270: a thick outer ring, twelve ticks, four
+// long spokes and a small centre mark. Anything finer disappears at this
+// resolution, which is why it is not a logo.
+func emblemTexture() *gfx3d.Texture {
+	const n = 256
+	t := tex(n, n)
+	clear(t, color.RGBA{0, 0, 0, 0})
+	c := float64(n) / 2
+	warm := color.RGBA{206, 122, 62, 255}
+	dimWarm := color.RGBA{150, 84, 44, 255}
+	for y := 0; y < n; y++ {
+		for x := 0; x < n; x++ {
+			dx := (float64(x) + 0.5 - c) / c
+			// The camera looks down at an angle, so a circle on the floor is an
+			// ellipse in the picture. Squash it here and it comes out round.
+			dy := (float64(y) + 0.5 - c) / c * 1.06
+			r := math.Hypot(dx, dy)
+			if r > 1 {
+				continue
+			}
+			ang := math.Atan2(dy, dx)
+			a := 0.0
+			col := warm
+			// Outer ring.
+			if d := math.Abs(r - 0.86); d < 0.035 {
+				a = 0.62 * clamp01((0.035-d)/0.012)
+			}
+			// Inner hairline.
+			if d := math.Abs(r - 0.70); d < 0.009 {
+				a = math.Max(a, 0.40*clamp01((0.009-d)/0.004))
+			}
+			// Twelve ticks between the two rings.
+			if r > 0.70 && r < 0.86 {
+				tick := math.Abs(math.Sin(ang * 6)) // twelve, both sides of the axis
+				if tick < 0.10 {
+					a = math.Max(a, 0.46*clamp01((0.10-tick)/0.04))
+					col = dimWarm
+				}
+			}
+			// Four long spokes out to the edge, on the diagonals so they never line
+			// up with the tile grid.
+			if r > 0.10 && r < 0.66 {
+				spoke := math.Abs(math.Sin(ang*2 + math.Pi/4))
+				if spoke < 0.030 {
+					a = math.Max(a, 0.34*clamp01((0.030-spoke)/0.012))
+					col = dimWarm
+				}
+			}
+			// The centre mark.
+			if d := math.Abs(r - 0.11); d < 0.018 {
+				a = math.Max(a, 0.5*clamp01((0.018-d)/0.008))
+			}
+			if a > 0.004 {
+				blend(t, x, y, col, a)
+			}
+		}
+	}
+	return t
+}

@@ -86,6 +86,7 @@ type World struct {
 	arenaIdx int
 
 	texFloor, texStone, texEmber, texPool          *gfx3d.Texture
+	texGrime, texEmblem                            *gfx3d.Texture
 	texSlash, texRing, texScorch                   *gfx3d.Texture
 	texFox, texBug, texHound, texGuard, texBossTex *gfx3d.Texture
 	art                                            *pack
@@ -144,11 +145,20 @@ type World struct {
 	banner  string
 	bannerT float64
 
-	in      *input.Map
-	pause   *demohost.Pause
-	titleT  float64
-	camYaw  float64
-	camPos  core.Vec2
+	in     *input.Map
+	pause  *demohost.Pause
+	titleT float64
+	camYaw float64
+	camPos core.Vec2
+	// cam is this frame's camera, snapped to the canvas pixel grid; sub holds the
+	// fraction and carries it, so camOffX/camOffY are what Present moves the
+	// finished frame by. The camera is stepped once per update, not per query:
+	// stepping is cumulative and asking twice in a frame would count the same
+	// motion twice.
+	cam     gfx3d.Camera
+	camOffX float64
+	camOffY float64
+	sub     gfx3d.SubPixel
 	stats   gfx3d.Stats
 	frames  int
 	lights  int
@@ -214,6 +224,8 @@ func NewWorld(opts Options) (*World, error) {
 	w.texSlash = slashTexture()
 	w.texRing = ringTexture()
 	w.texScorch = scorchTexture()
+	w.texGrime = grimeTexture()
+	w.texEmblem = emblemTexture()
 
 	// Actors: the CC0 tiles when they are on disk, the procedural painters
 	// otherwise. Both paths produce the same five textures, so nothing
@@ -317,6 +329,9 @@ func (w *World) setArena(i int) {
 	n := len(arenas)
 	w.arenaIdx = ((i % n) + n) % n
 	w.def = arenaFor(w.arenaIdx)
+	// A new room means a new camera; the pending sub-pixel offset was measured
+	// against the old one.
+	w.sub.Reset()
 
 	// One heat field per brazier of *this* room: six in the Ring, eight in the
 	// Hall, four in the Tomb. They must not animate in lockstep, so each gets its
@@ -374,16 +389,112 @@ func (w *World) buildRoom() {
 	hall.Add(&gfx3d.Object{Name: "wall.w", Mesh: gfx3d.Box(0.6, 5.0, half*2+1), Mat: wallMat, Pos: gfx3d.V3(-half, -0.8, 0)})
 	hall.Add(&gfx3d.Object{Name: "wall.e", Mesh: gfx3d.Box(0.6, 5.0, half*2+1), Mat: wallMat, Pos: gfx3d.V3(half, -0.8, 0)})
 
+	// The dirt on the floor and the ring cut into it. Both are alpha quads laid
+	// flat, and both exist to break the one thing a big tiled plane always reads
+	// as: wallpaper. The grime is at a completely different scale from the tiles
+	// (one texture across the whole room), so the eye stops finding the grid.
+	flat := func(name string, texture *gfx3d.Texture, size float64, y float64, c color.RGBA) {
+		hall.Add(&gfx3d.Object{
+			Name: name,
+			Mesh: gfx3d.Quad(size, size),
+			Mat: gfx3d.Material{Texture: texture, Color: c, Unlit: true, Blend: gfx3d.BlendAlpha,
+				Smooth: true, DoubleSided: true},
+			Pos:   gfx3d.V3(0, y, 0),
+			Rot:   gfx3d.V3(math.Pi/2, 0, 0),
+			Scale: gfx3d.V3(1, 1, 1),
+		})
+	}
+	flat("floor.grime", w.texGrime, half*2+0.8, -0.020, color.RGBA{255, 255, 255, 255})
+	// The ring is additive, not alpha: the light map multiplies the finished room,
+	// so a decal that only repaints the floor goes black in the dark with it. Add
+	// light to the scene *before* that multiply and the ring survives the dark
+	// where it is near a fire, which is also the moment it should.
+	hall.Add(&gfx3d.Object{
+		Name: "floor.emblem",
+		Mesh: gfx3d.Quad(6.6, 6.6),
+		Mat: gfx3d.Material{Texture: w.texEmblem, Color: color.RGBA{148, 100, 74, 255},
+			Unlit: true, Blend: gfx3d.BlendAdd, Smooth: true, DoubleSided: true},
+		Pos:   gfx3d.V3(0, -0.038, 0),
+		Rot:   gfx3d.V3(math.Pi/2, 0, 0),
+		Scale: gfx3d.V3(1, 1, 1),
+	})
+
+	// Coping: the slab that caps each wall. Without it a wall is a flat rectangle
+	// whose top edge is the top of the frame, and the room has no silhouette.
+	copingMat := gfx3d.Material{Texture: w.texStone, Color: def.stoneTint, UVScale: gfx3d.V2(def.wallUV.X, 0.35)}
+	for _, c := range []struct {
+		name string
+		box  *gfx3d.Mesh
+		pos  gfx3d.Vec3
+	}{
+		{"coping.n", gfx3d.Box(half*2+1.6, 0.5, 1.0), gfx3d.V3(0, -3.55, -half)},
+		{"coping.s", gfx3d.Box(half*2+1.6, 0.5, 1.0), gfx3d.V3(0, -3.55, half)},
+		{"coping.w", gfx3d.Box(1.0, 0.5, half*2+1.6), gfx3d.V3(-half, -3.55, 0)},
+		{"coping.e", gfx3d.Box(1.0, 0.5, half*2+1.6), gfx3d.V3(half, -3.55, 0)},
+	} {
+		hall.Add(&gfx3d.Object{Name: c.name, Mesh: c.box, Mat: copingMat, Pos: c.pos})
+	}
+
+	// Rubble: fallen stone, not collision, not gameplay. A room where the only
+	// things with height are the braziers has nothing to parallax against, so the
+	// camera moving looks like a picture sliding; sixteen low blocks that the
+	// point lights pick up from different sides are enough to fix that, and they
+	// are one draw each.
+	//
+	// Its own generator, seeded by the room: buildRoom must not touch w.rng, or
+	// the same seed would produce a different fight because of the scenery.
+	rr := newLCG(uint64(1700 + w.arenaIdx*37))
+	stoneMat := gfx3d.Material{Texture: w.texStone, Color: def.stoneTint, UVScale: gfx3d.V2(0.5, 0.5),
+		Unlit: true}
+	for i := 0; i < 16; i++ {
+		px := rr.rangeF(-half+0.9, half-0.9)
+		pz := rr.rangeF(-half+0.9, half-0.9)
+		bw := rr.rangeF(0.30, 0.72)
+		bh := rr.rangeF(0.12, 0.30)
+		bd := rr.rangeF(0.28, 0.66)
+		yaw := rr.rangeF(0, math.Pi*2)
+		tilt := rr.rangeF(-0.18, 0.18)
+		k := rr.rangeF(0.62, 0.92)
+		if math.Hypot(px, pz) < 2.2 {
+			continue // the ring stays clear
+		}
+		mat := stoneMat
+		mat.Color = color.RGBA{
+			uint8(float64(def.stoneTint.R) * k),
+			uint8(float64(def.stoneTint.G) * k),
+			uint8(float64(def.stoneTint.B) * k), 255,
+		}
+		// A truncated pyramid, not a cube: a box on a floor is a box on a floor, and
+		// four of them read as crates. The taper gives every stone a lit face and a
+		// shadowed one, which is what makes the point lights do the work.
+		hall.Add(&gfx3d.Object{
+			Name: fmt.Sprintf("rubble.%d", i),
+			Mesh: gfx3d.Taper(bw, bd, bw*0.62, bd*0.62, bh*2),
+			Mat:  mat,
+			Pos:  gfx3d.V3(px, 0.02, pz),
+			Rot:  gfx3d.V3(tilt, yaw, tilt*0.6),
+		})
+		// Its shadow, and the reason it sits on the floor instead of hovering over
+		// it: the pipeline has no shadow pass, so a dark alpha quad is the shadow.
+		hall.Add(&gfx3d.Object{
+			Name: fmt.Sprintf("rubble.shadow.%d", i),
+			Mesh: gfx3d.Quad(bw*1.5, bd*1.5),
+			Mat: gfx3d.Material{Texture: w.texScorch, Color: color.RGBA{70, 64, 60, 255},
+				Unlit: true, Blend: gfx3d.BlendAlpha, Smooth: true},
+			Pos: gfx3d.V3(px, -0.008, pz),
+			Rot: gfx3d.V3(math.Pi/2, 0, yaw),
+		})
+	}
+
 	// Pillars, tapered so the silhouette is not a stack of identical boxes. The
 	// Hall's are stumps (short and wide): a full column in a room that big would
 	// fill the frame with stone.
 	for i, p := range def.pillars {
 		hall.Add(&gfx3d.Object{
-			Name:  fmt.Sprintf("pillar.%d", i),
-			Mesh:  gfx3d.Taper(def.pillarBase, def.pillarBase, def.pillarTop, def.pillarTop, def.pillarH),
-			Mat:   pillarMat,
-			Pos:   gfx3d.V3(p.X, 0, p.Y),
-			Scale: gfx3d.V3(1, -1, 1),
+			Name: fmt.Sprintf("pillar.%d", i),
+			Mesh: gfx3d.Taper(def.pillarBase, def.pillarBase, def.pillarTop, def.pillarTop, def.pillarH),
+			Mat:  pillarMat,
+			Pos:  gfx3d.V3(p.X, 0, p.Y),
 		})
 	}
 
@@ -519,7 +630,13 @@ func (w *World) addFloorQuad(name string, texture *gfx3d.Texture, size float64, 
 
 // camera is derived every frame from the player and the shake, so a replay of the
 // same frames has the same camera and the same picture.
-func (w *World) camera() gfx3d.Camera {
+//
+// It is split in two because the picture is 480x270: stepCamera decides where the
+// camera is and how much of a pixel it is between two canvas pixels, camera is
+// the read-only view of that answer. The remainder goes to Present, which moves
+// the finished frame by it — without that, walking at 1.4 pixels a frame makes
+// the frame advance 1, 1, 2, 1, 2 and the room reads as a bitmap being dragged.
+func (w *World) stepCamera() {
 	target := core.Vec2{
 		X: w.p.pos.X + w.lead.X, // look-ahead, lagged by stepLead
 		Y: w.p.pos.Y + w.lead.Y,
@@ -528,8 +645,13 @@ func (w *World) camera() gfx3d.Camera {
 	sh := w.shake
 	target.X += math.Sin(w.clock*61) * sh * 0.14
 	target.Y += math.Cos(w.clock*47) * sh * 0.12
-	return gfx3d.Orbit(gfx3d.V3(target.X, -0.2, target.Y), w.camYaw, camPitch, w.def.camDist)
+	cam := gfx3d.Orbit(gfx3d.V3(target.X, -0.2, target.Y), w.camYaw, camPitch, w.def.camDist)
+	w.cam, w.camOffX, w.camOffY = w.sub.Step(cam, viewH)
 }
+
+// camera is this frame's camera: snapped to the pixel grid, with the fraction
+// handed to Present.
+func (w *World) camera() gfx3d.Camera { return w.cam }
 
 // update runs one frame: input edges, then the simulation, then the lights.
 func (w *World) update(dt float64) {
@@ -563,6 +685,7 @@ func (w *World) update(dt float64) {
 				w.say(i18n.T("ember.replay.bad"), 4)
 			}
 		}
+		w.stepCamera()
 		w.lightFrame()
 		return
 	}
@@ -631,6 +754,8 @@ func (w *World) update(dt float64) {
 	if w.wantsReplay() {
 		w.playLast()
 	}
+	// One camera step per frame, before the light map that projects through it.
+	w.stepCamera()
 	if !w.skipLights {
 		w.lightFrame()
 	}
@@ -1279,6 +1404,11 @@ func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 
 	w.syncActors()
 	w.stats = w.hall.Draw(w.room.Image(), image.Rect(0, 0, viewW, viewH), w.camera())
+	// The camera kept the whole pixels; the frame moves by the rest. This is the
+	// one line that turns a 480x270 picture from stepping to gliding.
+	if sc := w.eng.Screen(); sc != nil {
+		sc.OffX, sc.OffY = w.camOffX, w.camOffY
+	}
 
 	// Composite: the room, multiplied by the light map, then the bloom pass. The
 	// composite writes a second image because the shader reads the room (D-372).

@@ -375,6 +375,9 @@ func (w *World) resetRun() {
 		w.state = stateTitle
 	}
 	w.stateT = 0
+	// The camera is about to be teleported to the middle of the room; the
+	// sub-pixel remainder belongs to the old one.
+	w.sub.Reset()
 	w.kills = 0
 	w.hitstop = 0
 	w.flash = 0

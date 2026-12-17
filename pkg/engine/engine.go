@@ -494,6 +494,11 @@ func (e *Engine) Render() *ebiten.Image {
 // Buffer returns the logical canvas without drawing anything into it.
 func (e *Engine) Buffer() *ebiten.Image { return e.screen.Buf }
 
+// Screen is the logical canvas and its presenter. A world with a camera that
+// moves continuously writes Screen().OffX/OffY from a gfx3d.SubPixel, which is
+// how a 480x270 picture stops moving in 480x270 steps.
+func (e *Engine) Screen() *Screen { return e.screen }
+
 // Layout reports the real window size, because the engine does its own integer
 // scaling in Screen.Present.
 func (l *gameLoop) Layout(outsideWidth, outsideHeight int) (int, int) {

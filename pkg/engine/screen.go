@@ -23,6 +23,13 @@ type Screen struct {
 	Scale int
 	// OffsetX, OffsetY is where the canvas landed inside the window.
 	OffsetX, OffsetY int
+	// OffX, OffY translate the canvas by a fraction of a logical pixel when it
+	// is presented. It is how a camera that moves continuously stops looking
+	// like it moves in steps: the renderer keeps whole pixels, the presenter
+	// moves the picture by the remainder. With nearest filtering and an integer
+	// scale the fraction lands on whole device pixels, so a third of a canvas
+	// pixel at 3x is smooth motion and not a blurred picture.
+	OffX, OffY float64
 	// Background clears the canvas each frame.
 	Background color.Color
 }
@@ -103,7 +110,10 @@ func (s *Screen) Present(dst *ebiten.Image) {
 	op := &ebiten.DrawImageOptions{}
 	op.Filter = ebiten.FilterNearest
 	op.GeoM.Scale(float64(s.Scale), float64(s.Scale))
-	op.GeoM.Translate(float64(s.OffsetX), float64(s.OffsetY))
+	// The fractional camera offset is scaled with the canvas: it is a distance
+	// on the canvas, and the canvas grows by Scale. Nearest filtering then
+	// rounds it to a device pixel, which is the whole point.
+	op.GeoM.Translate(float64(s.OffsetX)+s.OffX*float64(s.Scale), float64(s.OffsetY)+s.OffY*float64(s.Scale))
 	dst.DrawImage(s.Buf, op)
 }
 
