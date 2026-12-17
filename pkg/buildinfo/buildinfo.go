@@ -27,8 +27,14 @@ var Commit = ""
 // Date is the build day, UTC, YYYY-MM-DD.
 var Date = ""
 
-// App is the product name the bundle and the window title use.
-const App = "Fox"
+// App is the product name the bundle, crash folder, log folder and window
+// title use. It is a var (not a const) so a game binary can rename itself with
+//
+//	-ldflags "-X .../pkg/buildinfo.App=splinter"
+//
+// which keeps a shipped game's logs and crash bundles out of the engine's "Fox"
+// folder; source builds of the engine keep the default.
+var App = "Fox"
 
 // Release reports whether this binary came from a tagged build.
 func Release() bool { return Version != "" }

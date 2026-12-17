@@ -132,7 +132,7 @@ edit revert platformer/actors
 
 宿主侧两处都接上了：
 
-- **窗口**：`internal/demohost` 用 `crash.Guard` 包住整个生命周期。
+- **窗口**：`pkg/demohost` 用 `crash.Guard` 包住整个生命周期。
 - **无头**：`cmd/fox-headless` 在 `OnFail` 里判 `crash.IsCrash(err)` 才写，并附上最近 32 条请求
   （`tailRequests()`），因为无头的"现场"就是命令序列——没有它，`scene.json` 只说"现在在哪"，不说
   "怎么走到这的"。

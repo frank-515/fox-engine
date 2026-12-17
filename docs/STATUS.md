@@ -1,20 +1,20 @@
-# Fox Engine 现状 · `ember` 分支（Ember Ring）
+# Fox Engine 现状 · `ember` 分支（《余烬擂台》Ember Ring）
 
-- 分支：`ember` = 引擎模板（`main`）+ 《余烬擂台》Ember Ring（`examples/ember`）+ 模板的 `examples/hello`
-- 用途：一页看懂引擎现在有什么、缺什么、怎么起一个新游戏。
+- 分支：`ember`（**模板 + 《余烬擂台》**：`examples/ember` 是 3D 斜俯视肉鸽，`examples/hello` 是模板自带的起步 demo）
+- 用途：一页看懂引擎现在有什么、这个分支上的游戏有什么、还缺什么。
   细节在 `docs/SUBSYSTEMS.md`（API）、`docs/STABILITY.md`（每个包的稳定级别）、
   `docs/HEADLESS.md`（无头协议）、`docs/MCP.md`（AI 开发桥）、`docs/WORKFLOW.md`（分支怎么用）、
   `docs/DECISIONS.md`（每个决定的理由）、`docs/ACCEPTANCE.md`（引擎验收历史）、`PLAN.md`（原始路线图）。
 
-游戏项目不在 `main` 上：本分支是 `ember`（《余烬擂台》Ember Ring）；
-`splinter`（《碎光》Splinter）是另一条分支。分支规则见 `docs/WORKFLOW.md`。
+游戏项目不在 `main` 上：`ember`（《余烬擂台》Ember Ring）和 `splinter`（《碎光》Splinter）
+各自是一个从模板拉出来的分支，见 `docs/WORKFLOW.md`。
 
 ---
 
 ## 一、它现在是什么
 
 一个 **Go + Ebiten 的 2D/3D 通用引擎**：不绑定视角、不绑定玩法，游戏通过模块注册接入。
-本分支上有两个 demo：游戏 `examples/ember`（注册表第一行，引擎工具的默认）和模板的 `examples/hello`（`fox new` 脚手架生成的方块）。
+`main` 上唯一的示例是 `examples/hello`（`fox new` 脚手架生成的方块），它是模板的活体测试。
 
 能做到：
 
@@ -45,7 +45,7 @@
 | 网络 | `pkg/lockstep`（命令型 lockstep、预测/回滚/校验和）+ `pkg/netgame`（时钟、房间码大厅、N 人星形中继） |
 | AI 开发桥 | MCP over stdio，50 个工具 / 11 个 provider，抓帧 + 场景快照 + 无头控制 + 控件拾取与点击 |
 | **AI 操作器** | `pkg/edit`（内容文档按路径读写）、活状态 `inspect/get/set/call/undo`、崩溃包；见 `docs/OPERATOR.md` |
-| 工程 | 视觉回归（4 张基线：`hello`，表驱动，全部来自模板 demo）、无头自走、`-race`、确定性时钟；示例注册表一处声明（`internal/demos`），宿主/MCP/Makefile 查表；`doccheck`/`democheck`/`i18ncheck`/`stabilitycheck` 挡漂移；CI 在 Linux 上跑 `make check` + 脚手架往返；MIT；**`fox new` 一条命令开新 demo** |
+| 工程 | 视觉回归（4 张基线：`ember`/`ember-hounds`/`ember-tomb` + `hello`，表驱动）、无头自走、`-race`、确定性时钟；示例注册表一处声明（`internal/demos`），宿主/MCP/Makefile 查表；`doccheck`/`democheck`/`i18ncheck`/`stabilitycheck` 挡漂移；CI 在 Linux 上跑 `make check` + 脚手架往返；MIT；**`fox new` 一条命令开新 demo** |
 
 做不到（有意为之，不是漏做）：
 
@@ -59,8 +59,8 @@
 
 ## 二、代码地图
 
-**70 个包**（44 个 `pkg` + 18 个 `internal` + 4 个 `cmd` + 4 个示例包），约 70.0k 行 Go（含测试），
-**878 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability）全绿。
+**71 个包**（47 个 `pkg` + 16 个 `internal` + 4 个 `cmd` + 4 个示例包），约 70.5k 行 Go（含测试），
+**881 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability）全绿。
 
 | 包 | 干什么 |
 | --- | --- |
@@ -76,7 +76,8 @@
 | `script` / `trigger` / `dialogue` / `vm` | 关卡脚本、触发器、对话图、字节码 VM |
 | `replay` / `playtest` / `lockstep` / `netgame` | 回放、机器人报告、命令型 lockstep、联网大厅 |
 | `headless` / `edit` / `inspect` / `crash` / `debug` / `debugdraw` | 无头协议、内容编辑、活对象检查、崩溃包、调试浮层 |
-| `internal/demohost` | 示例胶水：`Host`/`UIHost`、抓帧、暂停与设置页 |
+| `demohost` | 游戏宿主胶水（外部游戏可 import）：`Host`/`UIHost`、抓帧、暂停/设置/存档页 |
+| `steam` | Steamworks 薄封装（外部游戏可 import）：成就目录、`-tags steam` purego 动态加载、noop 兜底 |
 | `internal/demos` | 示例注册表：`All/Names/Has/Build/Dir/Default`、基线 `Shot` 表 |
 | `internal/archtest` / `visreg` / `doccheck` / `democheck` / `i18ncheck` / `stabilitycheck` | 门禁与回归工具 |
 | `internal/captureall` / `soak` / `headlesscheck` | 批量抓帧、内存浸泡、无头协议验收（能力感知，demo 没有的项打印 skip） |
@@ -88,11 +89,6 @@
 
 `examples/hello`：模板 demo（480×270 一个方块，四个动作），`fox new` 生成的形状：
 `Name/Size/Run/Add/Advance/Buffer/Snapshot/Reset/SetAction/Actions/Priority/Update/Draw/Sprites/Hierarchy`。
-`examples/ember`：《余烬擂台》Ember Ring（480×270，3D 斜俯视 + 2D 光照）：
-3 张地图（`-map 0|1|2`）、2 套火形态（`-form 0|1`）、Boss 二阶段、回放（`pkg/replay`，`-record`/`-play`）、
-无头 bot 对打（`-duel N -limit S`）、词条与每日种子、本地记录本、手柄环、帧预算（`FOX_PERF=1`）、
-发行物（`dist/ember`、`Ember Ring.app`、`Ember Ring.dmg`）与三十秒自剪宣传片（`make trailer`）。
-玩法与操作见 `examples/ember/README.md`（或根 `README.md`）。
 
 ## 三、实测数字（不是估算）
 
@@ -101,9 +97,15 @@
 | 刚体 300 箱 | **0.574 ms/步** | `make bench` |
 | 3D 光栅成本（480×270） | 满屏地面 + 点光源 **1.6 ms/帧** | `go test ./pkg/gfx3d -bench BenchmarkDraw480x270` |
 | 字体 | 7.3 MB → **741 KB / 3919 字** | `make font` |
-| 视觉回归 | 4 张基线（`hello` + 3 张 Ember）逐像素比对 | `make visreg` |
+| 视觉回归 | 4 张基线（`ember`、`ember-hounds`、`ember-tomb`、`hello`）逐像素比对 | `make visreg` |
 | 无头 vs 窗口 | 第 60 帧逐字节相同；`dist/fox-headless` 通过 `make headless-check` | `make headless-check` |
-| 测试 | 878 个函数 + 12 基准，68 包 | `go test ./...` |
+| 测试 | 857 个函数 + 12 基准，68 包 | `go test ./...` |
+
+## 三点五、这个分支上的游戏：《余烬擂台》Ember Ring
+
+- 玩法：3D 斜俯视肉鸽，狐狸握着匕首和火在石厅里打猎犬；火可铺火池或立火墙。
+- 内容：三间石厅（火池、猎犬群、墓室）、波次与连击、火焰形态切换。
+- 工程：三张视觉基线；`make run` 直接跑游戏；`make check`、`make headless-check`、`make visreg` 全过。
 
 ## 四、怎么起项目
 
@@ -114,13 +116,6 @@
 5. 引擎改进先落 `main`，再 `git switch <游戏分支> && git merge main`。
 
 详细的规则、合并顺序、发版方式见 `docs/WORKFLOW.md`。
-
-## 四点五、这款游戏（Ember Ring）
-
-- 入口：`make run`（`EXAMPLE ?= ./examples/ember`）；打包：`make app` / `make dmg` / `make release`（见 Makefile 末尾 Ember 段）。
-- 引擎工具默认跑它：`cmd/fox-headless` 不带 `-game`、`internal/mcpserver` 的 `fox_headless_start` 默认、`captureall`/`soak` 的第一行。
-- 基线：`ember`、`ember-hounds`、`ember-tomb` 三张（另有模板的 `hello`），`make visreg` 比对。
-- 它是从模板拉出来的游戏分支：引擎改动回到 `main`，再 `git merge main` 拿回来。
 
 ## 五、现在真正的缺口（按"还会不会挡路"排）
 

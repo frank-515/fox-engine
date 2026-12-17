@@ -256,7 +256,7 @@ events destroy crates). The demo defaults to no driver at all, so a human runnin
 `make run` still plays it by hand.
 
 The demo writes `<tmpdir>/frame.png` and `<tmpdir>/scene.json` and exits. Both
-files together are the contract between `internal/demohost/capture.go` and
+files together are the contract between `pkg/demohost/capture.go` and
 `internal/mcpserver/tools_demo.go`; `sceneDump` and `sceneFile` are the same
 struct written twice on purpose, because the server must not import the demo
 (the layering test forbids it).

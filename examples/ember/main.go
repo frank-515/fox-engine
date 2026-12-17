@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/frank-515/fox-engine/examples/ember/game"
-	"github.com/frank-515/fox-engine/internal/demohost"
+	"github.com/frank-515/fox-engine/pkg/demohost"
 )
 
 func main() {

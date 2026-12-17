@@ -14,7 +14,7 @@ import (
 	"log"
 
 	"github.com/frank-515/fox-engine/examples/hello/game"
-	"github.com/frank-515/fox-engine/internal/demohost"
+	"github.com/frank-515/fox-engine/pkg/demohost"
 )
 
 func main() {

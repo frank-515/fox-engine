@@ -19,7 +19,7 @@ import (
 	// fox-new:imports — generated demos import here; keep both markers
 	ember "github.com/frank-515/fox-engine/examples/ember/game"
 	hello "github.com/frank-515/fox-engine/examples/hello/game"
-	"github.com/frank-515/fox-engine/internal/demohost"
+	"github.com/frank-515/fox-engine/pkg/demohost"
 	"github.com/frank-515/fox-engine/pkg/headless"
 )
 

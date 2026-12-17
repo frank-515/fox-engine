@@ -5,7 +5,7 @@
 [![Go 1.25+](https://img.shields.io/badge/go-1.25%2B-00ADD8?logo=go)](https://go.dev)
 [![No CGO](https://img.shields.io/badge/cgo-none-success)]()
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-878-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-881-brightgreen)]()
 [![Baselines](https://img.shields.io/badge/visual%20baselines-3-blue)]()
 
 ![Ember Ring: the fox in a lit stone hall, braziers throwing pools of light, hounds closing in](docs/img/baselines/ember.png)
