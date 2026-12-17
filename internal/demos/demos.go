@@ -1,8 +1,8 @@
 // Package demos is the one table of the demos this repo ships.
 //
-// On the template branch that is exactly one: the hello starter. A game branch
-// (ember, splinter, …) appends its own row and its own baseline shots; the
-// engine tools never need to know a game's name beyond this table.
+// On this branch it is two: Ember Ring first (the branch's game, and therefore
+// the default a host runs) and the hello starter from the template. The engine
+// tools never need to know a game's name beyond this table.
 //
 // The table survives because four readers still need one answer to "which demos
 // exist":
@@ -17,6 +17,7 @@ import (
 	"fmt"
 
 	// fox-new:imports — generated demos import here; keep both markers
+	ember "github.com/frank-515/fox-engine/examples/ember/game"
 	hello "github.com/frank-515/fox-engine/examples/hello/game"
 	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/headless"
@@ -50,6 +51,28 @@ type Demo struct {
 
 // registry is the table. Order is the order a help line lists them.
 var registry = []Demo{
+	// The game first: demos.Default() is the first row, so fox-headless, the MCP
+	// server and captureall run Ember Ring unless told otherwise.
+	{
+		Name:    "ember",
+		Dir:     "./examples/ember",
+		Summary: "Ember Ring: a fox, a dagger and fires in a dark 3D arena",
+		Build: func(o Options) (headless.World, error) {
+			w, err := ember.NewWorld(ember.Options{
+				FontPath:      FontPixel,
+				Deterministic: true,
+				Auto:          o.Auto,
+				Arena:         o.Arena,
+				Form:          o.Form,
+				Seed:          o.Seed,
+				Style:         demohost.Style(),
+			})
+			if err != nil {
+				return nil, err
+			}
+			return demohost.New(w), nil
+		},
+	},
 	// fox-new:begin — generated demos land here; keep both markers
 	{
 		Name:    "hello",
@@ -140,6 +163,17 @@ var Deterministic = []string{"FOX_DET=1", "FOX_DEBUG=0", "FOX_HUD=0"}
 // shots is the baseline table. Adding a picture means adding a row, and a game
 // branch adds its own pictures of its own states.
 var shots = []Shot{
+	// 190 and not 200: 200 lands inside a hurt flash, and a baseline that is a red
+	// wash is a baseline nobody can read a regression out of.
+	{Name: "ember", Dir: "./examples/ember", Frame: 190,
+		Env: []string{"FOX_DET=1", "FOX_AUTO_BOOL=1"}},
+	{Name: "ember-hounds", Dir: "./examples/ember", Frame: 2100,
+		Env: []string{"FOX_DET=1", "FOX_AUTO_BOOL=1"}},
+	// The third room, in the other fire form: stone floor instead of ash, and the
+	// verb that leaves a barrier rather than a pool.
+	{Name: "ember-tomb", Dir: "./examples/ember", Frame: 400,
+		Args: []string{"-map", "2", "-form", "1"},
+		Env:  []string{"FOX_DET=1", "FOX_AUTO_BOOL=1"}},
 	{Name: "hello", Dir: "./examples/hello", Frame: 60,
 		Env: []string{"FOX_DET=1", "FOX_AUTO_BOOL=1"}},
 }

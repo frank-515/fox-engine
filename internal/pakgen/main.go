@@ -16,7 +16,7 @@ import (
 
 func main() {
 	var (
-		src = flag.String("src", "examples/hello/assets", "asset directory to pack")
+		src = flag.String("src", "examples/ember/assets", "asset directory to pack")
 		out = flag.String("out", "dist/game.pak", "pak file to write")
 	)
 	flag.Parse()
