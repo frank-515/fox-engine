@@ -18,7 +18,7 @@ import (
 
 // The capture tool drives the demo the same way a developer would:
 //
-//	FOX_CAPTURE=<dir> FOX_CAPTURE_FRAME=<n> go run ./examples/hello
+//	FOX_CAPTURE=<dir> FOX_CAPTURE_FRAME=<n> go run ./examples/smash
 //
 // The demo writes frame.png and scene.json and exits. That indirection is what
 // lets an AI see the game: it cannot watch a window, but it can read a PNG.

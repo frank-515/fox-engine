@@ -1,13 +1,16 @@
-# Fox Engine 现状
+# Fox Engine 现状 · `splinter` 分支（《碎光》Splinter）
 
-- 分支：`main`（**引擎模板**，只有引擎 + 起步 demo `examples/hello`）
-- 用途：一页看懂引擎现在有什么、缺什么、怎么起一个新游戏。
+- 分支：`splinter`（**模板 + 《碎光》**：`examples/smash` 是第一人称弹珠碎玻璃游戏，`examples/hello` 是模板自带的起步 demo）
+- 用途：一页看懂引擎现在有什么、这个分支上的游戏有什么、还缺什么。
   细节在 `docs/SUBSYSTEMS.md`（API）、`docs/STABILITY.md`（每个包的稳定级别）、
   `docs/HEADLESS.md`（无头协议）、`docs/MCP.md`（AI 开发桥）、`docs/WORKFLOW.md`（分支怎么用）、
   `docs/DECISIONS.md`（每个决定的理由）、`docs/ACCEPTANCE.md`（引擎验收历史）、`PLAN.md`（原始路线图）。
 
-游戏项目不在 `main` 上：`ember`（《余烬擂台》Ember Ring）和 `splinter`（《碎光》Splinter）
-各自是一个从模板拉出来的分支，见 `docs/WORKFLOW.md`。
+模板在 `main`，另一个游戏在 `ember` 分支（《余烬擂台》Ember Ring）；
+`smash` 分支是《碎光》开发期的历史存档，保留 v1.0.0-rc 标签。分支规则见 `docs/WORKFLOW.md`。
+本分支比模板多出来的东西：`examples/smash`（游戏本体、40 关、10 语言、存档与成就）、
+`internal/steam`（Steamworks 薄封装）、`internal/storeart`（商店素材生成器）、
+`tools/steam`（SteamPipe 配置）、`docs/STORE/` 与 `docs/PLAN-STEAM.md` 等发行文档。
 
 ---
 
@@ -43,9 +46,9 @@
 | 3D | `pkg/gfx3d`：CPU 光栅 + z-buffer、mip 链、点光源、阴影、法线贴图、后处理、glTF 2.0 / OBJ / billboard |
 | 地图 | Tiled `.tmx` → 纯数据，剔除绘制、翻转位、图层偏移与不透明度 |
 | 网络 | `pkg/lockstep`（命令型 lockstep、预测/回滚/校验和）+ `pkg/netgame`（时钟、房间码大厅、N 人星形中继） |
-| AI 开发桥 | MCP over stdio，50 个工具 / 11 个 provider，抓帧 + 场景快照 + 无头控制 + 控件拾取与点击 |
+| AI 开发桥 | MCP over stdio，50+ 工具 / 11 个 provider，抓帧 + 场景快照 + 无头控制 + 控件拾取与点击 |
 | **AI 操作器** | `pkg/edit`（内容文档按路径读写）、活状态 `inspect/get/set/call/undo`、崩溃包；见 `docs/OPERATOR.md` |
-| 工程 | 视觉回归（1 张基线：`hello`，表驱动，全部来自模板 demo）、无头自走、`-race`、确定性时钟；示例注册表一处声明（`internal/demos`），宿主/MCP/Makefile 查表；`doccheck`/`democheck`/`i18ncheck`/`stabilitycheck` 挡漂移；CI 在 Linux 上跑 `make check` + 脚手架往返；MIT；**`fox new` 一条命令开新 demo** |
+| 工程 | 视觉回归（2 张基线：`splinter` 实机画面 + `hello`，表驱动）、无头自走、`-race`、确定性时钟；示例注册表一处声明（`internal/demos`），宿主/MCP/Makefile 查表；`doccheck`/`democheck`/`i18ncheck`/`stabilitycheck` 挡漂移；CI 在 Linux 上跑 `make check` + 脚手架往返；MIT；**`fox new` 一条命令开新 demo** |
 
 做不到（有意为之，不是漏做）：
 
@@ -59,8 +62,8 @@
 
 ## 二、代码地图
 
-**68 个包**（44 个 `pkg` + 18 个 `internal` + 4 个 `cmd` + 2 个示例包），约 63.3k 行 Go（含测试），
-**857 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability）全绿。
+**72 个包**（44 个 `pkg` + 20 个 `internal` + 4 个 `cmd` + 4 个示例包），约 76.0k 行 Go（含测试），
+**930 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability）全绿。
 
 | 包 | 干什么 |
 | --- | --- |
@@ -96,15 +99,25 @@
 | 刚体 300 箱 | **0.574 ms/步** | `make bench` |
 | 3D 光栅成本（480×270） | 满屏地面 + 点光源 **1.6 ms/帧** | `go test ./pkg/gfx3d -bench BenchmarkDraw480x270` |
 | 字体 | 7.3 MB → **741 KB / 3919 字** | `make font` |
-| 视觉回归 | 1 张基线（`hello`）逐像素比对 | `make visreg` |
+| 视觉回归 | 2 张基线（`splinter`、`hello`）逐像素比对 | `make visreg` |
 | 无头 vs 窗口 | 第 60 帧逐字节相同；`dist/fox-headless` 通过 `make headless-check` | `make headless-check` |
 | 测试 | 857 个函数 + 12 基准，68 包 | `go test ./...` |
+
+## 三点五、这个分支上的游戏：《碎光》Splinter
+
+- 玩法：第一人称走廊弹珠射击，打碎玻璃障碍、收集金色碎片与道具；40 关战役 + 无尽 + 每日 + 禅模式 + 关卡选择。
+- 内容：5 个主题区（每区 8 关）、玻璃/钢珠/道具/水晶机制、7 位存档槽与世界纪录、24 个 Steam 成就、10 种语言（`examples/smash/game/lang`）、4 个教程提示。
+- 手感：顿帧、FOV 冲击、侧倾、受击反馈、连发档位、准星命中标记；画面：壁灯光晕、天花板横梁、发光镶边、随速度变化的暗角/泛光/后处理。
+- 工程：`-tags steam` 时 purego 动态加载 Steamworks，无库时 noop 兜底；`-demo` 试玩构建；`-movie` 录预告片；`make splinter-accept`（机器人 40 关验收）、`make splinter-soak`（3 小时模拟）、`make splinter-rc`（三平台 RC + SHA256）。
+- 发行文档：`docs/RELEASING.md`、`docs/RELEASE-RUNBOOK.md`、`docs/COMPLIANCE.md`、`docs/STORE/`、`docs/RC-v1.0.0-rc1.md`。
+- 已知问题与清单：`docs/BUGS.md`、`docs/BACKLOG.md`。
 
 ## 四、怎么起项目
 
 1. `git switch -c <游戏名> main`（或从已有游戏分支开始）。
 2. `go run ./cmd/fox-new -name <demo名>` —— 生成 `examples/<demo名>` 两份文件并在注册表加一行。
 3. 往 `internal/demos/demos.go` 的 `shots` 表加基线行，`make baseline` 拍第一张图。
+   （本分支已经走过这一步：`splinter` 行 + `docs/img/baselines/splinter.png`。）
 4. 游戏自己的文档、打包目标、商店素材等放在这个分支上，不合并回 `main`。
 5. 引擎改进先落 `main`，再 `git switch <游戏分支> && git merge main`。
 

@@ -1,0 +1,16 @@
+// SteamPipe build script for the Linux depot (Steam Deck / SteamOS).
+// Build the payload with:  make splinter-linux
+"appbuild"
+{
+	"appid" "APPID"
+	"desc" "Splinter 碎光 — Linux 64-bit"
+	"buildoutput" "../../dist/steam-out/linux"
+	"contentroot" "../../dist/splinter-linux"
+	"setlive" "beta"
+	"preview" "0"
+	"local" ""
+	"depots"
+	{
+		"DEPOTID_LINUX" "depot_build_linux.vdf"
+	}
+}

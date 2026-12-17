@@ -1,8 +1,7 @@
 // Package demos is the one table of the demos this repo ships.
 //
-// On the template branch that is exactly one: the hello starter. A game branch
-// (ember, splinter, …) appends its own row and its own baseline shots; the
-// engine tools never need to know a game's name beyond this table.
+// On this branch (splinter) the table holds the game — Splinter — first, so it
+// is the default, and the hello starter from the template after it.
 //
 // The table survives because four readers still need one answer to "which demos
 // exist":
@@ -18,6 +17,7 @@ import (
 
 	// fox-new:imports — generated demos import here; keep both markers
 	hello "github.com/frank-515/fox-engine/examples/hello/game"
+	splinter "github.com/frank-515/fox-engine/examples/smash/game"
 	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/headless"
 )
@@ -50,6 +50,25 @@ type Demo struct {
 
 // registry is the table. Order is the order a help line lists them.
 var registry = []Demo{
+	{
+		Name:    "splinter",
+		Dir:     "./examples/smash",
+		Summary: "Splinter (碎光): a first-person marble corridor of glass, steel balls and crystals",
+		Build: func(o Options) (headless.World, error) {
+			w, err := splinter.NewWorld(splinter.Options{
+				FontPath:      FontPixel,
+				Deterministic: true,
+				Auto:          o.Auto,
+				Seed:          o.Seed,
+				NoSave:        true,
+				Style:         demohost.Style(),
+			})
+			if err != nil {
+				return nil, err
+			}
+			return demohost.New(w), nil
+		},
+	},
 	// fox-new:begin — generated demos land here; keep both markers
 	{
 		Name:    "hello",
@@ -140,6 +159,9 @@ var Deterministic = []string{"FOX_DET=1", "FOX_DEBUG=0", "FOX_HUD=0"}
 // shots is the baseline table. Adding a picture means adding a row, and a game
 // branch adds its own pictures of its own states.
 var shots = []Shot{
+	{Name: "splinter", Dir: "./examples/smash", Frame: 420,
+		Args: []string{"-nosave", "-notutorial", "-lang", "zh", "-mode", "campaign", "-level", "2"},
+		Env:  append(append([]string(nil), Deterministic...), "FOX_AUTO_BOOL=1", "FOX_NO_AUDIO=1")},
 	{Name: "hello", Dir: "./examples/hello", Frame: 60,
 		Env: []string{"FOX_DET=1", "FOX_AUTO_BOOL=1"}},
 }

@@ -1,0 +1,22 @@
+// SteamPipe build script for the Windows 64-bit depots.
+// 1. Build the depot payload:  make splinter-win
+//    (optionally copy steam_api64.dll from the Steamworks SDK redistributable
+//     into dist/splinter-win64/ when shipping the -tags steam build)
+// 2. Replace APPID / DEPOTID below with the real numbers from Steamworks.
+// 3. Upload to the beta branch first, verify from a clean Windows PC, then promote:
+//      steamcmd +login <account> +run_app_build ../scripts/app_build_win64.vdf +quit
+//      steamcmd +login <account> +set_steamcmd_app_build_output .. +run_app_build ...
+"appbuild"
+{
+	"appid" "APPID"               // Steam App ID of Splinter
+	"desc" "Splinter 碎光 — Windows 64-bit"   // build description shown in Steamworks
+	"buildoutput" "../../dist/steam-out/win64"
+	"contentroot" "../../dist/splinter-win64"
+	"setlive" "beta"              // "" for default? use "beta" first, then promote
+	"preview" "0"
+	"local" ""
+	"depots"
+	{
+		"DEPOTID_WIN64" "depot_build_win64.vdf"
+	}
+}

@@ -1,0 +1,181 @@
+# Splinter · 碎光 — Phase 2 release pipeline.
+#
+# gate    : the engine gate (make check) on Linux, without a display.
+# package : three platform archives in the exact directory layout the game
+#           expects next to its executable (binary + assets/tex + assets/fonts).
+#           Every binary is built with -tags steam; when steam_api is absent it
+#           falls back to the noop backend, so the same archive runs offline.
+name: splinter
+
+on:
+  push:
+    branches: [splinter, main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Ebiten runtime deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1-mesa-dev libxcursor-dev libxi-dev libxinerama-dev \
+            libxrandr-dev libxxf86vm-dev libasound2-dev pkg-config xvfb
+      - name: make check
+        run: make check
+      - name: Build Splinter + Steam backend (all tags compile)
+        run: |
+          CGO_ENABLED=0 go build ./examples/smash/...
+          CGO_ENABLED=0 go build -tags steam ./examples/smash/...
+          CGO_ENABLED=0 go test ./examples/smash/... ./internal/steam
+
+  package:
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux
+          - os: windows-latest
+            target: win64
+          - os: macos-latest
+            target: mac
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Package Linux (amd64)
+        if: matrix.target == 'linux'
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          make splinter-linux
+          ls -lh dist/splinter-linux.tar.gz
+
+      - name: Package Windows (amd64)
+        if: matrix.target == 'win64'
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist/splinter-win64/assets/tex dist/splinter-win64/assets/fonts
+          GOOS=windows GOARCH=amd64 go build -tags steam -o dist/splinter-win64/splinter.exe ./examples/smash
+          cp examples/smash/assets/tex/* dist/splinter-win64/assets/tex/
+          cp assets/fonts/fusion-pixel-12px-sc.ttf dist/splinter-win64/assets/fonts/
+          cp examples/smash/assets/CREDITS.md dist/splinter-win64/assets/
+          (cd dist && rm -f splinter-win64.zip && zip -qr splinter-win64.zip splinter-win64)
+          ls -lh dist/splinter-win64.zip
+
+      - name: Package macOS (arm64 .app, ad-hoc signed)
+        if: matrix.target == 'mac'
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist
+          go build -tags steam -o dist/splinter-macho ./examples/smash
+          go run ./internal/appbundle -bin dist/splinter-macho -out "dist/splinter-mac/Splinter.app" \
+            -pak "" -icon "" -modules "" -name "Splinter" -id com.frank515.splinter \
+            -version "${GITHUB_REF_NAME}" -build "${GITHUB_SHA}"
+          APP="dist/splinter-mac/Splinter.app"
+          mkdir -p "$APP/Contents/Resources/assets/tex" "$APP/Contents/Resources/assets/fonts"
+          cp examples/smash/assets/tex/* "$APP/Contents/Resources/assets/tex/"
+          cp assets/fonts/fusion-pixel-12px-sc.ttf "$APP/Contents/Resources/assets/fonts/"
+          cp examples/smash/assets/CREDITS.md "$APP/Contents/Resources/assets/"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --verbose=2 "$APP"
+          (cd dist && rm -f splinter-mac.tar.gz && tar czf splinter-mac.tar.gz splinter-mac)
+          ls -lh dist/splinter-mac.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: splinter-${{ matrix.target }}
+          path: |
+            dist/splinter-linux.tar.gz
+            dist/splinter-win64.zip
+            dist/splinter-mac.tar.gz
+          if-no-files-found: error
+
+  demo:
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux
+          - os: windows-latest
+            target: win64
+          - os: macos-latest
+            target: mac
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Package demo (linux)
+        if: matrix.target == 'linux'
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          make splinter-demo-linux
+          ls -lh dist/splinter-demo-linux.tar.gz
+
+      - name: Package demo (win64)
+        if: matrix.target == 'win64'
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist/splinter-demo-win64/assets/tex dist/splinter-demo-win64/assets/fonts
+          GOOS=windows GOARCH=amd64 go build -tags steam -ldflags "-X main.demoBuild=true" \
+            -o dist/splinter-demo-win64/splinter.exe ./examples/smash
+          cp examples/smash/assets/tex/* dist/splinter-demo-win64/assets/tex/
+          cp assets/fonts/fusion-pixel-12px-sc.ttf dist/splinter-demo-win64/assets/fonts/
+          cp examples/smash/assets/CREDITS.md dist/splinter-demo-win64/assets/
+          (cd dist && rm -f splinter-demo-win64.zip && zip -qr splinter-demo-win64.zip splinter-demo-win64)
+          ls -lh dist/splinter-demo-win64.zip
+
+      - name: Package demo (mac)
+        if: matrix.target == 'mac'
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          make splinter-demo-mac
+          ls -lh dist/splinter-demo-mac.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: splinter-demo-${{ matrix.target }}
+          path: |
+            dist/splinter-demo-linux.tar.gz
+            dist/splinter-demo-win64.zip
+            dist/splinter-demo-mac.tar.gz
+          if-no-files-found: error

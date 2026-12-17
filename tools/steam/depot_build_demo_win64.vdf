@@ -1,0 +1,13 @@
+"DepotBuildConfig"
+{
+	"DepotID" "DEMO_DEPOTID_WIN64"
+	"ContentRoot" "../../dist/splinter-demo-win64"
+	"FileMapping"
+	{
+		"LocalPath" "*"
+		"DepotPath" "."
+		"recursive" "1"
+	}
+	"FileExclusion" "*.pdb"
+	"FileExclusion" "*.log"
+}

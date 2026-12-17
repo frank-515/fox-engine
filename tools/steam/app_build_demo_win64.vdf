@@ -1,0 +1,18 @@
+// SteamPipe build script for the Windows 64-bit DEMO depot (separate Demo AppID).
+// 1. make splinter-demo-win   -> dist/splinter-demo-win64/ + .zip
+// 2. Replace DEMO_APPID / DEMO_DEPOTID_WIN64 with the Demo app's numbers.
+// 3. Upload to the demo's beta branch first, then promote.
+"appbuild"
+{
+	"appid" "DEMO_APPID"
+	"desc" "Splinter Demo 碎光试玩版 — Windows 64-bit"
+	"buildoutput" "../../dist/steam-out/demo-win64"
+	"contentroot" "../../dist/splinter-demo-win64"
+	"setlive" "beta"
+	"preview" "0"
+	"local" ""
+	"depots"
+	{
+		"DEMO_DEPOTID_WIN64" "depot_build_demo_win64.vdf"
+	}
+}

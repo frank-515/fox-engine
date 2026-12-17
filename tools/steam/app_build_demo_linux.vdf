@@ -1,0 +1,16 @@
+// SteamPipe build script for the Linux / Steam Deck DEMO depot.
+// Build the payload with:  make splinter-demo-linux
+"appbuild"
+{
+	"appid" "DEMO_APPID"
+	"desc" "Splinter Demo 碎光试玩版 — Linux 64-bit"
+	"buildoutput" "../../dist/steam-out/demo-linux"
+	"contentroot" "../../dist/splinter-demo-linux"
+	"setlive" "beta"
+	"preview" "0"
+	"local" ""
+	"depots"
+	{
+		"DEMO_DEPOTID_LINUX" "depot_build_demo_linux.vdf"
+	}
+}

@@ -1,0 +1,17 @@
+// SteamPipe build script for the macOS depot.
+// Build the payload with:  make splinter-mac   (dist/Splinter.app, ad-hoc signed;
+// pass SIGN=<Developer ID> to notarize if you have an Apple Developer account).
+"appbuild"
+{
+	"appid" "APPID"
+	"desc" "Splinter 碎光 — macOS"
+	"buildoutput" "../../dist/steam-out/mac"
+	"contentroot" "../../dist/splinter-mac"
+	"setlive" "beta"
+	"preview" "0"
+	"local" ""
+	"depots"
+	{
+		"DEPOTID_MAC" "depot_build_mac.vdf"
+	}
+}

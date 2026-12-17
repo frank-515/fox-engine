@@ -128,3 +128,42 @@ test -s $RUNNER_TEMP/smoke/frame.png
 
 冒烟**故意从 `/` 跑**：从仓库根跑的话，任何一个漏掉的 cwd 相对路径都会"碰巧通过"。
 产物 `Fox.dmg` 与 `frame.png` 作为 artifact 保留 7 天——包坏了可以下下来双击，而不是靠猜。
+
+
+---
+
+## Splinter · 碎光（`examples/smash`）
+
+第 2 期起，同一套仓库里还有第二个可发行的游戏：`examples/smash`。它的发行链路与上面的 Ember 平行，入口在 Makefile 的 `splinter-*` 目标。
+
+| 命令 | 产物 | 说明 |
+| --- | --- | --- |
+| `make splinter` | `dist/splinter` | 本机二进制，`-tags steam`（无 Steam 库时自动降级 noop） |
+| `make splinter-win` | `dist/splinter-win64.zip` | Windows amd64，目录内含 `splinter.exe` + `assets/`；`STEAM_WIN_DLL=…/steam_api64.dll` 可把分发库一起打进包 |
+| `make splinter-linux` | `dist/splinter-linux.tar.gz` | Linux amd64 / Steam Deck；`STEAM_LINUX_SO=…/libsteam_api.so` |
+| `make splinter-mac` | `dist/splinter-mac/Splinter.app` | `internal/appbundle` 生成，ad-hoc 签名；`SIGN="Developer ID Application: …"` 换成硬签（配好公证后可用 `xcrun notarytool`） |
+| `make splinter-screens` | `dist/smash-p2/screens/` | 1080p 标题页 + 设置 6 分页 + 选关/名单/暂停 + 10 语言标题 QA 截图 |
+| `make splinter-demo` / `-win` / `-linux` / `-mac` / `-all` | `dist/splinter-demo*` | 第 3 期试玩版：同二进制 + `-X main.demoBuild=true`（第 1 章 8 关 + 无尽 2 区 + 每日 + 3 成就，存档与正式版共享） |
+| `make splinter-storeart-raw` → `make splinter-storeart` | `dist/smash-p3/{screens,capsule,achievements}` | 第 3 期商店素材：8 张 1080p 实机截图 + 9 张胶囊/主视觉/库素材/背景/社区图标 + 24×2 张成就图标（`internal/storeart`，纯像素风最近邻） |
+| `make splinter-trailer` | `dist/smash-p3/trailer-{30s,60s}.mp4` | 第 3 期预告片：`-movie` 录 480×270 帧 → `tools/mktrailer.swift` 编 H.264 1920×1080 / 30 fps |
+| `make check` | — | 全量门禁（含本游戏的 941 个测试函数） |
+
+**包内布局**：`{splinter[.exe], assets/tex/*, assets/fonts/fusion-pixel-12px-sc.ttf}`。`resolveArtDir`/`resolveFile` 会先看可执行文件旁边的 `assets/`（macOS 也看 `Contents/Resources/assets/`），所以解压到任何目录双击都能跑，不依赖工作目录。
+
+**SteamPipe**：`tools/steam/app_build_{win64,linux,mac}.vdf` 与对应 `depot_build_*.vdf` 是带占位符的模板，按 `tools/steam/README.md` 填 `APPID` / `DEPOTID_*`、先传 `beta` 验证再用 `steamcmd +run_app_build` 推 `default`；成就 24 条在 `internal/steam/catalog.go`，云存档用 Steamworks Auto-Cloud 托管 `progress.json` / `record.json` / `settings.json`。
+
+**尚未在真实环境验证的项**（诚实标注，不冒充已验收）：Steam 客户端内的成就弹窗/云同步/排行榜/Overlay、Windows 与 Steam Deck 新机双击、Apple 公证、1080p 60 FPS 基准机数据——本机没有 Steam 客户端与 SDK 动态库，也没有 Windows/Linux 真机。
+
+**第 3 期（商店与触达）· Splinter**：商店文案与合规文档在 `docs/STORE/`（`README.md` 是索引，含全部素材规格、重建命令与「待人工处理」清单）；Demo 的 SteamPipe 模板是 `tools/steam/app_build_demo_{win64,linux,mac}.vdf` + `depot_build_demo_*.vdf`（占位 `DEMO_APPID` / `DEMO_DEPOTID_*`）。商店素材与预告片全部可本机离线重现（`make splinter-storeart-raw splinter-storeart splinter-trailer`），**Steamworks 后台注册、商店页上线、Demo 上传、Next Fest 报名、Playtest 招募与真机验收仍需人工完成**。
+
+### Splinter 第 4 期（封版、RC 与热修）
+
+| 命令 | 产物 | 说明 |
+| --- | --- | --- |
+| `make splinter-accept` | — | 机器人 40 关 × 20 次通关率验收（约 90 秒；区间 8–18/20） |
+| `make splinter-soak` | — | 3 小时模拟 soak（75 局左右 / 约 65 万帧，堆平台检查，约 50 秒） |
+| `make splinter-rc` | `dist/smash-rc/{splinter-win64.zip,splinter-linux.tar.gz,splinter-mac.tar.gz,SHA256SUMS.txt}` | 三平台 RC 包 + SHA-256 清单。**先打标签再构建**，`VERSION` 才带 `v1.0.0-rc1`；三平台包均以 `buildinfo.App=splinter` 构建，日志/崩溃目录落在 `splinter` |
+| `./dist/splinter -version` | — | 打印 `splinter <version> <commit> <date> go… <os>/<arch>` |
+| `./dist/splinter -nosave -unlock all` | — | 成就 QA：走正常解锁路径把 24 条逐个解锁（demo 构建只允许 3 条子集） |
+
+封版与发售流程见 `docs/RELEASE-RUNBOOK.md`（T-7 → T+30），验收记录见 `docs/RC-v1.0.0-rc1.md`，缺陷见 `docs/BUGS.md`，合规见 `docs/COMPLIANCE.md`，1.1 路线见 `docs/BACKLOG.md`。

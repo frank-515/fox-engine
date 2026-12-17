@@ -1,0 +1,16 @@
+// SteamPipe build script for the macOS DEMO depot.
+// Build the payload with:  make splinter-demo-mac
+"appbuild"
+{
+	"appid" "DEMO_APPID"
+	"desc" "Splinter Demo 碎光试玩版 — macOS"
+	"buildoutput" "../../dist/steam-out/demo-mac"
+	"contentroot" "../../dist/splinter-demo-mac"
+	"setlive" "beta"
+	"preview" "0"
+	"local" ""
+	"depots"
+	{
+		"DEMO_DEPOTID_MAC" "depot_build_demo_mac.vdf"
+	}
+}
