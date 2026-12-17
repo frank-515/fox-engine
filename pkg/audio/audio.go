@@ -205,10 +205,11 @@ func (s *System) Names() []string {
 
 // sfxSlot is one live one-shot plus the two facts a steal decision needs.
 type sfxSlot struct {
-	v   Voice
-	bus Bus
-	pri Priority
-	seq int
+	v    Voice
+	bus  Bus
+	pri  Priority
+	seq  int
+	gain float64 // the caller's per-play gain, 0..1, multiplied with the bus
 }
 
 // Play fires a one-shot at PriorityEffect. Errors are returned rather than logged
@@ -239,6 +240,21 @@ func (s *System) PlayWith(name string, pri Priority) error {
 // PlayOnWith is PlayOn with a stated priority. An unknown bus is treated as SFX:
 // a hand edited settings file must not silence the game.
 func (s *System) PlayOnWith(bus Bus, name string, pri Priority) error {
+	return s.PlayOnWithGain(bus, name, pri, 1)
+}
+
+// PlayGain fires a one-shot at PriorityEffect with its own gain, 0..1, on top
+// of the SFX bus. A soft footstep and a glass crash can share one clip family
+// without carrying two copies of it; the gain is kept on the live voice, so a
+// master or bus move afterwards still reaches it.
+func (s *System) PlayGain(name string, gain float64) error {
+	return s.PlayOnWithGain(BusSFX, name, PriorityEffect, gain)
+}
+
+// PlayOnWithGain is PlayOnWith with a per-play gain. Out-of-range gains are
+// clamped: a negative volume is a bug in the caller, not a reason to be loud.
+func (s *System) PlayOnWithGain(bus Bus, name string, pri Priority, gain float64) error {
+	gain = clamp01(gain)
 	if !bus.Valid() || bus == BusMaster || bus == BusMusic {
 		// The master is a fader, not a source, and music is a single looping voice
 		// with its own API; both would otherwise create a one-shot nobody can stop.
@@ -269,11 +285,11 @@ func (s *System) PlayOnWith(bus Bus, name string, pri Priority) error {
 		return err
 	}
 	v.SetLooping(false)
-	v.SetVolume(s.busVolume(bus))
+	v.SetVolume(s.busVolume(bus) * gain)
 	v.Play()
 	s.plays++
 	s.seq++
-	s.sfx = append(s.sfx, sfxSlot{v: v, bus: bus, pri: pri, seq: s.seq})
+	s.sfx = append(s.sfx, sfxSlot{v: v, bus: bus, pri: pri, seq: s.seq, gain: gain})
 	return nil
 }
 
@@ -459,7 +475,7 @@ func (s *System) Update(dt float64) {
 			closeVoice(slot.v)
 			continue
 		}
-		slot.v.SetVolume(s.busVolume(slot.bus))
+		slot.v.SetVolume(s.busVolume(slot.bus) * slot.gain)
 		kept = append(kept, slot)
 	}
 	// Clear the tail so the dropped voices are not kept alive by the slice.

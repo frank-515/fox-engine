@@ -60,7 +60,7 @@
 ## 二、代码地图
 
 **68 个包**（44 个 `pkg` + 18 个 `internal` + 4 个 `cmd` + 2 个示例包），约 63.3k 行 Go（含测试），
-**856 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability）全绿。
+**857 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability）全绿。
 
 | 包 | 干什么 |
 | --- | --- |
@@ -98,7 +98,7 @@
 | 字体 | 7.3 MB → **741 KB / 3919 字** | `make font` |
 | 视觉回归 | 1 张基线（`hello`）逐像素比对 | `make visreg` |
 | 无头 vs 窗口 | 第 60 帧逐字节相同；`dist/fox-headless` 通过 `make headless-check` | `make headless-check` |
-| 测试 | 856 个函数 + 12 基准，68 包 | `go test ./...` |
+| 测试 | 857 个函数 + 12 基准，68 包 | `go test ./...` |
 
 ## 四、怎么起项目
 

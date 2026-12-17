@@ -5,7 +5,7 @@
 [![Go 1.25+](https://img.shields.io/badge/go-1.25%2B-00ADD8?logo=go)](https://go.dev)
 [![No CGO](https://img.shields.io/badge/cgo-none-success)]()
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-856-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-857-brightgreen)]()
 [![Baselines](https://img.shields.io/badge/visual%20baselines-1-blue)]()
 
 ![hello: the starter demo — one square on a dark canvas](docs/img/baselines/hello.png)
