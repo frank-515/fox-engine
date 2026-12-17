@@ -74,6 +74,21 @@ const (
 	bossChargeCD  = 3.4
 	bossChargeDur = 0.42
 	bossChargeSpd = 6.2
+
+	// Feel, as numbers.
+	//
+	// bufferWindow is how long a press stays alive after the button went down: a
+	// player who swings 40 ms too early, while the last swing is still in its
+	// recovery, is pressing at the right moment in their own head and should not
+	// be told "no". 0.14s is roughly two frames of perception either side.
+	bufferWindow = 0.14
+	// lungeDist is the step the fox takes into a swing. Without it a swing is an
+	// animation on the spot; with it the attack has a direction you can feel, and
+	// stepping out of a swing is a real commitment.
+	lungeDist = 0.22
+	// mobFade is how long a kill stays on screen while it dissolves. Long enough
+	// to read what died, short enough that a crowd never turns into ghosts.
+	mobFade = 0.26
 )
 
 type player struct {
@@ -88,8 +103,12 @@ type player struct {
 	atkT    float64
 	atkWind float64
 	atkHit  bool
-	invuln  float64
-	hurtT   float64
+	// Buffered presses: the button is down, the verb is not available yet.
+	bufAtk, bufDash, bufFire float64
+	// lunge is the distance left of the committed step into the current swing.
+	lunge  float64
+	invuln float64
+	hurtT  float64
 }
 
 type fire struct {
@@ -146,6 +165,7 @@ type mob struct {
 	volley float64 // boss phase 2: countdown to the next ash ring
 	phase  int
 	dead   bool
+	fade   float64 // seconds left of the death dissolve; 0 once it is gone
 	flash  float64
 	side   float64 // -1 or +1: the way this one circles, so a pack fans out
 }
@@ -411,6 +431,7 @@ func (w *World) stepSim(dt float64) {
 		return
 	}
 
+	w.stepLead(dt)
 	w.stepPlayer(dt)
 	w.stepFires(dt)
 	w.stepShots(dt)
@@ -421,6 +442,18 @@ func (w *World) stepSim(dt float64) {
 	w.stepWaves()
 }
 
+// stepLead eases the camera's look-ahead toward the current facing. Cutting
+// straight to the new direction on every turn is the difference between a camera
+// and a head snap; a tenth of a second is enough to feel like following.
+func (w *World) stepLead(dt float64) {
+	want := core.Vec2{X: w.p.face.X * camLead, Y: w.p.face.Y * camLead}
+	k := math.Min(1, dt*7.5)
+	w.lead = core.Vec2{
+		X: w.lead.X + (want.X-w.lead.X)*k,
+		Y: w.lead.Y + (want.Y-w.lead.Y)*k,
+	}
+}
+
 func (w *World) stepPlayer(dt float64) {
 	p := &w.p
 	p.invuln = math.Max(0, p.invuln-dt)
@@ -429,6 +462,22 @@ func (w *World) stepPlayer(dt float64) {
 	p.dashT = math.Max(0, p.dashT-dt)
 	p.atkT = math.Max(0, p.atkT-dt)
 	p.atkWind = math.Max(0, p.atkWind-dt)
+	p.bufAtk = math.Max(0, p.bufAtk-dt)
+	p.bufDash = math.Max(0, p.bufDash-dt)
+	p.bufFire = math.Max(0, p.bufFire-dt)
+
+	// Remember the press before asking whether it can happen this frame. A press
+	// that arrives during a wind-up or a dash cooldown is not an error, it is
+	// early — and dropping it is the single most common "the game ate my input".
+	if w.pressed(actAttack) {
+		p.bufAtk = bufferWindow
+	}
+	if w.pressed(actDash) {
+		p.bufDash = bufferWindow
+	}
+	if w.pressed(actFire) {
+		p.bufFire = bufferWindow
+	}
 
 	// Recharge: one charge at a time, so a player who throws everything is out of
 	// light for a while. That is the cost of the double resource.
@@ -464,16 +513,40 @@ func (w *World) stepPlayer(dt float64) {
 		p.pos = w.clampArena(add(p.pos, mul(move, w.tu.speed*dt)))
 	}
 
-	if w.pressed(actDash) && p.dashCD <= 0 {
+	// The committed step of a swing, spent over the first frames of the wind-up.
+	// It runs before the movement branch so a swing still carries even if the
+	// player lets go of the stick mid-animation.
+	if p.lunge > 0 {
+		step := math.Min(p.lunge, 3.4*dt)
+		p.lunge -= step
+		p.pos = w.clampArena(add(p.pos, mul(p.face, step)))
+	}
+
+	if p.bufDash > 0 && p.dashCD <= 0 {
+		p.bufDash = 0
 		p.dashT = dashTime
 		p.dashCD = w.tu.dashCool
 		p.invuln = dashInvuln
+		// A short streak of sparks left behind: the dash is 0.16s, which at this
+		// scale is six pixels, so without a trail it reads as a teleport.
+		for i := 0; i < 5; i++ {
+			back := mul(p.face, -w.rng.rangeF(0.25, 0.95))
+			w.sparks = append(w.sparks, spark{
+				pos:  add(p.pos, add(back, core.Vec2{X: w.rng.rangeF(-0.18, 0.18), Y: w.rng.rangeF(-0.18, 0.18)})),
+				vel:  mul(p.face, -w.rng.rangeF(0.6, 1.8)),
+				life: w.rng.rangeF(0.12, 0.26), max: 0.26,
+				size: w.rng.rangeF(0.8, 1.4),
+				col:  colEmberMid,
+			})
+		}
 	}
 
-	if w.pressed(actAttack) && p.atkT <= 0 && p.atkWind <= 0 {
+	if p.bufAtk > 0 && p.atkT <= 0 && p.atkWind <= 0 {
+		p.bufAtk = 0
 		p.atkWind = w.tu.windup
 		p.atkT = w.tu.windup + atkActive
 		p.atkHit = false
+		p.lunge = lungeDist
 		w.slashAt(p.atkT - atkActive)
 	}
 
@@ -484,7 +557,8 @@ func (w *World) stepPlayer(dt float64) {
 		w.say(i18n.T(fireForms[p.form].key), 1.2)
 	}
 
-	if w.pressed(actFire) && p.charges > 0 {
+	if p.bufFire > 0 && p.charges > 0 {
+		p.bufFire = 0
 		p.charges--
 		p.chargeT = 0
 		dir := p.face
@@ -522,11 +596,28 @@ func (w *World) resolveSlash() {
 			continue
 		}
 		w.damageMob(m, w.tu.atkDmg, dir, atkKnock)
+		// Weight is per victim: a bug is a tap, the boss is a thud. A killing blow
+		// gets one extra beat, so a kill reads as an event and not just a number
+		// going down. The stop is a max, never a sum — two hits in one frame must
+		// not freeze the game twice as long.
+		stop, grade := 0.06, 0.8
+		switch m.kind {
+		case kindHound:
+			stop, grade = 0.075, 1.0
+		case kindGuard:
+			stop, grade = 0.085, 1.2
+		case kindBoss:
+			stop, grade = 0.11, 1.6
+		}
+		if m.dead {
+			stop += 0.03
+			grade += 0.3
+		}
+		w.hitstop = math.Max(w.hitstop, stop)
+		w.shake = math.Max(w.shake, grade)
 		hit = true
 	}
 	if hit {
-		w.hitstop = 0.075
-		w.shake = math.Max(w.shake, 0.9)
 		w.flash = math.Max(w.flash, 0.25)
 	}
 }
@@ -537,6 +628,9 @@ func (w *World) damageMob(m *mob, n int, dir core.Vec2, knock float64) {
 	m.vel = add(m.vel, mul(dir, knock))
 	if m.hp <= 0 && !m.dead {
 		m.dead = true
+		// The body stays on screen for mobFade and dissolves; a mob that vanishes
+		// on the frame it dies is the cheapest-looking thing a fight can do.
+		m.fade = mobFade
 		w.kills++
 		if m.kind == kindBoss {
 			w.state = stateWon
@@ -668,6 +762,9 @@ func (w *World) stepShots(dt float64) {
 func (w *World) stepMobs(dt float64) {
 	for _, m := range w.mobs {
 		if m.dead {
+			// Dead mobs take no part in the simulation, but their dissolve is
+			// advanced here so the picture and the state never drift apart.
+			m.fade = math.Max(0, m.fade-dt)
 			continue
 		}
 		m.cool = math.Max(0, m.cool-dt)

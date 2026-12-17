@@ -86,7 +86,7 @@ type World struct {
 	arenaIdx int
 
 	texFloor, texStone, texEmber, texPool          *gfx3d.Texture
-	texSlash, texRing                              *gfx3d.Texture
+	texSlash, texRing, texScorch                   *gfx3d.Texture
 	texFox, texBug, texHound, texGuard, texBossTex *gfx3d.Texture
 	art                                            *pack
 	slashImg                                       *ebiten.Image
@@ -107,8 +107,10 @@ type World struct {
 	slotPools  []*gfx3d.Object
 	slotShots  []*gfx3d.Object
 	slotRings  []*gfx3d.Object
+	slotScorch []*gfx3d.Object // the burned floor under each live fire
 
 	p        player
+	lead     core.Vec2 // smoothed camera look-ahead, in world units
 	fires    []fire
 	flames   []*fireField // one heat field per brazier
 	shots    []shot
@@ -211,6 +213,7 @@ func NewWorld(opts Options) (*World, error) {
 	w.texPool = poolTexture()
 	w.texSlash = slashTexture()
 	w.texRing = ringTexture()
+	w.texScorch = scorchTexture()
 
 	// Actors: the CC0 tiles when they are on disk, the procedural painters
 	// otherwise. Both paths produce the same five textures, so nothing
@@ -334,6 +337,7 @@ func (w *World) setArena(i int) {
 	w.slotPools = nil
 	w.slotShots = nil
 	w.slotRings = nil
+	w.slotScorch = nil
 	w.buildRoom()
 }
 
@@ -427,6 +431,15 @@ func (w *World) buildRoom() {
 		}
 		w.slotPools = append(w.slotPools, w.addPool(fmt.Sprintf("fx.pool.%d", i)))
 	}
+	// One burned patch per fire slot. It is an alpha-blended dark quad, which is
+	// the only quad this pipeline can use to darken a floor: the pools next to it
+	// add light, this takes it away.
+	for i := 0; i < maxFires; i++ {
+		w.slotScorch = append(w.slotScorch, w.addFloorQuad(
+			fmt.Sprintf("fx.scorch.%d", i), w.texScorch, 1.0,
+			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAlpha, DoubleSided: true, Smooth: true}))
+	}
+
 	// Sixteen, not eight: a phase-2 ash ring is twelve embers at once, and with
 	// eight slots four of them would be invisible — the boss would look like it
 	// whiffed while the player takes damage from nothing.
@@ -508,8 +521,8 @@ func (w *World) addFloorQuad(name string, texture *gfx3d.Texture, size float64, 
 // same frames has the same camera and the same picture.
 func (w *World) camera() gfx3d.Camera {
 	target := core.Vec2{
-		X: w.p.pos.X + w.p.face.X*camLead,
-		Y: w.p.pos.Y + w.p.face.Y*camLead,
+		X: w.p.pos.X + w.lead.X, // look-ahead, lagged by stepLead
+		Y: w.p.pos.Y + w.lead.Y,
 	}
 	// Shake is applied to the target, not the eye, so the parallax stays honest.
 	sh := w.shake
@@ -837,19 +850,27 @@ func (w *World) syncActors() {
 	w.slotFox.Mat.FlipX = w.p.face.X > 0.15
 
 	for i, s := range w.slotMobs {
-		if i < len(w.mobs) && !w.mobs[i].dead {
+		if i < len(w.mobs) && w.mobs[i].dead && w.mobs[i].fade <= 0 {
+			place(s, core.Vec2{}, 0, false)
+			continue
+		}
+		if i < len(w.mobs) && w.mobs[i].dead {
+			// The dissolve: the body swells a little, lifts off the floor and fades
+			// out. It costs one quad that was already there. A mob that vanishes on
+			// the frame its hp hits zero is the cheapest-looking thing a fight can
+			// do — the player reads "did that die, or did it phase out?".
 			m := w.mobs[i]
-			size := 1.0
-			switch m.kind {
-			case kindBug:
-				size = 1.15
-			case kindHound:
-				size = 1.55
-			case kindGuard:
-				size = 1.75
-			case kindBoss:
-				size = 2.7
-			}
+			k := m.fade / mobFade // 1 at the kill, 0 once gone
+			grow := 1 + 0.45*(1-k)
+			size := mobSize(m.kind) * grow
+			s.Mat.Texture = w.mobTexture(m.kind)
+			s.Mat.FlipX = w.p.pos.X > m.pos.X
+			s.Scale = gfx3d.V3(size, size, 1)
+			s.Mat.Color = color.RGBA{255, 226, 198, uint8(math.Round(255 * k * k))}
+			place(s, m.pos, -0.55+0.5*(1-k), true)
+		} else if i < len(w.mobs) {
+			m := w.mobs[i]
+			size := mobSize(m.kind)
 			s.Mat.Texture = w.mobTexture(m.kind)
 			// A hop is drawn up off the floor; a wind-up swells the shape. These
 			// are the two tells the player has to read in the dark.
@@ -889,10 +910,24 @@ func (w *World) syncActors() {
 			}
 			s.Scale = gfx3d.V3(size, size, 1)
 			place(s, f.pos, -0.62, true)
+			// The floor it has burned: it darkens over the first second and lifts just
+			// before the fire dies, so the last frame of a fire is not a clean flagstone
+			// with a flame resting on it.
+			if i < len(w.slotScorch) {
+				d := f.r * 1.95
+				sc := w.slotScorch[i]
+				sc.Scale = gfx3d.V3(d, d, d)
+				a := math.Min(1, f.age/1.1) * math.Min(1, f.life/1.4)
+				sc.Mat.Color = color.RGBA{255, 255, 255, uint8(math.Round(210 * a))}
+				place(sc, f.pos, -0.055, true)
+			}
 			place(w.slotPools[i], f.pos, -0.06, true)
 		} else {
 			place(s, core.Vec2{}, 0, false)
 			place(w.slotPools[i], core.Vec2{}, 0, false)
+			if i < len(w.slotScorch) {
+				place(w.slotScorch[i], core.Vec2{}, 0, false)
+			}
 		}
 	}
 	// Braziers: one flame each, painted from its own heat field this frame. The
@@ -968,6 +1003,20 @@ func (w *World) syncActors() {
 			place(s, core.Vec2{}, 0, false)
 		}
 	}
+}
+
+// mobSize is how tall each kind is drawn, in world units: the fox is 1.45, so a
+// guard at 1.75 stands a head above it and the boss is not quite twice.
+func mobSize(kind int) float64 {
+	switch kind {
+	case kindHound:
+		return 1.55
+	case kindGuard:
+		return 1.75
+	case kindBoss:
+		return 2.7
+	}
+	return 1.15
 }
 
 func (w *World) mobTexture(kind int) *gfx3d.Texture {

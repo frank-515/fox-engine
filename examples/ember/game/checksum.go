@@ -61,6 +61,10 @@ func (w *World) Checksum() uint64 {
 	f(p.dashCD)
 	f(p.atkT)
 	f(p.atkWind)
+	f(p.bufAtk)
+	f(p.bufDash)
+	f(p.bufFire)
+	f(p.lunge)
 	if p.atkHit {
 		u(1)
 	} else {

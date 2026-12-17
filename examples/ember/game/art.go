@@ -553,3 +553,38 @@ func ringTexture() *gfx3d.Texture {
 	}
 	return t
 }
+
+// scorchTexture is the burnt patch a fire leaves on the flagstones: soot in the
+// middle, a hotter rim, and a lobed edge so twelve of them never tile into a
+// circle pattern. It is drawn with alpha blending and a dark colour, which is
+// the only way this pipeline can darken what is already on the floor — an
+// additive quad can only add light.
+func scorchTexture() *gfx3d.Texture {
+	const n = 96
+	t := tex(n, n)
+	clear(t, color.RGBA{0, 0, 0, 0})
+	c := float64(n) / 2
+	for y := 0; y < n; y++ {
+		for x := 0; x < n; x++ {
+			dx := (float64(x) + 0.5 - c) / c
+			// Slightly wider than tall: the camera looks down at an angle, so a
+			// round patch on the floor is an ellipse in the picture.
+			dy := (float64(y) + 0.5 - c) / c * 1.08
+			r := math.Hypot(dx, dy)
+			if r > 1 {
+				continue
+			}
+			ang := math.Atan2(dy, dx)
+			edge := 0.82 + 0.13*math.Sin(ang*5+1.2) + 0.05*math.Sin(ang*9)
+			a := clamp01((edge - r) / 0.42)
+			if a <= 0 {
+				continue
+			}
+			a = math.Pow(a, 1.6) * 0.9
+			soot := mix(color.RGBA{14, 10, 9, 255}, color.RGBA{62, 26, 12, 255}, clamp01(r/edge))
+			// The rim is where the brand is still warm; it fades before the soot.
+			blend(t, x, y, soot, a)
+		}
+	}
+	return t
+}

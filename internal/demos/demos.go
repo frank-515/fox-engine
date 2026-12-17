@@ -269,7 +269,9 @@ var Deterministic = []string{"FOX_DET=1", "FOX_DEBUG=0", "FOX_HUD=0"}
 var shots = []Shot{
 	// Ember Ring: the fight the room was built for, and the second wave where the
 	// hounds arrive — the two frames that show light is a resource, not a filter.
-	{Name: "ember", Dir: "./examples/ember", Frame: 200,
+	// 190 and not 200: 200 lands inside a hurt flash, and a baseline that is a red
+	// wash is a baseline nobody can read a regression out of.
+	{Name: "ember", Dir: "./examples/ember", Frame: 190,
 		Env: []string{"FOX_DET=1", "FOX_AUTO_BOOL=1"}},
 	{Name: "ember-hounds", Dir: "./examples/ember", Frame: 2100,
 		Env: []string{"FOX_DET=1", "FOX_AUTO_BOOL=1"}},

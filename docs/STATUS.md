@@ -61,8 +61,8 @@
 
 ## 二、代码地图
 
-**84 个包**（44 个 `pkg` + 20 个 `internal` + 5 个 `cmd` + 15 个示例包），约 83.7k 行 Go（含测试），
-**908 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
+**84 个包**（44 个 `pkg` + 20 个 `internal` + 5 个 `cmd` + 15 个示例包），约 83.9k 行 Go（含测试），
+**911 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -120,7 +120,8 @@
 三期是出口：**3 张地图**（`maps.go`：余烬擂台/断柱厅/灯冢，半宽、环境光、地板瓦片、相机距离、火盆数与波次表逐张写死，`-map 0|1|2`，标题页 ←→ 换）、
 **2 套火形态**（`-form 0|1`，`R`/`Y` 切：火池落一个，火墙沿瞄准法线落三个）、**Boss 二阶段**（12 发固定角度灰潮环，缺口可学）、
 **本地记录本**（`records.json`，局数/胜场/最好时间/最多击杀/最远波次，破纪录单独报）、**手柄环**（Start 暂停、Y 切形态、死亡页 Y 看回放）、
-**帧预算**（`FOX_PERF=1` 报 p50/p95/p99，实测 p99 9.93 ms）、**发行物**（`dist/ember` / `Ember Ring.app` / `Ember Ring.dmg`）与**三十秒自剪宣传片**（`-movie` 抓帧 + `tools/mktrailer.swift` 编码）。
+**帧预算**（`FOX_PERF=1` 报 p50/p95/p99，实测 p99 9.93 ms）、
+**一遍手感/美术打磨**（0.14s 输入缓冲、挥砍前冲、按受击者分级的顿帧、冲刺残影、小怪死亡溶解、相机 lead 滞后、火焰地面烧痕）、**发行物**（`dist/ember` / `Ember Ring.app` / `Ember Ring.dmg`）与**三十秒自剪宣传片**（`-movie` 抓帧 + `tools/mktrailer.swift` 编码）。
 
 ## 三、实测数字（不是估算）
 
