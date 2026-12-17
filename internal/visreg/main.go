@@ -39,11 +39,12 @@ func main() {
 		quiet   = flag.Bool("quiet", false, "only print on failure")
 		table   = flag.Bool("table", false, "compare every shot in internal/demos against its baseline")
 		dir     = flag.String("dir", "dist/capture-visreg", "with -table: where the captures live")
+		update  = flag.Bool("update", false, "with -table: adopt the captures that differ into the baselines")
 	)
 	flag.Parse()
 
 	if *table {
-		os.Exit(runTable(*dir, *tol, *maxPct, *quiet))
+		os.Exit(runTable(*dir, *tol, *maxPct, *quiet, *update))
 	}
 
 	if *want == "" || *got == "" {
@@ -93,8 +94,16 @@ func main() {
 // runTable compares the whole capture set. One process per shot was the old
 // shape in the Makefile; it meant nine chances to forget a line, and no single
 // place that knew how many pictures there are. The table knows.
-func runTable(dir string, tol int, maxPct float64, quiet bool) int {
-	bad := 0
+// runTable compares the whole capture set. With update set, a shot that differs
+// is adopted: the capture is copied over the baseline and counted as updated, not
+// as a failure.
+//
+// Updating deliberately beats `make baseline` for the everyday case: that target
+// rewrites all 26 baselines, so a shot nobody meant to touch is quietly re-blessed
+// too. This one touches only the shots that actually moved — the list printed is
+// the review.
+func runTable(dir string, tol int, maxPct float64, quiet, update bool) int {
+	bad, updated := 0, 0
 	for _, s := range demos.Shots() {
 		want := demos.BaselinePath(s.Name)
 		got := filepath.Join(dir, s.Name, "frame.png")
@@ -119,11 +128,31 @@ func runTable(dir string, tol int, maxPct float64, quiet bool) int {
 			}
 		}
 		ok := res.SameShape && res.Ratio() <= maxPct
-		if !ok || !quiet {
-			fmt.Printf("%s %s: %s\n", map[bool]string{true: "ok  ", false: "FAIL"}[ok], s.Name, res.Summary())
+		if ok {
+			if !quiet {
+				fmt.Printf("ok   %s: %s\n", s.Name, res.Summary())
+			}
+			continue
 		}
-		if !ok {
-			bad++
+		if update {
+			if err := copyFile(got, want); err != nil {
+				fmt.Printf("FAIL %s: update: %v\n", s.Name, err)
+				bad++
+				continue
+			}
+			updated++
+			if !quiet {
+				fmt.Printf("upd  %s: %s\n", s.Name, res.Summary())
+			}
+			continue
+		}
+		fmt.Printf("FAIL %s: %s\n", s.Name, res.Summary())
+		bad++
+	}
+	if updated > 0 {
+		fmt.Printf("visreg: %d of %d baselines updated\n", updated, len(demos.Shots()))
+		if bad == 0 {
+			return 0
 		}
 	}
 	if bad > 0 {
@@ -132,6 +161,20 @@ func runTable(dir string, tol int, maxPct float64, quiet bool) int {
 	}
 	fmt.Printf("visreg: %d baselines match\n", len(demos.Shots()))
 	return 0
+}
+
+// copyFile replaces dst with src, going through a temporary name so an
+// interrupted run cannot leave a half-written baseline behind.
+func copyFile(src, dst string) error {
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
 }
 
 // Options tunes the comparison.

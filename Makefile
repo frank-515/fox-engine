@@ -293,6 +293,12 @@ visreg: ## Compare fresh captures against the committed baselines
 	$(GO) run ./internal/captureall -out dist/capture-visreg
 	$(GO) run ./internal/visreg -table -dir dist/capture-visreg -quiet
 
+.PHONY: visreg-update
+visreg-update: ## Adopt only the baselines that actually moved (prints the list)
+	rm -rf dist/capture-visreg
+	$(GO) run ./internal/captureall -out dist/capture-visreg
+	$(GO) run ./internal/visreg -table -dir dist/capture-visreg -update
+
 .PHONY: shot-menu
 shot-menu: ## Render a frame with the pause menu open (UI layer evidence)
 	rm -rf dist/capture-menu

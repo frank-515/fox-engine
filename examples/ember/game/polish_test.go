@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/frank-515/fox-engine/pkg/core"
+	"github.com/frank-515/fox-engine/pkg/gfx3d"
 )
 
 // testWorld is the smallest World stepPlayer will run on: a room for the clamp, a
@@ -84,5 +85,35 @@ func TestKillLeavesABodyToDissolve(t *testing.T) {
 	w.stepMobs(mobFade)
 	if m.fade != 0 {
 		t.Fatalf("fade stuck at %v", m.fade)
+	}
+}
+
+// Two props in this game's own art pass were invisible geometry: pillars scaled
+// by -1 on Y (under the floor) and floor decals culled by their winding. Nothing
+// logged, and each cost a capture-and-stare round. The room is built by code, so
+// the renderer can be asked the question directly.
+func TestEveryRoomDrawsEveryProp(t *testing.T) {
+	for i := range arenas {
+		w := &World{
+			def:      arenaFor(i),
+			rng:      newLCG(7),
+			tu:       defaultTune(),
+			held:     map[string]bool{},
+			prev:     map[string]bool{},
+			arenaIdx: i,
+		}
+		// buildRoom reads the per-room heat fields: one fire per brazier.
+		w.flames = make([]*fireField, len(w.def.braziers))
+		for k := range w.flames {
+			w.flames[k] = newFireField()
+		}
+		w.buildRoom()
+		half := w.def.wallHalf + 1.2
+		// The box is the room: x/z out to the walls, up to the ceiling, and down to
+		// the floor plane at y=0 (+Y is down, so the ceiling is the small number).
+		got := w.hall.Audit(gfx3d.V3(-half, -6, -half), gfx3d.V3(half, 0, half))
+		if len(got) > 0 {
+			t.Fatalf("arena %d has props that can never be seen: %v", i, got)
+		}
 	}
 }

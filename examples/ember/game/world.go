@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -362,6 +363,10 @@ func (w *World) buildRoom() {
 	def := w.def
 	// Low ambient: the room is dark on purpose. The lights below are the picture.
 	hall.Ambient = def.ambient
+	// Ambient that arrives from above: the floor collects all of it, the walls
+	// half. Without this every surface in the room is the same flat value and the
+	// room reads as a texture rather than a space.
+	hall.Hemisphere = 0.45
 	hall.Light = gfx3d.V3(-0.35, -0.9, -0.5).Normalize()
 
 	hall.Add(&gfx3d.Object{
@@ -602,6 +607,17 @@ func (w *World) buildRoom() {
 		w.slotRings = append(w.slotRings, w.addFloorQuad(
 			fmt.Sprintf("fx.ring.%d", i), w.texRing, 4.0,
 			gfx3d.Material{Texture: w.texRing, Unlit: true, Blend: gfx3d.BlendAdd, DoubleSided: true, Smooth: true}))
+	}
+
+	// Every slot starts hidden. A fire has not been lit yet, a shot is not in the
+	// air, and the room has no scorch: the only thing that used to say so was a
+	// position forty units under the floor, which the renderer still walked and
+	// which made "is this prop in the room?" unanswerable. place() clears the flag
+	// the first time a slot is actually used, so nothing changes on screen.
+	for _, o := range hall.Objects {
+		if strings.HasPrefix(o.Name, "fx.") || strings.HasPrefix(o.Name, "actor.") {
+			o.Hidden = true
+		}
 	}
 }
 
@@ -954,9 +970,15 @@ func (w *World) lightFrame() {
 // place moves a billboard into the world, or hides it under the floor.
 func place(o *gfx3d.Object, p core.Vec2, y float64, visible bool) {
 	if !visible {
+		// Parked *and* marked hidden: the position alone used to be the only thing
+		// keeping an unused slot out of the frame, which means the renderer still
+		// walked sixteen quads every frame and any audit of the room saw actors
+		// forty units under the floor.
 		o.Pos = gfx3d.V3(0, -40, 0)
+		o.Hidden = true
 		return
 	}
+	o.Hidden = false
 	o.Pos = gfx3d.V3(p.X, y, p.Y)
 }
 

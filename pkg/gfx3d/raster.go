@@ -75,11 +75,39 @@ type PointLight struct {
 // DefaultLightRadius is the reach of a point light with no Radius set.
 const DefaultLightRadius = 6.0
 
+// DefaultWrap is how much light a face receives from a lamp that is level with
+// it, as a fraction of what a face aimed straight at it gets.
+//
+// Pure Lambert (`max(0, n·L)`) is why a room lit by floor lamps has black walls
+// and black pillars: a vertical face is exactly perpendicular to a lamp at its
+// own height, so its dot product is zero, and it falls back to the ambient floor
+// — the one number that does not know where the lamp is. Every wall then reads
+// as the same flat slab, and the honest fix (spherical harmonics, or a real
+// deferred pass) does not fit in a 480x270 software rasteriser.
+//
+// Wrapping the term costs one add: `(n·L + wrap) / (1 + wrap)`. A face aimed at
+// the lamp still gets exactly 1, a face level with it gets wrap/(1+wrap) ≈ 0.17,
+// and a face aimed away still gets nothing.
+//
+// The value is deliberately small. 0.45 was tried first and it fills in the
+// sides so well that a lamp standing a metre from a statue flattens it: every
+// face of the fox ended up the same orange. This is a soft edge on the term, not
+// a second light, and a room's walls are better served by where its lamps are
+// than by lighting them up regardless.
+const DefaultWrap = 0.2
+
 // shader is everything the pixel stage needs, resolved once per Draw.
 type shader struct {
 	ambient float64
-	dir     Vec3
-	lights  []PointLight
+	// hemi is how much of the ambient term follows the sky: 0 is uniform, 1 puts
+	// it all on faces that point up. The floor of a room should be brighter than
+	// its ceiling, and one multiply is cheaper than a second light.
+	hemi float64
+	// wrap is DefaultWrap's softness for both the key light and every point
+	// light. Zero is plain Lambert, which is what the shading tests pin.
+	wrap   float64
+	dir    Vec3
+	lights []PointLight
 	// shadow is the light-space depth map for the key light, or nil when shadows
 	// are off. It attenuates the directional term only: a lamp in the room is
 	// cheap enough to keep unshadowed and honest about it.
@@ -103,12 +131,21 @@ type surf struct {
 // light returns the multiplier for a surface point: the ambient floor, the key
 // light, and every point light within reach.
 func (s *shader) light(n, p Vec3) (r, g, b float64) {
-	r, g, b = s.ambient, s.ambient, s.ambient
-	if d := n.Dot(s.dir); d > 0 {
+	// The ambient term arrives from above: a floor facing up collects all of it,
+	// a wall half, an underside the least. hemi = 0 is the flat version.
+	a := s.ambient
+	if s.hemi > 0 {
+		a *= 1 - s.hemi*(0.5+0.5*n.Y)
+	}
+	r, g, b = a, a, a
+	if d := n.Dot(s.dir); d > -s.wrap {
 		// Only the key light is shadowed. A point light would need its own map per
 		// lamp, and the honest version of that is a deferred pass, not six cube
 		// maps in a 480x270 scene.
-		d *= s.shadow.lit(p, n, s.dir)
+		d = (d + s.wrap) / (1 + s.wrap)
+		if d > 0 {
+			d *= s.shadow.lit(p, n, s.dir)
+		}
 		r += d
 		g += d
 		b += d
@@ -131,6 +168,10 @@ func (s *shader) light(n, p Vec3) (r, g, b float64) {
 			d = 1e-6
 		}
 		nl := (n.X*dx + n.Y*dy + n.Z*dz) / d
+		if nl <= -s.wrap {
+			continue
+		}
+		nl = (nl + s.wrap) / (1 + s.wrap)
 		if nl <= 0 {
 			continue
 		}

@@ -15,6 +15,13 @@ type Mesh struct {
 	Normals   []Vec3
 	UVs       []Vec2
 	Indices   []uint32
+
+	// TwoSided marks a sheet with no inside: a quad, a ground plane, a decal.
+	// The renderer culls back faces by winding, and a flat card laid on the floor
+	// has one side — the side pointing away from the camera — so without this it
+	// is simply not drawn, with no error anywhere. Cards are two-sided by
+	// construction (Quad and Plane set it); a solid primitive leaves it false.
+	TwoSided bool
 }
 
 // TriCount returns how many triangles the mesh holds.
@@ -67,6 +74,7 @@ func (m *Mesh) Clone() *Mesh {
 		Positions: append([]Vec3(nil), m.Positions...),
 		UVs:       append([]Vec2(nil), m.UVs...),
 		Indices:   append([]uint32(nil), m.Indices...),
+		TwoSided:  m.TwoSided,
 	}
 	if len(m.Normals) > 0 {
 		out.Normals = append([]Vec3(nil), m.Normals...)

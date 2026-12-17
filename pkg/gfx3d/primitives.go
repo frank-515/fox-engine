@@ -108,6 +108,9 @@ func Plane(w, d, tiles float64, segs int) *Mesh {
 			m.Indices = append(m.Indices, a, b, c, a, c, d)
 		}
 	}
+	// A floor is a sheet: seen from below it must still be a floor. Culling it
+	// would make the one surface every scene has the one surface that can vanish.
+	m.TwoSided = true
 	return m
 }
 
@@ -120,6 +123,7 @@ func Quad(w, h float64) *Mesh {
 	addQuad(m, [4]Vec3{
 		V3(-hx, -hy, 0), V3(hx, -hy, 0), V3(hx, hy, 0), V3(-hx, hy, 0),
 	}, [4]Vec2{V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)}, true)
+	m.TwoSided = true
 	return m
 }
 

@@ -2109,3 +2109,39 @@ make visreg        # 26 baselines match
 # 放大看：把 480x270 的帧裁一块放大 6 倍，笔画应当是纯色方块而不是灰阶渐变
 FOX_CAPTURE=/tmp/tt FOX_CAPTURE_FRAME=190 go run ./examples/ember -auto -seed 7 -map 0
 ```
+
+---
+
+## ㊼ 光照模型：地灯房间的墙为什么是黑的，以及引擎为此改了什么
+
+这一条不是「又加了个特效」，是**开发过程中卡住的四处摩擦**，判定后落在引擎里。逐条写清「症状 → 根因 → 改了哪 → 没改哪」。
+
+### 它保证什么
+
+- **垂直面拿得到点光（`DefaultWrap = 0.2`）**：光栅器原来只有纯 Lambert，`n·L` 一旦 ≤0 就是零。房间的灯放在地上（`y≈0.25`），墙和柱子的法线是水平的，`n·L` 恰好≈0 —— 于是**只有地灯的房间，墙永远是黑的**，只能一个个把材质改成 `Unlit` 绕过去（碎石就是这么救的）。现在 `shader.light` 走 `(n·L + wrap) / (1 + wrap)`：正对灯的面仍然恰好是 1，与灯齐平的面拿 `wrap/(1+wrap) ≈ 0.17`，背对灯的面仍然是 0。一个加法，没有 SH，没有 deferred —— 480×270 的软光栅放不下那些。
+  - **为什么是 0.2 而不是更大**：0.45 先试过，`diorama-lit` 里那盏贴着雕像胸口的小灯把狐狸**每一面都照亮成同一片橙**，体积感直接没了（对照旧基线有明显的明暗分层）。wrap 是「交界处软一点」，不是第二盏灯。
+  - 每张 `World` 可以改：`World.Wrap`（0 = 用默认，负数 = 关掉，>1 截到 1）。
+- **环境光有方向（`World.Hemisphere`，0..1）**：环境光原来是一个常数，地板和天花板一样亮，房间读起来是平的。现在按法线朝上/朝下倾斜：`a *= 1 - hemi*(0.5 + 0.5*n.Y)`（`+Y` 向下，所以朝下的面吃亏）。ember 用 0.45：地板比墙亮一档，墙比朝天面亮一档，不改任何材质就出现层次。
+- **平坦基本体默认双面（`Mesh.TwoSided`）**：`Quad`（铺地徽记、贴花）和 `Plane` 的法线朝一个方向，铺平之后从相机这侧看正好是背面，**被剔除而且不报错**——「加了但看不见」为这个折腾过两轮。现在 `Quad`/`Plane` 构造时就带 `TwoSided=true`，`render.go` 的剔除条件是 `Mat.DoubleSided || Mesh.TwoSided`。单面的 `Box`/`Taper` 不受影响，背面剔除仍然省一半填充。
+- **「这个道具到底在不在房间里」可以问了（`World.Audit`）**：`Object.AABB()`（billboard 用保守 footprint，mesh 走 8 个角点过 `Model()`）、`Object.MeshBounds()`、`World.Audit(lo, hi) []string` 一次列出所有「在房间盒子里、可见、有几何」却从没被画到的对象名。ember 的 `place()` 现在维护 `Hidden`（不可见就置位），`buildRoom()` 末尾把 `fx.*`/`actor.*` 整批隐藏，`TestEveryRoomDrawsEveryProp` 对三个竞技场各跑一遍 `Audit` 要求返回空——**六根柱子沉到地板下这件事，是靠这个才在测试里定住的**（原来是靠抓帧肉眼发现）。
+- **基线只领「真的动了」的那几张（`make visreg-update`）**：`make baseline` 会把 26 张全重写，没人想动的那张也一起被偷偷祝福了。`internal/visreg -table -update` 只覆盖比对失败的，并把清单打出来当评审记录（`make visreg-update` 包了 captureall）。
+
+### 它不保证什么
+
+- **不是 PBR，不是 GI**：没有金属度/粗糙度，没有遮蔽，wrap 不是真的次表面散射。
+- **没有分层缓冲**：世界、HUD、文字还在同一张 480×270 上。所以 `SubPixel` 平移整帧时 HUD 会跟着抖一个设备像素；`Post.Bloom` 也没法只作用在世界层。**这条判定为值得改、但没在本轮改**：它要的是「presenter 支持两层 + UI 按设备分辨率绘制」，牵动 `engine.Screen` 的呈现路径和所有 26 张基线，风险远大于今天这四处。
+- **`Taper` 的锚点没动**：底面在 `y=0`、顶面在 `y=-h`，而 `Box` 是居中——不一致是真的，ember 的柱子为此带了个 `Scale(1,-1,1)`。**判定为值得改，但不该在这一轮改**：改锚点等于改所有现存几何的语义，要连带重调 ember 的柱子高度再重拍基线，属于单独一件事。
+- **点光仍有半径硬截断**：`DefaultLightRadius = 6`，超出就是 0，没有平滑衰减到零的带宽，所以远处地面会出现一圈可辨认的边界。
+
+### 怎么验（不要声音）
+
+```bash
+export CGO_ENABLED=0 FOX_NO_AUDIO=1
+
+go test ./pkg/gfx3d -run 'Wrap|Hemisphere|TwoSided|Audit'   # 4 条光照/剔除/审计单测
+go test ./examples/ember -run EveryRoomDrawsEveryProp        # 三个房间没有一个隐形道具
+make visreg                                                  # 26 baselines match
+
+# 肉眼对照：diorama-lit 的雕像应当还有暗面，ember 的墙应当读得出光
+go run ./internal/captureall -only diorama-lit,ember -out /tmp/light
+```

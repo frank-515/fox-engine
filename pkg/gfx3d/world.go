@@ -1,6 +1,9 @@
 package gfx3d
 
-import "image/color"
+import (
+	"image/color"
+	"math"
+)
 
 // DefaultAmbient is the floor of the shading ramp: the darkest a face facing
 // away from the light can get. Pure black would flatten a cube's silhouette
@@ -115,6 +118,94 @@ type Object struct {
 // Model returns the object's model matrix.
 func (o *Object) Model() Mat4 { return TRS(o.Pos, o.Rot, o.Scale) }
 
+// AABB returns the world-space axis-aligned box around the object.
+//
+// It is the cheap way to ask a question a picture cannot answer: "is this prop
+// anywhere near the room?" A prop that has been placed under the floor, scaled by
+// a negative Y, or rotated into the wall draws nothing at all, cites no error,
+// and looks exactly like a prop whose name was never spelled right.
+func (o *Object) AABB() (min, max Vec3) {
+	var pts [8]Vec3
+	if o.Billboard {
+		// A billboard turns to face the camera, so no single orientation is the
+		// truth: take the footprint that contains every one of them.
+		hx, hy := o.Scale.X*0.5, o.Scale.Y*0.5
+		if hx == 0 {
+			hx = 0.5
+		}
+		if hy == 0 {
+			hy = 0.5
+		}
+		r := math.Max(hx, hy)
+		pts = [8]Vec3{
+			V3(o.Pos.X-r, o.Pos.Y-hy, o.Pos.Z-r), V3(o.Pos.X+r, o.Pos.Y-hy, o.Pos.Z-r),
+			V3(o.Pos.X+r, o.Pos.Y-hy, o.Pos.Z+r), V3(o.Pos.X-r, o.Pos.Y-hy, o.Pos.Z+r),
+			V3(o.Pos.X-r, o.Pos.Y+hy, o.Pos.Z-r), V3(o.Pos.X+r, o.Pos.Y+hy, o.Pos.Z-r),
+			V3(o.Pos.X+r, o.Pos.Y+hy, o.Pos.Z+r), V3(o.Pos.X-r, o.Pos.Y+hy, o.Pos.Z+r),
+		}
+		min, max = pts[0], pts[0]
+		for _, p := range pts[1:] {
+			min, max = minMin(min, p), maxMax(max, p)
+		}
+		return min, max
+	}
+	lo, hi := o.MeshBounds()
+	mtx := o.Model()
+	i := 0
+	for _, x := range [2]float64{lo.X, hi.X} {
+		for _, y := range [2]float64{lo.Y, hi.Y} {
+			for _, z := range [2]float64{lo.Z, hi.Z} {
+				v := mtx.MulPoint(V3(x, y, z))
+				pts[i] = V3(v.X, v.Y, v.Z)
+				i++
+			}
+		}
+	}
+	min, max = pts[0], pts[0]
+	for _, p := range pts[1:] {
+		min, max = minMin(min, p), maxMax(max, p)
+	}
+	return min, max
+}
+
+// MeshBounds returns the mesh's own box, or an empty one at the origin when the
+// object has no mesh (a billboard supplies its own size).
+func (o *Object) MeshBounds() (min, max Vec3) {
+	if o.Mesh == nil {
+		return Vec3{}, Vec3{}
+	}
+	return o.Mesh.Bounds()
+}
+
+func minMin(a, b Vec3) Vec3 {
+	return V3(math.Min(a.X, b.X), math.Min(a.Y, b.Y), math.Min(a.Z, b.Z))
+}
+
+func maxMax(a, b Vec3) Vec3 {
+	return V3(math.Max(a.X, b.X), math.Max(a.Y, b.Y), math.Max(a.Z, b.Z))
+}
+
+// Audit reports the objects that cannot appear inside the given box.
+//
+// It exists because the two worst bugs in this engine's own art pass were both
+// invisible geometry: pillars flipped below the floor by a scale sign, and floor
+// decals culled by their own winding. Neither logged anything, and both cost a
+// capture-and-stare cycle per attempt. A scene built by code can be asked this
+// question in a test and answer in one line.
+func (w *World) Audit(lo, hi Vec3) []string {
+	var out []string
+	for _, o := range w.Objects {
+		if o == nil || o.Hidden || o.Mesh == nil && !o.Billboard {
+			continue
+		}
+		mn, mx := o.AABB()
+		if mx.X < lo.X || mn.X > hi.X || mx.Y < lo.Y || mn.Y > hi.Y || mx.Z < lo.Z || mn.Z > hi.Z {
+			out = append(out, o.Name)
+		}
+	}
+	return out
+}
+
 // World is a flat list of objects plus the lighting.
 //
 // Draw keeps its scratch buffers here: a frame allocates nothing once the
@@ -127,6 +218,15 @@ type World struct {
 	Light Vec3
 	// Ambient is the floor of the shading ramp, 0..1. Zero means DefaultAmbient.
 	Ambient float64
+	// Hemisphere, 0..1, tilts the ambient term towards the sky: 0 is a flat floor
+	// of light, 1 gives a surface that points up all of it and one that points
+	// down none. It is what separates a lit floor from the wall behind it without
+	// adding a light.
+	Hemisphere float64
+	// Wrap is how much light a face that is level with a lamp receives, 0..1.
+	// Zero means DefaultWrap; a negative value is plain Lambert, which is what a
+	// test that pins a shading number wants.
+	Wrap float64
 	// Lights are point lights with a reach. They are added, not replaced: the key
 	// light above always exists, and a lamp is what a room adds to it.
 	Lights []PointLight
@@ -156,6 +256,30 @@ func (w *World) lightDir() Vec3 {
 		l = V3(0.45, -1, 0.4)
 	}
 	return l.Normalize()
+}
+
+// wrap resolves the Lambert wrap: negative is off, zero is the default.
+func (w *World) wrap() float64 {
+	switch {
+	case w.Wrap < 0:
+		return 0
+	case w.Wrap == 0:
+		return DefaultWrap
+	case w.Wrap > 1:
+		return 1
+	}
+	return w.Wrap
+}
+
+// hemisphere resolves the ambient gradient, clamped to 0..1.
+func (w *World) hemisphere() float64 {
+	if w.Hemisphere < 0 {
+		return 0
+	}
+	if w.Hemisphere > 1 {
+		return 1
+	}
+	return w.Hemisphere
 }
 
 // ambient resolves the ambient term.

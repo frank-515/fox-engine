@@ -54,7 +54,13 @@ func (w *World) Draw(dst *ebiten.Image, r image.Rectangle, cam Camera) Stats {
 	eye := cam.Pos
 	right, up, fwd := cam.Basis()
 	near := cam.near()
-	sh := &shader{ambient: w.ambient(), dir: w.lightDir(), lights: w.Lights}
+	sh := &shader{
+		ambient: w.ambient(),
+		hemi:    w.hemisphere(),
+		wrap:    w.wrap(),
+		dir:     w.lightDir(),
+		lights:  w.Lights,
+	}
 	if sm := w.buildShadow(); sm != nil {
 		sh.shadow = sm
 	}
@@ -280,7 +286,7 @@ func (e *drawEnv) draw(o *Object, st *Stats) {
 		// Culling is decided by the winding, not by the authored normal: a
 		// mesh whose normals all point inwards is still a closed surface.
 		if face.Dot(toEye) >= 0 {
-			if !o.Mat.DoubleSided {
+			if !o.Mat.DoubleSided && !o.Mesh.TwoSided {
 				st.Culled++
 				continue
 			}
