@@ -45,6 +45,9 @@
 | `pkg/inspect` | Beta | 活对象 `get/set/call/undo` | 路径语法可能变 |
 | `pkg/headless` | Stable | 行协议、`Reply`、客户端 | 工具都靠它 |
 | `pkg/playtest` | Beta | 自动试玩与报告 | 报告字段可能加 |
+| `pkg/demohost` | Beta | 游戏宿主胶水：`Host`/`UIHost`（实现 `headless.World`）、抓帧、暂停/设置/存档页 | 钩子会随新游戏需要加；已实现的方法签名不动 |
+| `pkg/demohost/schematest` | Beta | 场景快照 schema 的共用断言 | 跟着 schema 形状走 |
+| `pkg/steam` | Beta | Steamworks 薄封装：成就目录、`-tags steam` 的 purego 动态加载、noop 离线后端 | 新的 Steam 回调按需加；没加载库时永远走 noop |
 | `pkg/edit` | Beta | 内容文档的按路径编辑（8 个动词） | 动词集可能加 |
 | `pkg/script` | Stable | 关卡脚本（条件 + 动作） | 动作名进内容 |
 | `pkg/trigger` | Stable | 矩形触发区 | 语义简单且已定 |

@@ -1,11 +1,11 @@
 # 🦊 Fox Engine
 
-**一个给 Go 用的小型、模块化 2D/3D 引擎 —— 这是它的干净模板（`main` 分支）。**
+**一个给 Go 用的小型、模块化 2D/3D 引擎 —— `main` 分支既是能被外部 `go get` 的库，也是开新游戏的模板。**
 
 [![Go 1.25+](https://img.shields.io/badge/go-1.25%2B-00ADD8?logo=go)](https://go.dev)
 [![No CGO](https://img.shields.io/badge/cgo-none-success)]()
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-857-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-859-brightgreen)]()
 [![Baselines](https://img.shields.io/badge/visual%20baselines-1-blue)]()
 
 ![hello: the starter demo — one square on a dark canvas](docs/img/baselines/hello.png)
@@ -15,10 +15,17 @@
 
 | 分支 | 是什么 |
 | --- | --- |
-| `main` | 引擎模板：`pkg/` `cmd/` 引擎工具、`examples/hello`、引擎文档、`make check` 门禁 |
+| `main` | 引擎库 + 模板：`pkg/`（含 `pkg/demohost`、`pkg/steam`）、`cmd/`、`examples/hello`、引擎文档、`make check` 门禁 |
 | `ember` | 《余烬擂台》Ember Ring（3D 斜俯视肉鸽）——分支 = 模板 + 这个游戏 |
 | `splinter` | 《碎光》Splinter（第一人称打碎玻璃的 Smash Hit 式跑酷）——分支 = 模板 + 这个游戏 |
 | `smash` | 拆分前的旧合并分支（历史存档，不再开发） |
+
+## 两种集成方式
+
+- **当库 import**：独立 Go module 里 `require github.com/frank-515/fox-engine` + `replace => ../fox-engine`，
+  然后 `import "github.com/frank-515/fox-engine/pkg/engine"` 等。步骤、最小示例、每个 `pkg` 干什么用见
+  **[docs/INTEGRATION.md](docs/INTEGRATION.md)**。
+- **模板仓库起步**：`git switch -c mygame main` → `go run ./cmd/fox-new -name mygame`，同一个仓库里开发，`make check` 一条命令全过。
 
 ## 快速开始
 
@@ -80,7 +87,8 @@ make check                                 # 文档里的数字过不了 docchec
 
 | 文件 | 内容 |
 | --- | --- |
-| [docs/WORKFLOW.md](docs/WORKFLOW.md) | **分支模型**：模板怎么升级、游戏分支怎么合、为什么不用多仓库 |
+| [docs/INTEGRATION.md](docs/INTEGRATION.md) | **集成指南**：外部项目怎么 import、模板怎么起步、`pkg/demohost` / `pkg/steam` 怎么用 |
+| [docs/WORKFLOW.md](docs/WORKFLOW.md) | **分支模型**：模板怎么升级、游戏分支怎么合、版本与 tag 约定 |
 | [docs/STATUS.md](docs/STATUS.md) | 引擎现在有什么、缺什么、下一步候选 |
 | [docs/STABILITY.md](docs/STABILITY.md) | 每个 `pkg/*` 的稳定级别（Stable/Beta/Experimental） |
 | [docs/HEADLESS.md](docs/HEADLESS.md) | 无头模式：为什么是隐形窗口、27 条命令、验收项 |

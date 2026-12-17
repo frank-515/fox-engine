@@ -11,7 +11,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/frank-515/fox-engine/internal/demohost"
+	"github.com/frank-515/fox-engine/pkg/demohost"
 )
 
 // Check fails when the keys a snapshot document produces are not exactly want,

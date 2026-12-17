@@ -188,7 +188,7 @@ Shift 组合都在宿主那一侧解好了，无头侧只负责"这些字符出�
 
 **`frame` 的路径规则。** 以 `.png` 结尾（大小写不敏感）就是那个文件；其他一切（空、以 `/` 结尾、已存在的目录、一个裸名字）都当成抓帧目录，写 `frame.png` + `scene.json`。和 `FOX_CAPTURE=dir` 的产物一致，所以两边的帧可以直接比字节。
 
-**`scene.json` 只有一个形状。** 抓帧目录里的 `scene.json` 是五个示例共用的一份文档（`internal/demohost`
+**`scene.json` 只有一个形状。** 抓帧目录里的 `scene.json` 是五个示例共用的一份文档（`pkg/demohost`
 的 `Document`）：
 
 ```json

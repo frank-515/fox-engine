@@ -25,7 +25,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 
-	"github.com/frank-515/fox-engine/internal/demohost"
+	"github.com/frank-515/fox-engine/pkg/demohost"
 	"github.com/frank-515/fox-engine/pkg/lockstep"
 	"github.com/frank-515/fox-engine/pkg/netgame"
 )

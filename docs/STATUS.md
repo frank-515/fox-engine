@@ -59,8 +59,8 @@
 
 ## 二、代码地图
 
-**68 个包**（44 个 `pkg` + 18 个 `internal` + 4 个 `cmd` + 2 个示例包），约 63.3k 行 Go（含测试），
-**857 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability）全绿。
+**69 个包**（47 个 `pkg` + 16 个 `internal` + 4 个 `cmd` + 2 个示例包），约 63.7k 行 Go（含测试），
+**859 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability）全绿。
 
 | 包 | 干什么 |
 | --- | --- |
@@ -76,7 +76,8 @@
 | `script` / `trigger` / `dialogue` / `vm` | 关卡脚本、触发器、对话图、字节码 VM |
 | `replay` / `playtest` / `lockstep` / `netgame` | 回放、机器人报告、命令型 lockstep、联网大厅 |
 | `headless` / `edit` / `inspect` / `crash` / `debug` / `debugdraw` | 无头协议、内容编辑、活对象检查、崩溃包、调试浮层 |
-| `internal/demohost` | 示例胶水：`Host`/`UIHost`、抓帧、暂停与设置页 |
+| `demohost` | 游戏宿主胶水（外部游戏可 import）：`Host`/`UIHost`、抓帧、暂停/设置/存档页 |
+| `steam` | Steamworks 薄封装（外部游戏可 import）：成就目录、`-tags steam` purego 动态加载、noop 兜底 |
 | `internal/demos` | 示例注册表：`All/Names/Has/Build/Dir/Default`、基线 `Shot` 表 |
 | `internal/archtest` / `visreg` / `doccheck` / `democheck` / `i18ncheck` / `stabilitycheck` | 门禁与回归工具 |
 | `internal/captureall` / `soak` / `headlesscheck` | 批量抓帧、内存浸泡、无头协议验收（能力感知，demo 没有的项打印 skip） |
