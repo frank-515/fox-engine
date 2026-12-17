@@ -66,6 +66,7 @@ var registry = []Demo{
 				Arena:         o.Arena,
 				Form:          o.Form,
 				Seed:          o.Seed,
+				Style:         demohost.Style(),
 			})
 			if err != nil {
 				return nil, err

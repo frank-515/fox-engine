@@ -3,6 +3,8 @@ package gfx3d
 import (
 	"math"
 	"testing"
+
+	"github.com/hajimehoshi/ebiten/v2"
 )
 
 // near returns the projection of p to normalised device coordinates.
@@ -273,6 +275,28 @@ func TestSolidsShareOneAnchor(t *testing.T) {
 		}
 		if min.Y >= max.Y {
 			t.Fatalf("degenerate bounds %v..%v", min.Y, max.Y)
+		}
+	}
+}
+
+// Supersampling is opt-in: a world that never asks for it renders at exactly the
+// rectangle it was given, which is the pixel-art path every baseline was shot
+// with. Asking for it is clamped, because a typo of 20 must not allocate twenty
+// times the frame buffer.
+func TestSampleIsOffByDefaultAndClamped(t *testing.T) {
+	w := New()
+	if got := w.SampleFactor(); got != 1 {
+		t.Fatalf("fresh world samples %dx, want 1", got)
+	}
+	if w.Filter != ebiten.FilterNearest {
+		t.Fatalf("fresh world filter = %v, want nearest", w.Filter)
+	}
+	for _, c := range []struct{ sample, want int }{
+		{-1, 1}, {0, 1}, {1, 1}, {2, 2}, {4, 4}, {20, MaxSample},
+	} {
+		w.Sample = c.sample
+		if got := w.SampleFactor(); got != c.want {
+			t.Errorf("Sample %d resolves to %d, want %d", c.sample, got, c.want)
 		}
 	}
 }

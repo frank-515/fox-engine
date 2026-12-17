@@ -6,13 +6,17 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
-// Screen owns the fixed-size logical canvas and blits it to the real window
-// with an integer scale factor, centred, leaving black bars when the window
-// aspect does not match.
+// Screen owns the fixed-size logical canvas and blits it to the real window,
+// centred, leaving bars when the window aspect does not match.
 //
-// Integer scaling is what keeps 480x270 pixel art from turning into mush: a
-// 3x scale maps exactly one logical pixel to a 3x3 block of real pixels, with
-// no half-pixel sampling anywhere.
+// The scale is a choice, not a law (see Style). StylePixel — the zero value and
+// therefore the behaviour every earlier program had — scales by whole numbers,
+// because that is what keeps 480x270 pixel art from turning into mush: a 3x
+// scale maps exactly one logical pixel to a 3x3 block of real pixels, with no
+// half-pixel sampling anywhere. StyleSmooth scales by whatever fits and samples
+// linearly, which is what a painted or vector or shaded-3D canvas needs: it is
+// already drawn at the resolution it wants, and the window rarely divides it
+// evenly.
 //
 // There are two layers, and the split exists for one reason: they want different
 // rounding. The world is drawn at whole canvas pixels and then slid by a
@@ -43,8 +47,18 @@ type Screen struct {
 	// and what Buffer returns. Present does not use it — it draws the two layers
 	// apart so the world can still slide by a fraction.
 	flat *ebiten.Image
-	// Scale is the integer factor used by the last Present call.
+	// Style picks integer-and-nearest or fractional-and-linear. Zero is
+	// StylePixel, so the picture does not change unless a program asks.
+	Style Style
+	// Filter overrides the sampling of the final present. FilterAuto (the zero
+	// value) follows Style; the explicit values let a game mix the two.
+	Filter TextureFilter
+	// Scale is the whole-number factor used by the last Present call. Under
+	// StyleSmooth it is ScaleF rounded, kept for callers that count pixels.
 	Scale int
+	// ScaleF is the exact factor of the last Present: fractional under
+	// StyleSmooth, identical to Scale under StylePixel.
+	ScaleF float64
 	// OffsetX, OffsetY is where the canvas landed inside the window.
 	OffsetX, OffsetY int
 	// OffX, OffY translate the canvas by a fraction of a logical pixel when it
@@ -56,6 +70,14 @@ type Screen struct {
 	OffX, OffY float64
 	// Background clears the canvas each frame.
 	Background color.Color
+
+	// presented records that Present has run, so LayerOffset can tell "the
+	// origin is 0,0" from "nobody has laid the picture out yet".
+	presented bool
+	// originX, originY is where the canvas landed inside the window, in device
+	// pixels and without rounding: under StyleSmooth the centring itself falls
+	// between pixels.
+	originX, originY float64
 }
 
 // NewScreen describes a logical canvas of w x h pixels. No GPU resource is
@@ -140,7 +162,8 @@ func (s *Screen) Compose() *ebiten.Image {
 
 // FitCanvas computes the largest integer scale that fits a canvas inside an
 // outside area, plus the centring offset. It is pure, so it is unit tested
-// without a graphics context.
+// without a graphics context. This is StylePixel's arithmetic; StyleSmooth uses
+// FitCanvasFloat, and both are pure for the same reason.
 func FitCanvas(canvasW, canvasH, outsideW, outsideH int) (scale, offsetX, offsetY int) {
 	if canvasW <= 0 || canvasH <= 0 {
 		return 1, 0, 0
@@ -157,6 +180,33 @@ func FitCanvas(canvasW, canvasH, outsideW, outsideH int) (scale, offsetX, offset
 	return scale, offsetX, offsetY
 }
 
+// FitCanvasFloat computes the largest fractional scale that fits a canvas inside
+// an outside area, plus the centring offset. It is what StyleSmooth presents
+// with: a 1280x720 canvas in a 1600x1000 window is 1.25x, which no integer
+// scheme can express without either bars or cropping.
+//
+// The scale is capped at 1 on the low side for the same reason FitCanvas floors
+// at 1: a window smaller than the canvas should crop a little, not turn the
+// picture into an illegible speck. It is not floored to whole numbers anywhere.
+func FitCanvasFloat(canvasW, canvasH, outsideW, outsideH int) (scale, offsetX, offsetY float64) {
+	if canvasW <= 0 || canvasH <= 0 {
+		return 1, 0, 0
+	}
+	if outsideW <= 0 || outsideH <= 0 {
+		return 1, 0, 0
+	}
+	scale = float64(outsideW) / float64(canvasW)
+	if sy := float64(outsideH) / float64(canvasH); sy < scale {
+		scale = sy
+	}
+	if scale < 1 {
+		scale = 1
+	}
+	offsetX = (float64(outsideW) - float64(canvasW)*scale) / 2
+	offsetY = (float64(outsideH) - float64(canvasH)*scale) / 2
+	return scale, offsetX, offsetY
+}
+
 // ScaleFor returns the largest integer scale that fits the canvas inside an
 // outside area. It never returns less than 1.
 func (s *Screen) ScaleFor(outsideW, outsideH int) int {
@@ -164,20 +214,50 @@ func (s *Screen) ScaleFor(outsideW, outsideH int) int {
 	return scale
 }
 
-// Present blits the logical canvas into dst, centred, with an integer scale.
+// SampleFilter is the sampling the final present uses, resolved: an explicit
+// Filter wins, otherwise Style decides. A game that draws its own full-screen
+// layer can call this so its own sampling agrees with the presenter's.
+func (s *Screen) SampleFilter() ebiten.Filter {
+	switch s.Filter {
+	case FilterNearest:
+		return ebiten.FilterNearest
+	case FilterLinear:
+		return ebiten.FilterLinear
+	}
+	if s.Style == StyleSmooth {
+		return ebiten.FilterLinear
+	}
+	return ebiten.FilterNearest
+}
+
+// Present blits the logical canvas into dst, centred.
 //
-// The world layer takes the fractional offset; the interface layer takes the
-// integer one only. That single difference is why a moving camera no longer
-// makes the HUD shiver: the letters land on the same device pixels every frame
-// while the room slides underneath them.
+// StylePixel scales by whole numbers: the world layer takes the fractional
+// offset, the interface layer takes the integer one only, and nearest sampling
+// lands that fraction on a whole device pixel — which is why a moving camera
+// glides without the HUD shivering.
+//
+// StyleSmooth scales by whatever fits and samples linearly. The layers still
+// keep their roles (the world may slide by a fraction, the interface does not),
+// but nothing is rounded on the way out: there is no whole device pixel for a
+// fraction to land on.
 func (s *Screen) Present(dst *ebiten.Image) {
 	s.ensure()
 
 	dw := dst.Bounds().Dx()
 	dh := dst.Bounds().Dy()
-	s.Scale, s.OffsetX, s.OffsetY = FitCanvas(s.W, s.H, dw, dh)
+	if s.Style == StyleSmooth {
+		s.ScaleF, s.originX, s.originY = FitCanvasFloat(s.W, s.H, dw, dh)
+		s.Scale = int(s.ScaleF + 0.5)
+		s.OffsetX, s.OffsetY = int(s.originX+0.5), int(s.originY+0.5)
+	} else {
+		s.Scale, s.OffsetX, s.OffsetY = FitCanvas(s.W, s.H, dw, dh)
+		s.ScaleF = float64(s.Scale)
+		s.originX, s.originY = float64(s.OffsetX), float64(s.OffsetY)
+	}
+	s.presented = true
 
-	if s.Buf == nil || s.Scale <= 0 {
+	if s.Buf == nil || s.ScaleF <= 0 {
 		return
 	}
 	// The canvas does not cover the window, and when the world slides by a
@@ -187,9 +267,9 @@ func (s *Screen) Present(dst *ebiten.Image) {
 	if s.Background != nil {
 		dst.Fill(s.Background)
 	}
-	world := &ebiten.DrawImageOptions{}
-	world.Filter = ebiten.FilterNearest
-	world.GeoM.Scale(float64(s.Scale), float64(s.Scale))
+	filter := s.SampleFilter()
+	world := &ebiten.DrawImageOptions{Filter: filter}
+	world.GeoM.Scale(s.ScaleF, s.ScaleF)
 	tx, ty := s.LayerOffset(true)
 	world.GeoM.Translate(tx, ty)
 	dst.DrawImage(s.Buf, world)
@@ -197,29 +277,40 @@ func (s *Screen) Present(dst *ebiten.Image) {
 	if s.UI == nil {
 		return
 	}
-	ui := &ebiten.DrawImageOptions{}
-	ui.Filter = ebiten.FilterNearest
-	ui.GeoM.Scale(float64(s.Scale), float64(s.Scale))
+	ui := &ebiten.DrawImageOptions{Filter: filter}
+	ui.GeoM.Scale(s.ScaleF, s.ScaleF)
 	tx, ty = s.LayerOffset(false)
 	ui.GeoM.Translate(tx, ty)
 	dst.DrawImage(s.UI, ui)
 }
 
-// LayerOffset is where one layer lands inside the window, in device pixels,
-// before the integer scale is applied — the presenter's whole policy in one
-// function, so it can be asserted without a window.
+// LayerOffset is where one layer lands inside the window, in device pixels — the
+// presenter's whole policy in one function, so it can be asserted without a
+// window.
 //
-// fractional=false is the interface layer: the integer centring offset and
-// nothing else, so its pixels land on the same device pixels every frame.
+// fractional=false is the interface layer: the centring offset and nothing else,
+// so its pixels land on the same device pixels every frame.
 //
 // fractional=true is the world layer: the centring offset plus the camera's
-// sub-pixel remainder, scaled by Scale because the remainder is a distance on
-// the canvas and the canvas is Scale times bigger on screen. Nearest filtering
-// then rounds that to a whole device pixel, so the frame slides by at most one
-// device pixel at a time and never blurs.
+// sub-pixel remainder, scaled by the present scale because the remainder is a
+// distance on the canvas and the canvas is that many times bigger on screen.
+// Under StylePixel, nearest sampling then rounds that to a whole device pixel, so
+// the frame slides by at most one device pixel at a time and never blurs.
 func (s *Screen) LayerOffset(fractional bool) (x, y float64) {
-	scale := float64(s.Scale)
-	x, y = float64(s.OffsetX), float64(s.OffsetY)
+	scale := s.ScaleF
+	if scale <= 0 {
+		scale = float64(s.Scale)
+	}
+	if s.presented {
+		x, y = s.originX, s.originY
+	} else {
+		// Before the first Present there is no layout yet; the fields a caller
+		// may have set by hand are the best answer available.
+		x, y = float64(s.OffsetX), float64(s.OffsetY)
+		if scale <= 0 {
+			scale = 1
+		}
+	}
 	if fractional {
 		x += s.OffX * scale
 		y += s.OffY * scale
@@ -228,10 +319,32 @@ func (s *Screen) LayerOffset(fractional bool) (x, y float64) {
 }
 
 // ToLogical converts a window-space point into logical canvas coordinates.
-// Points outside the canvas are returned as-is, so callers can test bounds.
+// Points outside the canvas are returned as-is, so callers can test bounds. The
+// scale is fractional under StyleSmooth, so the result is floored rather than
+// truncated: a click one pixel left of the canvas must not read as column 0.
 func (s *Screen) ToLogical(windowX, windowY int) (int, int) {
-	if s.Scale <= 0 {
+	scale := s.ScaleF
+	if scale <= 0 {
+		scale = float64(s.Scale)
+	}
+	if scale <= 0 {
 		return windowX, windowY
 	}
-	return (windowX - s.OffsetX) / s.Scale, (windowY - s.OffsetY) / s.Scale
+	ox, oy := s.OffsetX, s.OffsetY
+	if s.presented {
+		ox, oy = int(s.originX), int(s.originY)
+	}
+	return floorDiv(windowX-ox, scale), floorDiv(windowY-oy, scale)
+}
+
+// floorDiv divides and rounds towards negative infinity, which is what a pixel
+// coordinate means: window pixel 3 of a 2.5x present is canvas pixel 1, not 1.2
+// truncated for one sign and floored for the other.
+func floorDiv(v int, scale float64) int {
+	f := float64(v) / scale
+	i := int(f)
+	if f < float64(i) {
+		i--
+	}
+	return i
 }

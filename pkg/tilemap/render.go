@@ -34,6 +34,12 @@ type Renderer struct {
 	// done without a second copy of the art.
 	tint ebiten.ColorScale
 
+	// Filter is how a tile is sampled. Nearest by default: tiles are pixel art
+	// by definition, and a fractional zoom with linear sampling bleeds one
+	// tile's edge colour into its neighbour, which shows up as a seam grid.
+	// A non-pixel map sets this to FilterLinear and accepts the bleed.
+	Filter ebiten.Filter
+
 	// Drawn is the number of tiles submitted to Ebiten on the last Draw call;
 	// Culled is how many the view rectangle skipped.
 	Drawn  int
@@ -43,7 +49,7 @@ type Renderer struct {
 // NewRenderer binds a map. Missing tilesets draw as nothing until SetImage is
 // called, so a renderer can exist before its assets finish loading.
 func NewRenderer(m *Map) *Renderer {
-	return &Renderer{m: m, imgs: make([]*ebiten.Image, len(m.Sets))}
+	return &Renderer{m: m, imgs: make([]*ebiten.Image, len(m.Sets)), Filter: ebiten.FilterNearest}
 }
 
 // SetImage supplies the image for one tileset, by index into Map.Sets. The size
@@ -186,7 +192,7 @@ func (r *Renderer) drawTile(
 	}
 	op.GeoM.Scale(zoom, zoom)
 	op.GeoM.Translate((world.X-v.X)*zoom, (world.Y-v.Y)*zoom)
-	op.Filter = ebiten.FilterNearest
+	op.Filter = r.Filter
 
 	if opacity < 1 {
 		var c ebiten.ColorScale

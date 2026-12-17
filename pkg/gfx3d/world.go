@@ -3,6 +3,8 @@ package gfx3d
 import (
 	"image/color"
 	"math"
+
+	"github.com/hajimehoshi/ebiten/v2"
 )
 
 // DefaultAmbient is the floor of the shading ramp: the darkest a face facing
@@ -232,7 +234,23 @@ type World struct {
 	Lights []PointLight
 	// Post is the full-frame pass applied after the world is drawn: vignette,
 	// bloom, contrast, saturation, dither. Zero value means no pass at all.
+	// It runs in frame-buffer pixels, so at Sample above 1 an effect measured in
+	// pixels (a bloom radius, a dither cell) is that many times finer on screen.
 	Post Post
+	// Filter is the sampling used when the frame buffer lands in dst. Nearest by
+	// default: a 480x270 room drawn at 480x270 is exact, and a nearest sample of
+	// an exact blit is the cheapest thing there is. Set it to FilterLinear for
+	// smooth art, and pair it with Sample 2 so the linear pass is averaging real
+	// sub-pixels instead of inventing them.
+	Filter ebiten.Filter
+	// Sample supersamples: 2 renders at twice the rectangle's width and height and
+	// downsamples once, which anti-aliases every edge — geometry, texture and
+	// light term alike — for four times the fill cost. Zero and 1 both mean off.
+	//
+	// This is the answer to "the engine can only do pixels": a supersampled frame
+	// has no stair-steps, at the price of a quarter of the frame budget. The
+	// pixel style is unaffected because the default is off.
+	Sample int
 
 	// shadows is the key light's shadow map switch, set through ShadowsOn.
 	shadows bool
@@ -244,9 +262,38 @@ type World struct {
 	blendBuf []*Object
 }
 
-// New returns a world with the default light.
+// New returns a world with the default light and pixel-art sampling.
 func New() *World {
-	return &World{Light: V3(0.45, -1, 0.4)}
+	return &World{Light: V3(0.45, -1, 0.4), Filter: ebiten.FilterNearest}
+}
+
+// MaxSample is the largest supersampling factor Sample accepts. Four is where
+// the fill cost stops being worth the edge quality, and where a 480x270 room
+// still fits in an ordinary frame buffer.
+const MaxSample = 4
+
+// sampleScale resolves Sample to the factor actually used, clamped to 1..MaxSample.
+func (w *World) sampleScale() int {
+	ss := w.Sample
+	if ss < 1 {
+		ss = 1
+	}
+	if ss > MaxSample {
+		ss = MaxSample
+	}
+	return ss
+}
+
+// SampleFactor reports the supersampling the next Draw will use, after clamping:
+// 1 means off. Tools print it; a benchmark asserts it.
+func (w *World) SampleFactor() int { return w.sampleScale() }
+
+// filter resolves the blit sampling; zero means nearest, the pixel-art default.
+func (w *World) filter() ebiten.Filter {
+	if w.Filter == ebiten.FilterLinear {
+		return ebiten.FilterLinear
+	}
+	return ebiten.FilterNearest
 }
 
 // lightDir resolves the light direction.

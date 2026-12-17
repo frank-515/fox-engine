@@ -69,12 +69,15 @@ type Engine struct {
 var errClosed = errors.New("engine: closed")
 
 // New creates an engine with the given configuration. Zero fields fall back to
-// defaults (480x270 logical, 3x window, 60 TPS, 1/60 fixed step).
+// defaults (480x270 logical, 3x window, 60 TPS, 1/60 fixed step, StylePixel), so
+// an existing program keeps the picture it had; a game that is not pixel art
+// sets Style: engine.StyleSmooth.
 func New(cfg Config) *Engine {
 	cfg = cfg.withDefaults()
 	clock := core.NewClock(cfg.FixedStep)
 	bus := core.NewBus()
 	screen := NewScreen(cfg.Width, cfg.Height)
+	screen.Style = cfg.Style
 	stats := &FrameStats{}
 
 	e := &Engine{

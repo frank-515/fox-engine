@@ -10,8 +10,14 @@ import "github.com/frank-515/fox-engine/pkg/core"
 type Config struct {
 	// Title is the window title.
 	Title string
-	// Width and Height are the logical (pixel-art) resolution, e.g. 480x270.
+	// Width and Height are the logical resolution: the canvas every module
+	// draws into, e.g. 480x270 for pixel art or 1280x720 for anything else.
 	Width, Height int
+	// Style decides how that canvas reaches the window: StylePixel (the zero
+	// value) for integer scaling with nearest sampling, StyleSmooth for a
+	// fractional scale with linear sampling. The engine is not a pixel-art
+	// engine with a smoothing mode; it is either, and the choice is one field.
+	Style Style
 	// WindowScale is the initial window size multiplier. Default 3.
 	WindowScale int
 	// TPS is the Ebiten update rate. Default 60.

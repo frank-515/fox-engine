@@ -44,6 +44,12 @@ type Renderer struct {
 	// instead of smoothing it.
 	Snap bool
 
+	// Filter is how a sprite is sampled when it is blitted. Nearest by default —
+	// the pixel-art contract — and the single knob a non-pixel game turns to
+	// linear, together with Snap = false, so a rotating or fractional-scale
+	// sprite has no stair-stepped edges.
+	Filter ebiten.Filter
+
 	// TrackLastFrame keeps a plain-data copy of the last frame so tools can
 	// inspect what was drawn and what was culled. Off by default: it costs an
 	// allocation per frame and no game needs it at runtime.
@@ -72,7 +78,9 @@ type Renderer struct {
 
 // New creates a renderer that draws through cam. cam may be nil, in which case
 // world space and canvas space are the same (useful for menu screens).
-func New(cam core.Transform) *Renderer { return &Renderer{cam: cam, Snap: true} }
+func New(cam core.Transform) *Renderer {
+	return &Renderer{cam: cam, Snap: true, Filter: ebiten.FilterNearest}
+}
 
 // Name implements engine.Module.
 func (r *Renderer) Name() string { return "render.sprite" }
@@ -152,7 +160,7 @@ func (r *Renderer) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 			sy = -sy
 		}
 
-		op := &ebiten.DrawImageOptions{ColorScale: s.Color}
+		op := &ebiten.DrawImageOptions{ColorScale: s.Color, Filter: r.Filter}
 		// Anchor at the pivot, mirror/scale, rotate, then move into the world.
 		op.GeoM.Translate(-s.Origin.X, -s.Origin.Y)
 		op.GeoM.Scale(sx, sy)

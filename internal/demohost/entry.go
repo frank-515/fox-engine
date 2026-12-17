@@ -90,6 +90,20 @@ func EnvString(key, def string) string {
 	return def
 }
 
+// Style reads FOX_STYLE: "smooth" asks for the non-pixel presentation, and
+// anything else — including unset — is the pixel style the game was built in. It
+// lives here because both the window binary and the headless host have to agree
+// on it: a capture taken through a different style than the window would be a
+// different picture, and the byte-identical parity check would fail for a reason
+// that reads like a renderer bug.
+func Style() engine.Style {
+	switch strings.ToLower(EnvString("FOX_STYLE", "")) {
+	case "smooth", "linear", "paint", "vector":
+		return engine.StyleSmooth
+	}
+	return engine.StylePixel
+}
+
 // EnvBool accepts the spellings people actually type in a Makefile or a CI
 // environment. Anything unrecognised is def, not an error: a typo in an
 // environment variable should not stop a demo from starting.

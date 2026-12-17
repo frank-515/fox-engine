@@ -2208,3 +2208,46 @@ make headless-build && go run ./internal/headlesscheck   # 15 条 + parity:ember
 make check                                     # 完整门禁
 make visreg                                    # 3 baselines match
 ```
+
+---
+
+## ㊾ 非像素风格：把「选择题」还给引擎
+
+一句话：这一轮用户的需求只有八个字——「支持非像素风格，不要过度局限」。答案是：像素风格从来
+不是引擎的能力边界，它只是**四个地方写死的默认值**，而当时没有任何一处能说得出口。
+
+### 它保证什么
+
+- **`engine.Style` 是一等选项**，落在 `Config.Style`：`StylePixel`（零值，旧行为）与
+  `StyleSmooth`。呈现策略仍是纯函数，只是多了一个分数版：`FitCanvasFloat` 让 1280×720 的画布
+  在 1600×1000 的窗口里是 1.25x 而不是「1x + 黑边」；`Screen.ScaleF` 记录真实倍率，`Scale` 只是它
+  的整数副本，`ToLogical` 在分数缩放下**向下取整**（画布左边的点击不能读成第 0 列）。
+- **采样是三个子系统各自的字段**，默认全部最近邻：`render.Renderer.Filter`、
+  `tilemap.Renderer.Filter`、`gfx3d.World.Filter`；`Screen.Filter` 用 `FilterAuto` 跟着 Style
+  走，也可以被显式钉成 `Nearest` 或 `Linear`。两条轴分开，是因为「画布怎么上屏」和「一张贴图
+  怎么采样」是两个问题——只改前者会让画面「糊了一层再切格子」。
+- **3D 层可以超采样**：`gfx3d.World.Sample = 2` 让光栅器在 2 倍尺寸上出图再降采样，几何斜边
+  与光照过渡都是**平均出来的**，不是插值猜的。`SampleFactor()` 夹在 1..`MaxSample`(4)。
+  默认 0/1，所以 3 张基线逐像素不变。
+- **游戏里能看见**：`FOX_STYLE=smooth` 让《余烬擂台》用平滑呈现 + `Sample=2` 出图，同一帧的
+  墙/柱斜边从台阶变成连续过渡（见 `docs/img/style-pixel-vs-smooth.png`，左像素右平滑，4x）。
+
+### 它不保证什么
+
+- **不做「按设备分辨率绘制 UI」**（D-428）。`StyleSmooth` 下界面层仍是画布分辨率，所以
+  「480×270 画布 + 平滑」得到的是**柔和的像素画**，不是高清矢量。想要后者，换画布分辨率。
+- **超采样有明码代价**：3D 填充 ×4；`Post` 的 bloom 半径与抖动格按帧缓冲像素计，所以超采样下
+  它们在屏幕上细一倍。测过、写在 D-427 里，不改。
+- **不是「一键换画风」**：美术仍是像素的，开了平滑只是让它柔。真正的非像素项目要自带高分辨率
+  素材并把 `Snap` 关掉（`render.Renderer.Snap` 从一期就是这个开关）。
+
+### 怎么验（不要声音）
+
+```bash
+CGO_ENABLED=0 FOX_NO_AUDIO=1 make shot        # 像素：dist/capture/frame.png
+CGO_ENABLED=0 FOX_NO_AUDIO=1 make shot-smooth # 平滑：dist/capture-smooth/frame.png
+FOX_STYLE=smooth make run-smooth              # 窗口里直接看
+go test ./pkg/engine -run 'FitCanvasFloat|SampleFilter|SmoothStyle|ToLogicalFloors'
+go test ./pkg/gfx3d -run 'SampleIsOffByDefault'
+make visreg                                   # 3/3 不变：像素路径一动没动
+```

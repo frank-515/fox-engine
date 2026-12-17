@@ -4,6 +4,23 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第三十四期：**像素只是一个选项**。引擎从来没有"必须像素"，只是把 480×270、整数缩放、最近邻
+焊在了呈现、精灵、瓦片、3D 光栅四处而没有一个地方说得出口。这一轮把它们变成可选择项，像素路径
+逐像素不变（3 张基线 3/3）。详见 `docs/ACCEPTANCE.md` ㊾。
+
+### Added
+- `engine.Style`（`StylePixel` / `StyleSmooth`）与 `Config.Style`：分数缩放 + 线性采样的呈现路径，`FitCanvasFloat` 为纯函数，`Screen.ScaleF` 是真实倍率，`ToLogical` 在分数缩放下向下取整。
+- `render.Renderer.Filter`、`tilemap.Renderer.Filter`、`gfx3d.World.Filter`：采样成为每个子系统各自的开关，默认最近邻。
+- `gfx3d.World.Sample` + `SampleFactor()`：3D 层 2x..4x 超采样降采样，几何与光照的斜边不再是台阶。
+- `FOX_STYLE=smooth`、`make shot-smooth`、`make run-smooth`：同一个二进制能出两种画风，抓帧不需要改代码。
+- `docs/img/style-pixel-vs-smooth.png`：同一帧的像素/平滑对照（4x）。
+
+### Changed
+- `Screen.Present` 按 `Style` 分两条路；`LayerOffset` 用 `ScaleF`，界面层仍然不拿亚像素余量。
+
+### Fixed
+- 无（像素路径逐像素不变，3 张基线 3/3 一致）。
+
 第三十三期：**只剩一个游戏**。七个能力 demo 删除（tag `demos-freeze` 保留最后一个含它们的
 提交），仓库只留《余烬擂台》Ember Ring；顺带把上一轮判定为「值得改但该单独一轮」的两件事做掉：
 两层 presenter 与统一的基本体锚点。详见 `docs/ACCEPTANCE.md` ㊽。

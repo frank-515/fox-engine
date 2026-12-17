@@ -195,6 +195,23 @@ visreg-update: ## Adopt only the baselines that actually moved (prints the list)
 	$(GO) run ./internal/captureall -out dist/capture-visreg
 	$(GO) run ./internal/visreg -table -dir dist/capture-visreg -update
 
+# One frame, for looking at a change without launching a window. Frame 190 is the
+# settled first-room picture, which is also the first visual baseline.
+SHOT_FRAME ?= 190
+
+.PHONY: shot
+shot: ## Render one frame of the game into dist/capture/ and exit
+	$(DET) FOX_NO_AUDIO=1 $(GO) run $(EXAMPLE) -auto -capture dist/capture -capture-frame $(SHOT_FRAME)
+
+.PHONY: shot-smooth
+shot-smooth: ## The same frame in the smooth (non-pixel) presentation, into dist/capture-smooth
+	FOX_STYLE=smooth $(DET) FOX_NO_AUDIO=1 $(GO) run $(EXAMPLE) -auto \
+		-capture dist/capture-smooth -capture-frame $(SHOT_FRAME)
+
+.PHONY: run-smooth
+run-smooth: ## Run the game with the smooth presentation: fractional scale, linear sampling
+	FOX_STYLE=smooth $(GO) run $(EXAMPLE)
+
 HEADLESS ?= dist/fox-headless
 
 .PHONY: headless-build

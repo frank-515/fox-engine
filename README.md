@@ -5,7 +5,7 @@
 [![Go 1.25+](https://img.shields.io/badge/go-1.25%2B-00ADD8?logo=go)](https://go.dev)
 [![No CGO](https://img.shields.io/badge/cgo-none-success)]()
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-870-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-878-brightgreen)]()
 [![Baselines](https://img.shields.io/badge/visual%20baselines-3-blue)]()
 
 ![Ember Ring: the fox in a lit stone hall, braziers throwing pools of light, hounds closing in](docs/img/baselines/ember.png)
@@ -29,6 +29,18 @@ make run     # a real window; arrow keys, space, Esc
 These three frames are also the visual-regression baselines: `make visreg` re-shoots them
 and compares every pixel. A change that touches the renderer has to survive them.
 
+## Pixel, or anything else
+
+Pixel art is a style here, not the law. `engine.StyleSmooth` presents the canvas at
+whatever fractional scale fits and samples linearly, so a 1280x720 painted canvas
+fills any window without bars or a magnifying glass; `gfx3d.World.Sample = 2`
+supersamples the 3D layer, so its edges are averaged rather than stair-stepped.
+`StylePixel` is the zero value and nothing in this repository's pictures changed.
+
+![The same frame twice: left the pixel style with stair-stepped floor lines, right the smooth style with continuous edges](docs/img/style-pixel-vs-smooth.png)
+
+*Left: `FOX_STYLE=pixel`. Right: `FOX_STYLE=smooth` — same frame, same seed, 4x crop.*
+
 ## Play
 
 | | |
@@ -42,6 +54,8 @@ and compares every pixel. A change that touches the renderer has to survive them
 | `Esc` | pause (on the interface layer, where text belongs) |
 | `F1` `F2` `F3` | frame panel / wireframe / state sections |
 | `F10` `F11` | settings / fullscreen |
+
+`FOX_STYLE=smooth make run-smooth` plays the same game with the non-pixel presentation.
 
 ```bash
 make build    # the one binary this repository ships: dist/ember
@@ -76,6 +90,8 @@ make check     # fmt-check + vet + arch + test + doccheck + democheck + i18nchec
 make visreg    # compare fresh captures against the three committed baselines
 make baseline  # refresh those baselines
 make shot      # one frame to dist/capture/, then exit
+make shot-smooth # the same frame in dist/capture-smooth, presented smooth (no pixel grid)
+make run-smooth  # run the game with the smooth presentation
 make headless  # drive the game with no window: JSON commands on stdin
 make headless-check # determinism, input, frames, and byte-identical window parity
 make soak      # 3000 frames, fails if memory climbs
@@ -95,6 +111,9 @@ Everything that draws can run silent: `FOX_NO_AUDIO=1` is set by every capture t
 | Fixed 60Hz accumulator + time scale (pause, hitstop, slow motion) | done |
 | Module registry with per-phase priorities | done |
 | 480x270 logical canvas, integer scaling, letterboxing | done |
+| **Pixel is a style, not a law**: `engine.StyleSmooth` presents at a fractional scale with linear sampling, so a 1280x720 painted canvas fills any window; `StylePixel` (the zero value) is unchanged | done, `Config.Style` / `FitCanvasFloat` |
+| Sampling as a per-subsystem choice: nearest by default, `Renderer.Filter` / `tilemap.Renderer.Filter` / `gfx3d.World.Filter` for the other look | done |
+| **Supersampling in the 3D layer**: `World.Sample = 2` renders at twice the rectangle and averages down, so geometry and light have no stair-steps | done, `gfx3d.World.Sample` |
 | **Two-layer presenter**: the world takes the camera's sub-pixel remainder, the interface snaps to whole pixels, and a post-process on the world cannot reach the HUD | done, `engine.Screen` (`Buf` / `UI` / `Compose` / `LayerOffset`) |
 | Typed event bus, delivered once per frame | done |
 | Per-frame timing stats + debug overlay | done |

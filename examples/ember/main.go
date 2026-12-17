@@ -55,6 +55,7 @@ func main() {
 		Arena:         *arenaIdx,
 		Form:          *formIdx,
 		Movie:         *mov,
+		Style:         demohost.Style(),
 	}
 	if *daily {
 		opts.Daily = today

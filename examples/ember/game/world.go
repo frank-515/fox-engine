@@ -67,6 +67,12 @@ type Options struct {
 	// there, one raw RGBA frame per rendered frame. See movie.go.
 	Movie string
 
+	// Style is which look the frame is presented with. The zero value is the
+	// pixel style Ember Ring was built in; StyleSmooth trades the hard pixel grid
+	// for a fractional scale, linear sampling and a supersampled 3D layer. It is
+	// wired from FOX_STYLE so the same binary can show both without a rebuild.
+	Style engine.Style
+
 	// Form is the fire shape the run starts in: 0 pool, 1 wall. It exists so a
 	// capture or a trailer can photograph the other verb without a scripted
 	// input file; the player swaps it live with the form key.
@@ -303,6 +309,7 @@ func NewWorld(opts Options) (*World, error) {
 		Title:         "Fox Engine - Ember Ring",
 		Width:         viewW,
 		Height:        viewH,
+		Style:         opts.Style,
 		Deterministic: det,
 		NoQuitKey:     true,
 	})
@@ -359,6 +366,13 @@ func (w *World) setArena(i int) {
 
 func (w *World) buildRoom() {
 	hall := gfx3d.New()
+	if w.opts.Style == engine.StyleSmooth {
+		// Twice the samples, linear landing: the room stops being a grid of
+		// hard pixels. Cost is four fills of the 3D rectangle, which is why the
+		// pixel style does not pay it.
+		hall.Sample = 2
+		hall.Filter = ebiten.FilterLinear
+	}
 	w.hall = hall
 	def := w.def
 	// Low ambient: the room is dark on purpose. The lights below are the picture.

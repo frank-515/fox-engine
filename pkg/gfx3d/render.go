@@ -41,9 +41,14 @@ func (w *World) Draw(dst *ebiten.Image, r image.Rectangle, cam Camera) Stats {
 		return st
 	}
 
+	// The projection is laid out against the rectangle the caller asked for; the
+	// frame buffer may be a multiple of it, which is what supersampling buys: the
+	// same picture, sampled Sample times finer before it is averaged down.
 	width, height := float64(r.Dx()), float64(r.Dy())
-	w.frame.resize(r.Dx(), r.Dy())
-	if w.frame.w != r.Dx() || w.frame.h != r.Dy() {
+	ss := w.sampleScale()
+	fw, fh := r.Dx()*ss, r.Dy()*ss
+	w.frame.resize(fw, fh)
+	if w.frame.w != fw || w.frame.h != fh {
 		return st
 	}
 	f := &w.frame
@@ -71,7 +76,7 @@ func (w *World) Draw(dst *ebiten.Image, r image.Rectangle, cam Camera) Stats {
 	// like they punched a hole in a crate.
 	e := drawEnv{
 		f: f, proj: proj, view: view,
-		width: width, height: height,
+		width: float64(f.w), height: float64(f.h),
 		sh: sh, right: right, up: up, fwd: fwd, eye: eye, near: near,
 	}
 	w.drawPass(&st, false, e)
@@ -87,7 +92,11 @@ func (w *World) Draw(dst *ebiten.Image, r image.Rectangle, cam Camera) Stats {
 		f.img = ebiten.NewImage(f.w, f.h)
 	}
 	f.img.WritePixels(f.pix)
-	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
+	op := &ebiten.DrawImageOptions{Filter: w.filter()}
+	if ss > 1 {
+		inv := 1 / float64(ss)
+		op.GeoM.Scale(inv, inv)
+	}
 	op.GeoM.Translate(float64(r.Min.X), float64(r.Min.Y))
 	dst.DrawImage(f.img, op)
 	st.Batches++
