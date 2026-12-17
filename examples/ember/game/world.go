@@ -67,7 +67,7 @@ type World struct {
 	hall *gfx3d.World
 
 	texFloor, texStone, texEmber, texPool          *gfx3d.Texture
-	texFlame, texSlash, texRing                    *gfx3d.Texture
+	texSlash, texRing                              *gfx3d.Texture
 	texFox, texBug, texHound, texGuard, texBossTex *gfx3d.Texture
 	art                                            *pack
 	slashImg                                       *ebiten.Image
@@ -83,13 +83,14 @@ type World struct {
 	slotFox    *gfx3d.Object
 	slotMobs   []*gfx3d.Object
 	slotFires  []*gfx3d.Object
-	slotFlames []*gfx3d.Object
+	slotFlames []*gfx3d.Object // two layers per brazier
 	slotPools  []*gfx3d.Object
 	slotShots  []*gfx3d.Object
 	slotRings  []*gfx3d.Object
 
 	p        player
 	fires    []fire
+	flames   []*fireField // one heat field per brazier
 	shots    []shot
 	mobs     []*mob
 	sparks   []spark
@@ -173,9 +174,14 @@ func NewWorld(opts Options) (*World, error) {
 
 	w.texFloor = floorTexture()
 	w.texStone = stoneTexture()
+	// Six fires, one heat field each: they must not animate in lockstep, and a
+	// shared field would make the room's six braziers one fire painted six times.
+	w.flames = make([]*fireField, len(brazierSpots))
+	for i := range w.flames {
+		w.flames[i] = newFireField()
+	}
 	w.texEmber = emberTexture()
 	w.texPool = poolTexture()
-	w.texFlame = flameTexture()
 	w.texSlash = slashTexture()
 	w.texRing = ringTexture()
 
@@ -258,17 +264,28 @@ func (w *World) buildRoom() {
 	hall := gfx3d.New()
 	w.hall = hall
 	// Low ambient: the room is dark on purpose. The lights below are the picture.
-	hall.Ambient = 0.34
+	hall.Ambient = 0.42
 	hall.Light = gfx3d.V3(-0.35, -0.9, -0.5).Normalize()
 
 	hall.Add(&gfx3d.Object{
 		Name: "floor",
-		Mesh: gfx3d.Plane(19, 19, 9.5, 6),
+		// Ten segments across nineteen units: the floor is where the mip LOD is
+		// chosen, and a 3-unit triangle picks one mip over a huge area, which is
+		// what made the far tiles crawl. Two triangles per stone is enough for the
+		// LOD to track the perspective, and the texture repeats 4.75 times across
+		// the room so a stone is about a metre — the fox is one and a half.
+		Mesh: gfx3d.Plane(19, 19, 4.75, 10),
 		Mat:  gfx3d.Material{Texture: w.texFloor},
 	})
 
 	// Walls: four slabs, high enough to catch a light and low enough to see over.
-	wallMat := gfx3d.Material{Texture: w.texStone}
+	// The stone texture is authored for a 3.6-world-unit tile (four 32px blocks a
+	// side): a box face maps 0..1, so a 19-unit wall needs UVScale 5.3 across and
+	// 1.5 up, or one block is smeared over four and a half metres of wall.
+	wallMat := gfx3d.Material{Texture: w.texStone, UVScale: gfx3d.V2(5.3, 1.5)}
+	// A pillar is 1.1 wide and 3.2 tall, so it wants the same block size, not the
+	// same repeat count.
+	pillarMat := gfx3d.Material{Texture: w.texStone, UVScale: gfx3d.V2(1.2, 1.7)}
 	const half = 9.0
 	hall.Add(&gfx3d.Object{Name: "wall.n", Mesh: gfx3d.Box(half*2+1, 5.0, 0.6), Mat: wallMat, Pos: gfx3d.V3(0, -0.8, -half)})
 	hall.Add(&gfx3d.Object{Name: "wall.s", Mesh: gfx3d.Box(half*2+1, 5.0, 0.6), Mat: wallMat, Pos: gfx3d.V3(0, -0.8, half)})
@@ -283,7 +300,7 @@ func (w *World) buildRoom() {
 		hall.Add(&gfx3d.Object{
 			Name:  fmt.Sprintf("pillar.%d", i),
 			Mesh:  gfx3d.Taper(1.1, 1.1, 0.8, 0.8, 3.2),
-			Mat:   wallMat,
+			Mat:   pillarMat,
 			Pos:   gfx3d.V3(p[0], 0, p[1]),
 			Scale: gfx3d.V3(1, -1, 1),
 		})
@@ -291,17 +308,23 @@ func (w *World) buildRoom() {
 
 	// Brazier stands: a squat box and a bowl, both stone. The flame is a billboard
 	// slot, because a brazier can be put out.
+	//
+	// Both are unlit and tinted warm. Lit, they are only ever as bright as the
+	// ambient term (the fire's own light lands above them), so they came out as
+	// black slabs floating under a bright flame. An unlit warm tint is the honest
+	// cheat: they are stone that has been sitting next to a fire all night.
 	for i, p := range brazierSpots {
 		hall.Add(&gfx3d.Object{
 			Name: fmt.Sprintf("brazier.%d", i),
 			Mesh: gfx3d.Box(0.7, 0.55, 0.7),
-			Mat:  wallMat,
-			Pos:  gfx3d.V3(p.X, -0.28, p.Y),
+			Mat: gfx3d.Material{Texture: w.texStone, Unlit: true,
+				Color: color.RGBA{190, 132, 104, 255}, UVScale: gfx3d.V2(1, 1)},
+			Pos: gfx3d.V3(p.X, -0.28, p.Y),
 		})
 		hall.Add(&gfx3d.Object{
 			Name:  fmt.Sprintf("brazier.bowl.%d", i),
 			Mesh:  gfx3d.Taper(0.75, 0.75, 1.0, 1.0, 0.35),
-			Mat:   gfx3d.Material{Color: color.RGBA{52, 48, 46, 255}},
+			Mat:   gfx3d.Material{Unlit: true, Color: color.RGBA{96, 60, 48, 255}},
 			Pos:   gfx3d.V3(p.X, -0.55, p.Y),
 			Scale: gfx3d.V3(1, -1, 1),
 		})
@@ -316,10 +339,15 @@ func (w *World) buildRoom() {
 			fmt.Sprintf("actor.mob.%d", i), w.texBug, hide, gfx3d.V2(1, 1),
 			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAlpha}))
 	}
-	for i := 0; i < 8; i++ {
-		w.slotFires = append(w.slotFires, hall.AddBillboard(
-			fmt.Sprintf("fx.fire.%d", i), w.texEmber, hide, gfx3d.V2(1.6, 1.6),
-			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd}))
+	// Pools are indexed by fire first and brazier second, so there must be one per
+	// thrown fire *and* one per brazier: with eight slots the last two braziers
+	// lost their light pool the moment two fireballs were in the air.
+	for i := 0; i < 8+len(brazierSpots); i++ {
+		if i < 8 {
+			w.slotFires = append(w.slotFires, hall.AddBillboard(
+				fmt.Sprintf("fx.fire.%d", i), w.texEmber, hide, gfx3d.V2(1.6, 1.6),
+				gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd, Smooth: true}))
+		}
 		w.slotPools = append(w.slotPools, w.addPool(fmt.Sprintf("fx.pool.%d", i)))
 	}
 	for i := 0; i < 8; i++ {
@@ -327,18 +355,23 @@ func (w *World) buildRoom() {
 			fmt.Sprintf("fx.shot.%d", i), w.texEmber, hide, gfx3d.V2(0.7, 0.7),
 			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd}))
 	}
-	// One flame per brazier, drawn from the torn-flame texture rather than the
-	// round ember: a standing fire has a shape, a thrown one is a bead.
+	// Two layers per brazier, both fed by that brazier's live heat field: a wide
+	// low body and a narrower tongue above it. One layer has one silhouette; two
+	// at different scales read as depth even though both are flat. Smooth is on
+	// so the 28x42 heat grid bilinears instead of showing its cells.
 	for i := range brazierSpots {
-		w.slotFlames = append(w.slotFlames, hall.AddBillboard(
-			fmt.Sprintf("fx.flame.%d", i), w.texFlame, hide, gfx3d.V2(1.55, 1.75),
-			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd}))
+		for layer := 0; layer < 2; layer++ {
+			w.slotFlames = append(w.slotFlames, hall.AddBillboard(
+				fmt.Sprintf("fx.flame.%d.%d", i, layer), w.flames[i].tex, hide,
+				gfx3d.V2(1.55, 1.75),
+				gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd, Smooth: true}))
+		}
 	}
 	// Impact rings: flat on the floor, so they are quads and not billboards.
 	for i := 0; i < 12; i++ {
 		w.slotRings = append(w.slotRings, w.addFloorQuad(
 			fmt.Sprintf("fx.ring.%d", i), w.texRing, 4.0,
-			gfx3d.Material{Texture: w.texRing, Unlit: true, Blend: gfx3d.BlendAdd, DoubleSided: true}))
+			gfx3d.Material{Texture: w.texRing, Unlit: true, Blend: gfx3d.BlendAdd, DoubleSided: true, Smooth: true}))
 	}
 }
 
@@ -346,7 +379,7 @@ func (w *World) buildRoom() {
 // It is the cheapest light in the game and most of the look.
 func (w *World) addPool(name string) *gfx3d.Object {
 	return w.addFloorQuad(name, w.texPool, 4.8,
-		gfx3d.Material{Texture: w.texPool, Unlit: true, Blend: gfx3d.BlendAdd, DoubleSided: true})
+		gfx3d.Material{Texture: w.texPool, Unlit: true, Blend: gfx3d.BlendAdd, DoubleSided: true, Smooth: true})
 }
 
 // addFloorQuad puts a unit-square quad flat on the floor: a light pool, a
@@ -405,6 +438,15 @@ func (w *World) update(dt float64) {
 		return
 	}
 	w.frame++
+	// Fires advance on the frame counter, not on dt: a flame is decoration, and
+	// decoration that reads the clock would drift between two runs of the same
+	// seed. Six fields of 28x42 cells is six thousand subtractions a frame.
+	for i := range w.flames {
+		lit := i < len(w.braziers) && w.braziers[i].lit
+		if lit {
+			w.flames[i].step(int64(w.frame), 1)
+		}
+	}
 	w.RecordTick(heldMask(w))
 	if w.rp != nil {
 		if err := w.rp.Verify(w.frame, w.Checksum()); err != nil {
@@ -570,18 +612,25 @@ func (w *World) lightFrame() {
 	// 3D lights, rebuilt from scratch: a brazier that goes out takes its light
 	// with it, and a fire in the air lights nothing until it lands.
 	lights := make([]gfx3d.PointLight, 0, 8)
-	for _, b := range w.braziers {
+	for i, b := range w.braziers {
 		if !b.lit {
 			continue
+		}
+		// The fire's own brightness drives its light, so a flare in the flame is a
+		// flare on the wall a frame later. Without this the flame animates and the
+		// room does not, and the eye reads the fire as a decal.
+		glow := 0.5
+		if i < len(w.flames) {
+			glow = 0.62 + 0.55*w.flames[i].glow
 		}
 		lights = append(lights, gfx3d.PointLight{
 			Pos:    gfx3d.V3(b.pos.X, -1.1, b.pos.Y),
 			Color:  color.RGBA{255, 168, 96, 255},
-			Radius: 8.6, Intensity: 0.88,
+			Radius: 8.6, Intensity: 0.70 * glow,
 		})
 		bx, by := toScreen(b.pos)
 		w.lmap.Add(light.Light{
-			Kind: light.Point, X: bx, Y: by, Radius: 150, Intensity: 0.58,
+			Kind: light.Point, X: bx, Y: by, Radius: 150, Intensity: float32(0.46 * glow),
 			Color: [3]float32{1.0, 0.60, 0.30},
 		})
 	}
@@ -687,25 +736,32 @@ func (w *World) syncActors() {
 			place(w.slotPools[i], core.Vec2{}, 0, false)
 		}
 	}
-	// Braziers: their own flame slots, so a standing fire can be a tall torn shape
-	// while a thrown one stays a bead. The flame breathes on two out-of-phase
-	// sines, which reads as fire instead of as a pulsing dot.
+	// Braziers: two flame layers each, both painted from that brazier's heat
+	// field this frame. The lower one is wide and dim and sits in the bowl; the
+	// upper one is narrow and bright and licks above it. Their heights still
+	// breathe on slow sines — a heat field gives detail, not overall size — but
+	// two out-of-phase layers never pulse in unison.
 	for i := range w.braziers {
 		b := w.braziers[i]
-		if i >= len(w.slotFlames) {
+		if 2*i+1 >= len(w.slotFlames) {
 			break
 		}
-		flame := w.slotFlames[i]
+		low, high := w.slotFlames[2*i], w.slotFlames[2*i+1]
 		if b.lit {
 			t := w.clock*7.3 + float64(i)*1.7
-			wx := 1.55 + 0.11*math.Sin(t) + 0.06*math.Sin(t*2.3+1.1)
-			wy := 1.80 + 0.23*math.Sin(t*1.4+0.7) + 0.08*math.Sin(t*3.7)
-			flame.Scale = gfx3d.V3(wx, wy, 1)
-			place(flame, b.pos, -1.02, true)
+			breath := 1.0 + 0.06*math.Sin(t) + 0.03*math.Sin(t*2.3+1.1)
+			low.Scale = gfx3d.V3(1.30*breath, 1.00*breath, 1)
+			low.Mat.Color = color.RGBA{165, 165, 165, 255}
+			place(low, b.pos, -0.86, true)
+			high.Scale = gfx3d.V3(1.15*breath, 2.05*breath, 1)
+			high.Mat.Color = color.RGBA{255, 255, 255, 255}
+			place(high, b.pos, -1.28, true)
 		} else {
-			place(flame, core.Vec2{}, 0, false)
+			place(low, core.Vec2{}, 0, false)
+			place(high, core.Vec2{}, 0, false)
 		}
 	}
+
 	// Light pools for braziers: sized to the fire and hidden when it is out.
 	for i := range w.braziers {
 		slot := len(w.fires) + i
@@ -998,8 +1054,15 @@ func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 
 	if w.flash > 0 {
 		// vector, not Fill: Image.Fill ignores alpha and would replace the frame.
-		a := uint8(math.Min(1, w.flash) * 22)
-		vector.DrawFilledRect(dst, 0, 0, viewW, viewH, color.RGBA{200, 40, 30, a}, false)
+		//
+		// The colour has to be premultiplied, which is Ebiten's convention for a
+		// vertex colour: passing {200, 40, 30, 22} is read as "200 red at 22/255
+		// coverage" and paints a *fully saturated* red — a hit used to turn the
+		// whole screen pink. Multiply the channels by the alpha and it is a flash.
+		a := math.Min(1, w.flash) * 0.20
+		vector.DrawFilledRect(dst, 0, 0, viewW, viewH, color.RGBA{
+			uint8(200 * a), uint8(40 * a), uint8(30 * a), uint8(255 * a),
+		}, false)
 	}
 }
 

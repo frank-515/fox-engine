@@ -63,10 +63,10 @@ func TestDepthBufferKeepsTheNearTriangle(t *testing.T) {
 	red := color.RGBA{R: 255, A: 255}
 	blue := color.RGBA{B: 255, A: 255}
 
-	if wrote, _ := f.raster(far, farB, farC, surf{tex: nil, tint: blue, unlit: true, blend: BlendOpaque}, sh); wrote == 0 {
+	if wrote, _ := f.raster(far, farB, farC, surf{tex: nil, tint: blue, unlit: true, blend: BlendOpaque}, sh, 0); wrote == 0 {
 		t.Fatal("the far triangle should cover something first")
 	}
-	wrote, occ := f.raster(near, nearB, nearC, surf{tex: nil, tint: red, unlit: true, blend: BlendOpaque}, sh)
+	wrote, occ := f.raster(near, nearB, nearC, surf{tex: nil, tint: red, unlit: true, blend: BlendOpaque}, sh, 0)
 	if wrote == 0 {
 		t.Fatal("the near triangle must draw over the far one")
 	}
@@ -86,7 +86,7 @@ func TestDepthBufferKeepsTheNearTriangle(t *testing.T) {
 
 	// And drawing the far one again changes nothing: the depth buffer holds, and
 	// the pixels it loses are counted instead of silently disappearing.
-	wrote, occ = f.raster(far, farB, farC, surf{tex: nil, tint: blue, unlit: true, blend: BlendOpaque}, sh)
+	wrote, occ = f.raster(far, farB, farC, surf{tex: nil, tint: blue, unlit: true, blend: BlendOpaque}, sh, 0)
 	if wrote != 0 || occ == 0 {
 		t.Fatalf("a triangle behind the depth buffer must be occluded, got %d written %d occluded", wrote, occ)
 	}
@@ -114,8 +114,8 @@ func TestRasterInterpolatesTexturePerspectiveCorrect(t *testing.T) {
 	b := rVert{x: 63, y: 0, invW: 1.0 / 8, u: 1, v: 0, visible: true}
 	c := rVert{x: 0, y: 63, invW: 1, u: 0, v: 0, visible: true}
 	d := rVert{x: 63, y: 63, invW: 1.0 / 8, u: 1, v: 0, visible: true}
-	f.raster(a, b, c, surf{tex: tx, tint: color.RGBA{R: 255, G: 255, B: 255, A: 255}, unlit: true, blend: BlendOpaque}, sh)
-	f.raster(b, d, c, surf{tex: tx, tint: color.RGBA{R: 255, G: 255, B: 255, A: 255}, unlit: true, blend: BlendOpaque}, sh)
+	f.raster(a, b, c, surf{tex: tx, tint: color.RGBA{R: 255, G: 255, B: 255, A: 255}, unlit: true, blend: BlendOpaque}, sh, 0)
+	f.raster(b, d, c, surf{tex: tx, tint: color.RGBA{R: 255, G: 255, B: 255, A: 255}, unlit: true, blend: BlendOpaque}, sh, 0)
 
 	// The near end is the left one, so the left half is the black texel.
 	left := f.pix[(30*64+4)*4]
@@ -264,7 +264,7 @@ func TestBlendAddAddsAndDoesNotOwnDepth(t *testing.T) {
 		a := rVert{x: 0, y: 0, invW: inv, visible: true}
 		b := rVert{x: 32, y: 0, invW: inv, visible: true}
 		c := rVert{x: 0, y: 32, invW: inv, visible: true}
-		return f.raster(a, b, c, surf{tint: tint, unlit: true, blend: blend}, sh)
+		return f.raster(a, b, c, surf{tint: tint, unlit: true, blend: blend}, sh, 0)
 	}
 
 	// A green glow in front of a red surface: the pixel has to keep the red and
@@ -296,7 +296,7 @@ func TestBlendAlphaFadesToTheScene(t *testing.T) {
 		a := rVert{x: 0, y: 0, invW: inv, visible: true}
 		b := rVert{x: 16, y: 0, invW: inv, visible: true}
 		c := rVert{x: 0, y: 16, invW: inv, visible: true}
-		f.raster(a, b, c, surf{tint: tint, unlit: true, blend: blend}, sh)
+		f.raster(a, b, c, surf{tint: tint, unlit: true, blend: blend}, sh, 0)
 	}
 	tri(4, color.RGBA{R: 255, G: 255, B: 255, A: 255}, BlendOpaque) // white floor
 	tri(1, color.RGBA{G: 255, A: 128}, BlendAlpha)                  // half-green glass

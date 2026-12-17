@@ -96,6 +96,7 @@ type surf struct {
 	normal *Texture
 	nscale float64
 	unlit  bool
+	smooth bool
 	blend  Blend
 }
 
@@ -193,6 +194,52 @@ func project(v viewVert, proj Mat4, width, height float64) rVert {
 // tint is the material colour, tex may be nil (solid colour), unlit skips the
 // light. It returns how many pixels it wrote and how many it lost to the depth
 // test, which is what the stats and the tests read.
+// triLOD is how many mip levels this triangle needs, from the ratio of texels it
+// covers to pixels it covers.
+//
+// One number per triangle, not per pixel: the derivatives of a perspective-correct
+// UV are a small calculus problem per pixel and a menu of edge cases, while a
+// triangle is already the unit the rasteriser works in. On a subdivided floor the
+// difference shows up as a level change along a triangle edge, which bilinear
+// sampling inside each level softens to nothing.
+func triLOD(a, b, c rVert, tex *Texture) float64 {
+	if tex == nil || tex.W <= 0 || tex.H <= 0 {
+		return 0
+	}
+	det := (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x)
+	if math.Abs(det) < 1e-9 {
+		return 0
+	}
+	// Barycentric gradients in screen space: l1's derivative, then l2's.
+	d1x := (c.y - a.y) / det
+	d2x := (a.y - b.y) / det
+	d1y := (a.x - c.x) / det
+	d2y := (b.x - a.x) / det
+	u1, v1 := b.u-a.u, b.v-a.v
+	u2, v2 := c.u-a.u, c.v-a.v
+	dux := d1x*u1 + d2x*u2
+	dvx := d1x*v1 + d2x*v2
+	duy := d1y*u1 + d2y*u2
+	dvy := d1y*v1 + d2y*v2
+	rx := math.Hypot(dux*float64(tex.W), dvx*float64(tex.H))
+	ry := math.Hypot(duy*float64(tex.W), dvy*float64(tex.H))
+	r := maxf(rx, ry)
+	if r <= 1e-6 {
+		return 0
+	}
+	// +0.35: minification slightly earlier than the arithmetic says, because the
+	// alternative — sampling level 0 until it is exactly one texel per pixel — is
+	// where the crawling lives.
+	lod := math.Log2(r) + 0.35
+	if lod < 0 {
+		return 0
+	}
+	if max := float64(tex.Levels() - 1); lod > max {
+		lod = max
+	}
+	return lod
+}
+
 // edgeSlack is the tolerance on the barycentric edge tests. Two triangles that
 // share an edge compute that edge from opposite sides, so a pixel sitting
 // exactly on it can fail both, which shows up as a hairline of background
@@ -200,7 +247,7 @@ func project(v viewVert, proj Mat4, width, height float64) rVert {
 // settles the one-pixel overlap it creates.
 const edgeSlack = 1e-9
 
-func (f *frame) raster(a, b, c rVert, m surf, sh *shader) (wrote, occluded int) {
+func (f *frame) raster(a, b, c rVert, m surf, sh *shader, lod float64) (wrote, occluded int) {
 	if !a.visible || !b.visible || !c.visible {
 		return 0, 0
 	}

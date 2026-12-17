@@ -37,6 +37,16 @@ type Material struct {
 	// default is opaque: a cut-out at alpha 0.5, which is what a leaf and a crate
 	// decal want and what keeps the depth buffer honest.
 	Blend Blend
+	// UVScale multiplies a mesh's texture coordinates, which is how a wall gets
+	// stones instead of one stone smeared across nineteen units. Zero means 1,1, so
+	// an untouched material keeps its authored UVs. Billboards ignore it: a sprite
+	// is one full image by definition.
+	UVScale Vec2
+	// Smooth asks for bilinear filtering at level zero. A pixel-art sprite leaves
+	// it off (a 32px fox must stay crisp); a procedural glow — a fire, a light
+	// pool, a soft shadow — turns it on, because a radial gradient scaled up by
+	// nearest is a staircase with a colour ramp painted on it.
+	Smooth bool
 	// FlipX mirrors a billboard left to right. It exists because an actor sprite
 	// is painted facing one way and walks both ways: without it a side-on cut-out
 	// runs backwards half the time (D-412). Meshes ignore it — mirroring a mesh

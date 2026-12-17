@@ -213,19 +213,22 @@ func floorTexture() *gfx3d.Texture {
 	for y := 0; y < n; y++ {
 		for x := 0; x < n; x++ {
 			c := shade(colFloor, 0.82)
+			// A two-tone checker at half contrast: at one stone per metre the
+			// alternation reads as a floor, and a full-contrast one reads as a
+			// chessboard.
 			if (x/32+y/32)%2 == 1 {
-				c = shade(colFloorAlt, 0.82)
+				c = shade(mix(colFloor, colFloorAlt, 0.55), 0.82)
 			}
 			switch {
 			case x%32 == 1 || y%32 == 1:
-				c = mix(c, colStoneLit, 0.30)
+				c = mix(c, colStoneLit, 0.24)
 			case x%32 == 2 || y%32 == 2:
 				c = mix(c, colStoneLit, 0.14)
 			case x%32 == 30 || y%32 == 30:
 				c = mix(c, colGrout, 0.45)
 			}
 			if x%32 == 0 || y%32 == 0 {
-				c = colGrout
+				c = mix(colGrout, colFloor, 0.18)
 			}
 			// Wear: a soft blotch per tile, so a tile is not a flat rectangle.
 			wx, wy := float64(x%32)-16, float64(y%32)-16
@@ -299,31 +302,6 @@ func emberTexture() *gfx3d.Texture {
 	glow(t, c, c, c*0.98, colEmberRim, 1.6)
 	glow(t, c, c, c*0.70, colEmberMid, 1.4)
 	glow(t, c, c, c*0.34, colEmberCore, 1.2)
-	return t
-}
-
-// flameTexture is one tongue of the standing fire in a brazier: narrow at the
-// bottom, torn at the top, additive, animated by scale and tint so a brazier is
-// never a static dot.
-func flameTexture() *gfx3d.Texture {
-	const n = 64
-	t := tex(n, n)
-	clear(t, color.RGBA{0, 0, 0, 0})
-	// Body: wide at the bowl, narrowing as it rises. A fire that is one vertical
-	// line reads as a candle; the width is what says "this is a brazier".
-	glow(t, 32, 50, 24, colEmberRim, 1.7)
-	glow(t, 32, 46, 19, colEmberMid, 1.5)
-	glow(t, 32, 42, 12, colEmberCore, 1.35)
-	// Torn top: three licks of different heights, so the silhouette is not a
-	// triangle either.
-	for i, dx := range []float64{-7, 0, 7} {
-		top := 18.0 + float64(i%2)*8
-		for k := 0.0; k < 1.0; k += 0.05 {
-			y := 44 - k*(44-top)
-			x := 32 + dx*(0.5+k*0.8)
-			glow(t, x, y, 7.0*(1-k*0.55), colEmberMid, 1.25)
-		}
-	}
 	return t
 }
 

@@ -219,11 +219,10 @@ func (e *drawEnv) draw(o *Object, st *Stats) {
 		m := e.surf(o, tex, tint)
 		for _, pair := range [][3]int{{0, 1, 2}, {0, 2, 3}} {
 			a, b, c := quads[pair[0]], quads[pair[1]], quads[pair[2]]
-			wrote, occ := e.f.raster(
-				project(a, e.proj, e.width, e.height),
-				project(b, e.proj, e.width, e.height),
-				project(c, e.proj, e.width, e.height),
-				m, e.sh)
+			pa := project(a, e.proj, e.width, e.height)
+			pb := project(b, e.proj, e.width, e.height)
+			pc := project(c, e.proj, e.width, e.height)
+			wrote, occ := e.f.raster(pa, pb, pc, m, e.sh, triLOD(pa, pb, pc, tex))
 			st.Occluded += occ
 			st.Drawn++
 			st.Pixels += wrote
@@ -285,6 +284,19 @@ func (e *drawEnv) draw(o *Object, st *Stats) {
 		in := [3]viewVert{}
 		pts := [3]Vec3{l0, l1, l2}
 		uvs := [3]Vec2{o.Mesh.uvAt(i0), o.Mesh.uvAt(i1), o.Mesh.uvAt(i2)}
+		// UVScale is applied before the tangent is taken, so a normal map tilts with
+		// the same tiling the colour map has.
+		if sx, sy := o.Mat.UVScale.X, o.Mat.UVScale.Y; sx != 0 || sy != 0 {
+			if sx == 0 {
+				sx = 1
+			}
+			if sy == 0 {
+				sy = 1
+			}
+			for k := range uvs {
+				uvs[k] = V2(uvs[k].X*sx, uvs[k].Y*sy)
+			}
+		}
 		tans := [3]Vec3{}
 		if o.Mat.NormalMap != nil {
 			tan := model.MulDir(tangentOf(l0, l1, l2, uvs[0], uvs[1], uvs[2])).Normalize()
@@ -318,7 +330,7 @@ func (e *drawEnv) draw(o *Object, st *Stats) {
 			a := project(kept[0], e.proj, e.width, e.height)
 			b := project(kept[k], e.proj, e.width, e.height)
 			c := project(kept[k+1], e.proj, e.width, e.height)
-			wrote, occ := e.f.raster(a, b, c, m, e.sh)
+			wrote, occ := e.f.raster(a, b, c, m, e.sh, triLOD(a, b, c, tex))
 			st.Occluded += occ
 			st.Drawn++
 			st.Pixels += wrote
@@ -334,6 +346,7 @@ func (e *drawEnv) surf(o *Object, tex *Texture, tint color.RGBA) surf {
 		normal: o.Mat.NormalMap,
 		nscale: o.Mat.NormalStrength,
 		unlit:  o.Mat.Unlit,
+		smooth: o.Mat.Smooth,
 		blend:  o.Mat.Blend,
 	}
 }
