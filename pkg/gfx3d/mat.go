@@ -70,6 +70,25 @@ func (m Mat4) MulDir(d Vec3) Vec3 {
 	}
 }
 
+// Mirrored reports whether the linear part of the matrix flips handedness, i.e.
+// whether the transform contains a reflection (an odd number of negative scale
+// axes).
+//
+// It matters for normals. MulDir is the correct normal transform only while the
+// matrix is rotation-and-positive-scale: under a reflection the geometry's
+// winding inverts, so a face that was front-facing is now back-facing, and
+// pushing its authored normal through the same matrix leaves it pointing into
+// the object's inside. The caller negates after MulDir when this is true. A
+// brazier modelled upright and then flipped with Scale(1,-1,1) to hang its bowl
+// downward is exactly the case: the bowl's cap came out black because its normal
+// was being lit from the wrong side.
+func (m Mat4) Mirrored() bool {
+	det := m[0]*(m[5]*m[10]-m[6]*m[9]) -
+		m[1]*(m[4]*m[10]-m[6]*m[8]) +
+		m[2]*(m[4]*m[9]-m[5]*m[8])
+	return det < 0
+}
+
 // Translate returns a translation matrix.
 func Translate(x, y, z float64) Mat4 {
 	m := Identity()

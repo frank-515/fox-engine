@@ -83,7 +83,8 @@ type World struct {
 	slotFox    *gfx3d.Object
 	slotMobs   []*gfx3d.Object
 	slotFires  []*gfx3d.Object
-	slotFlames []*gfx3d.Object // two layers per brazier
+	slotFlames []*gfx3d.Object // one heat-field billboard per brazier
+	slotCoals  []*gfx3d.Object // the glowing bed inside each bowl
 	slotPools  []*gfx3d.Object
 	slotShots  []*gfx3d.Object
 	slotRings  []*gfx3d.Object
@@ -316,16 +317,16 @@ func (w *World) buildRoom() {
 	for i, p := range brazierSpots {
 		hall.Add(&gfx3d.Object{
 			Name: fmt.Sprintf("brazier.%d", i),
-			Mesh: gfx3d.Box(0.7, 0.55, 0.7),
-			Mat: gfx3d.Material{Texture: w.texStone, Unlit: true,
-				Color: color.RGBA{190, 132, 104, 255}, UVScale: gfx3d.V2(1, 1)},
-			Pos: gfx3d.V3(p.X, -0.28, p.Y),
+			Mesh: gfx3d.Box(0.5, 0.6, 0.5),
+			Mat: gfx3d.Material{Texture: w.texStone,
+				Color: color.RGBA{180, 144, 118, 255}, UVScale: gfx3d.V2(1, 1)},
+			Pos: gfx3d.V3(p.X, -0.30, p.Y),
 		})
 		hall.Add(&gfx3d.Object{
 			Name:  fmt.Sprintf("brazier.bowl.%d", i),
-			Mesh:  gfx3d.Taper(0.75, 0.75, 1.0, 1.0, 0.35),
-			Mat:   gfx3d.Material{Unlit: true, Color: color.RGBA{96, 60, 48, 255}},
-			Pos:   gfx3d.V3(p.X, -0.55, p.Y),
+			Mesh:  gfx3d.Taper(0.62, 0.62, 1.06, 1.06, 0.42),
+			Mat:   gfx3d.Material{Texture: w.texStone, Color: color.RGBA{214, 176, 148, 255}, UVScale: gfx3d.V2(1, 1)},
+			Pos:   gfx3d.V3(p.X, -0.58, p.Y),
 			Scale: gfx3d.V3(1, -1, 1),
 		})
 	}
@@ -355,18 +356,44 @@ func (w *World) buildRoom() {
 			fmt.Sprintf("fx.shot.%d", i), w.texEmber, hide, gfx3d.V2(0.7, 0.7),
 			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd}))
 	}
-	// Two layers per brazier, both fed by that brazier's live heat field: a wide
-	// low body and a narrower tongue above it. One layer has one silhouette; two
-	// at different scales read as depth even though both are flat. Smooth is on
-	// so the 28x42 heat grid bilinears instead of showing its cells.
+	// One billboard per brazier, drawn from that brazier's live heat field. A
+	// second, wider "body" layer was tried and cut: its bottom edge is a bright
+	// horizontal line exactly as wide as the card, which reads as a glowing shelf
+	// under the fire. The heat field already has a wedge for a silhouette.
+	// Smooth is on so the 28x42 grid bilinears instead of showing its cells.
 	for i := range brazierSpots {
-		for layer := 0; layer < 2; layer++ {
-			w.slotFlames = append(w.slotFlames, hall.AddBillboard(
-				fmt.Sprintf("fx.flame.%d.%d", i, layer), w.flames[i].tex, hide,
-				gfx3d.V2(1.55, 1.75),
-				gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd, Smooth: true}))
+		w.slotFlames = append(w.slotFlames, hall.AddBillboard(
+			fmt.Sprintf("fx.flame.%d", i), w.flames[i].tex, hide,
+			gfx3d.V2(1.25, 1.70),
+			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd, Smooth: true}))
+	}
+	// One coal bed per brazier, lying flat inside its bowl mouth.
+	for i := range brazierSpots {
+		w.slotCoals = append(w.slotCoals, w.addFloorQuad(
+			fmt.Sprintf("fx.coals.%d", i), w.texEmber, 1.0,
+			gfx3d.Material{Unlit: true, Blend: gfx3d.BlendAdd, DoubleSided: true, Smooth: true}))
+	}
+	// Coal beds: an additive quad lying inside each bowl's mouth. This is what
+	// sells "brazier" at this camera distance. Without it the bowl is a dark
+	// stone silhouette and the flame appears to grow out of a crate; with it the
+	// bowl has a lit interior and the flame has a source.
+	for i := range w.braziers {
+		b := w.braziers[i]
+		if i >= len(w.slotCoals) {
+			break
+		}
+		if b.lit {
+			g := w.flames[i].glow
+			k := 0.62 + 0.14*g
+			w.slotCoals[i].Scale = gfx3d.V3(k, k, k)
+			a := uint8(math.Round(96 + 70*g))
+			w.slotCoals[i].Mat.Color = color.RGBA{255, 128, 40, a}
+			place(w.slotCoals[i], b.pos, -1.015, true)
+		} else {
+			place(w.slotCoals[i], core.Vec2{}, 0, false)
 		}
 	}
+
 	// Impact rings: flat on the floor, so they are quads and not billboards.
 	for i := 0; i < 12; i++ {
 		w.slotRings = append(w.slotRings, w.addFloorQuad(
@@ -736,29 +763,26 @@ func (w *World) syncActors() {
 			place(w.slotPools[i], core.Vec2{}, 0, false)
 		}
 	}
-	// Braziers: two flame layers each, both painted from that brazier's heat
-	// field this frame. The lower one is wide and dim and sits in the bowl; the
-	// upper one is narrow and bright and licks above it. Their heights still
-	// breathe on slow sines — a heat field gives detail, not overall size — but
-	// two out-of-phase layers never pulse in unison.
+	// Braziers: one flame each, painted from its own heat field this frame. The
+	// size still breathes on slow sines — the heat field gives internal detail,
+	// not overall height — but the field is what makes the tongue wander.
 	for i := range w.braziers {
 		b := w.braziers[i]
-		if 2*i+1 >= len(w.slotFlames) {
+		if i >= len(w.slotFlames) {
 			break
 		}
-		low, high := w.slotFlames[2*i], w.slotFlames[2*i+1]
+		flame := w.slotFlames[i]
 		if b.lit {
 			t := w.clock*7.3 + float64(i)*1.7
-			breath := 1.0 + 0.06*math.Sin(t) + 0.03*math.Sin(t*2.3+1.1)
-			low.Scale = gfx3d.V3(1.30*breath, 1.00*breath, 1)
-			low.Mat.Color = color.RGBA{165, 165, 165, 255}
-			place(low, b.pos, -0.86, true)
-			high.Scale = gfx3d.V3(1.15*breath, 2.05*breath, 1)
-			high.Mat.Color = color.RGBA{255, 255, 255, 255}
-			place(high, b.pos, -1.28, true)
+			breath := 1.0 + 0.05*math.Sin(t) + 0.03*math.Sin(t*2.3+1.1)
+			// The card is anchored so its bottom edge lands just inside the bowl's
+			// rim: the heat field's hottest row is the coal bed, and a bed floating
+			// 20 cm above the floor paints a bright line across the flagstones.
+			flame.Scale = gfx3d.V3(1.25*breath, 1.70*breath, 1)
+			flame.Mat.Color = color.RGBA{255, 255, 255, 255}
+			place(flame, b.pos, -1.66, true)
 		} else {
-			place(low, core.Vec2{}, 0, false)
-			place(high, core.Vec2{}, 0, false)
+			place(flame, core.Vec2{}, 0, false)
 		}
 	}
 

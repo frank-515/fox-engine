@@ -232,6 +232,10 @@ func (e *drawEnv) draw(o *Object, st *Stats) {
 
 	model := o.Model()
 	mv := Mul(e.view, model)
+	// A reflected model (Scale(1,-1,1) to hang a bowl downward, for one) inverts
+	// the winding, so every normal has to be negated after the transform or the
+	// object is lit from inside out.
+	reflected := model.Mirrored()
 	nTris := o.Mesh.TriCount()
 	st.Tris += nTris
 	for t := 0; t < nTris; t++ {
@@ -247,6 +251,9 @@ func (e *drawEnv) draw(o *Object, st *Stats) {
 		// normals win when the mesh has them: a glTF character is smooth and
 		// must not turn into facets because the loader was cheaper.
 		face := model.MulDir(l1.Sub(l0).Cross(l2.Sub(l0)).Normalize()).Normalize()
+		if reflected {
+			face = face.Scale(-1)
+		}
 		if face.IsZero() {
 			continue
 		}
@@ -257,6 +264,11 @@ func (e *drawEnv) draw(o *Object, st *Stats) {
 			ns[0] = model.MulDir(o.Mesh.Normals[i0]).Normalize()
 			ns[1] = model.MulDir(o.Mesh.Normals[i1]).Normalize()
 			ns[2] = model.MulDir(o.Mesh.Normals[i2]).Normalize()
+			if reflected {
+				for k := range ns {
+					ns[k] = ns[k].Scale(-1)
+				}
+			}
 			nWorld = ns[0].Add(ns[1]).Add(ns[2]).Normalize()
 			if nWorld.IsZero() {
 				nWorld = face

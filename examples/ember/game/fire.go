@@ -94,7 +94,7 @@ func (f *fireField) step(frame int64, intensity float64) {
 			src := y - 1
 			// A nudge sideways, larger higher up: this is what makes a flame
 			// tongue wander instead of rising like a curtain.
-			nudge := int(math.Round((hashf(x, int(frame), y) - 0.5) * (0.4 + 1.8*float64(y)/fireH)))
+			nudge := int(math.Round((hashf(x, int(frame), y) - 0.5) * (0.4 + 2.6*float64(y)/fireH)))
 			nudge += int(math.Round(sway * float64(y) / fireH * 3))
 			sx := x + nudge
 			if sx < 0 {
@@ -121,17 +121,20 @@ func (f *fireField) step(frame int64, intensity float64) {
 			// coals and narrow at the tip. This one multiply is what turns a
 			// glowing card into something with the shape of fire.
 			t := float64(y) / float64(fireH-1)
-			half := (float64(fireW) / 2) * (1.02 - 0.44*t)
+			// A parabola-ish taper, not a straight cone: a flame is fat a fifth
+			// of the way up and only narrows near the tip. A linear wedge reads
+			// as a traffic cone with a fire texture on it.
+			half := (float64(fireW) / 2) * (1.05 - 0.52*math.Pow(t, 1.35))
 			d := math.Abs(float64(x) - float64(fireW-1)/2)
 			if q := d / half; q >= 1 {
 				v = 0
 			} else {
-				v *= float32(1 - 0.62*q*q)
+				v *= float32(1 - 0.52*q*q)
 			}
 			// The tip also fades with height: heat that reaches the top of the
 			// grid must not paint a hard edge there.
 			if t > 0.72 {
-				v *= float32(1 - (t-0.72)/0.28*0.85)
+				v *= float32(1 - (t-0.72)/0.28*0.94)
 			}
 			f.heat[y*fireW+x] = v * 0.998
 		}
@@ -188,7 +191,12 @@ func (f *fireField) paint(intensity float64) {
 			c := fireRamp(h)
 			// The tips fade out instead of ending on a hard edge: alpha is what
 			// an additive blend multiplies by.
-			a := math.Pow(float64(h), 0.8) * intensity
+			// The coal bed is fuel, not picture: it exists to feed the field, and
+			// drawn as-is it is a bright horizontal line exactly as wide as the
+			// card — a glowing shelf under the flame. Fading the bottom eighth
+			// makes the fire start just above the bowl's rim, which is where a
+			// brazier's flame actually starts.
+			a := math.Pow(float64(h), 0.8) * intensity * clamp01((float64(h)-0.02)/0.22)
 			i := (py*fireW + x) * 4
 			f.tex.Pix[i+0] = byte(clamp01(float64(c.R)/255*a) * 255)
 			f.tex.Pix[i+1] = byte(clamp01(float64(c.G)/255*a) * 255)
