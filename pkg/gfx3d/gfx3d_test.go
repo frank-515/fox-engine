@@ -216,7 +216,7 @@ func TestTaperFacesPointOutwards(t *testing.T) {
 	// Faces that face away from the axis on the sides, up on the cap, down on the
 	// base: comparing each normal against the direction from the centre of the
 	// solid to the centre of the face catches a flipped quad.
-	centre := V3(0, -0.7, 0)
+	centre := V3(0, 0, 0) // a taper is centred, like a box
 	for tri := 0; tri < m.TriCount(); tri++ {
 		n := m.FaceNormal(tri)
 		// Average of the triangle's own corners, against the frustum's centring.
@@ -236,15 +236,43 @@ func TestTaperFacesPointOutwards(t *testing.T) {
 	}
 }
 
-// The two caps have to be at the requested heights, since callers stack tapers
-// end to end: a limb continues from where the last segment stopped.
+// The two caps have to be at the requested heights: a caller stands a solid on
+// the floor by placing it at y = -h/2, so where the caps land has to be exact.
 func TestTaperSpansRequestedHeight(t *testing.T) {
 	m := Taper(1, 1, 0.4, 0.4, 2)
 	min, max := m.Bounds()
-	if max.Y > 1e-9 || min.Y < -2-1e-9 {
-		t.Fatalf("a taper of height 2 should span y=-2..0, got %v..%v", min.Y, max.Y)
+	if max.Y > 1+1e-9 || min.Y < -1-1e-9 {
+		t.Fatalf("a taper of height 2 should span y=-1..1, got %v..%v", min.Y, max.Y)
 	}
 	if max.X > 0.5+1e-9 || min.X < -0.5-1e-9 {
 		t.Fatalf("the base is 1 wide, so x should stay within ±0.5, got %v..%v", min.X, max.X)
+	}
+}
+
+// Every solid shares one anchor. A box and a taper of the same height, placed at
+// the same y, have to occupy the same slice of the world: that is the property
+// callers rely on when they compute `y = -h/2` to stand something on the floor,
+// and it is what Taper alone used to break by growing upwards from y=0.
+func TestSolidsShareOneAnchor(t *testing.T) {
+	const h = 1.6
+	box := Box(1, h, 1)
+	taper := Taper(1, 1, 0.6, 0.6, h)
+	for _, m := range []*Mesh{box, taper} {
+		min, max := m.Bounds()
+		if math.Abs(min.Y+h/2) > 1e-9 || math.Abs(max.Y-h/2) > 1e-9 {
+			t.Fatalf("a solid of height %v should span y=-%v..%v, got %v..%v",
+				h, h/2, h/2, min.Y, max.Y)
+		}
+	}
+	// And the corner case that started it: stood on the floor at y = -h/2, both
+	// reach exactly the floor and nothing pokes through it.
+	for _, m := range []*Mesh{box, taper} {
+		min, max := m.Bounds()
+		if bottom := max.Y - h/2; math.Abs(bottom) > 1e-9 {
+			t.Fatalf("stood at y=-h/2 the solid should end at the floor, got %v", bottom)
+		}
+		if min.Y >= max.Y {
+			t.Fatalf("degenerate bounds %v..%v", min.Y, max.Y)
+		}
 	}
 }

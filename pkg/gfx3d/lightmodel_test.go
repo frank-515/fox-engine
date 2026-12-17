@@ -99,12 +99,16 @@ func TestFlatPrimitivesAreTwoSided(t *testing.T) {
 	}
 }
 
-// The audit is the question a picture cannot answer. A prop scaled by -1 on Y
-// sits under the floor and draws nothing; before this it looked exactly like a
-// prop that had never been added.
+// The audit is the question a picture cannot answer. A prop whose whole box sits
+// under the floor draws nothing; before this it looked exactly like a prop that
+// had never been added.
+//
+// The mistake this catches is the anchor one: solids are centred, so standing a
+// 3-tall pillar on the floor means y = -1.5, and writing y = +2 instead — the
+// sign flip that every +Y-is-down codebase eventually gets — buries it whole.
 func TestAuditNamesThePropUnderTheFloor(t *testing.T) {
 	w := New()
-	w.Add(&Object{Name: "pillar.sunk", Mesh: Taper(1, 1, 0.8, 0.8, 3), Pos: V3(0, 0.1, 0), Scale: V3(1, -1, 1)})
+	w.Add(&Object{Name: "pillar.sunk", Mesh: Taper(1, 1, 0.8, 0.8, 3), Pos: V3(0, 2, 0)})
 	w.Add(&Object{Name: "rubble.fine", Mesh: Box(0.5, 0.5, 0.5), Pos: V3(1, -0.1, 1)})
 	w.Add(&Object{Name: "actor.hidden", Mesh: Cube(1), Pos: V3(0, -40, 0), Hidden: true})
 

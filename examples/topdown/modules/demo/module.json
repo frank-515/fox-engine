@@ -1,5 +1,0 @@
-{
-  "api": ["emit", "rand", "log"],
-  "tick": "frame",
-  "deterministic": true
-}

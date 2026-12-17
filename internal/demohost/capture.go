@@ -20,6 +20,13 @@ type Source interface {
 	Snapshot() (any, error)
 }
 
+// frameSource is a source that can hand back the finished frame: both layers,
+// flattened. A source that cannot is captured as the world layer alone, which is
+// what every single-canvas demo did before the split.
+type frameSource interface {
+	Buffer() *ebiten.Image
+}
+
 type sizedSource interface {
 	Size() (int, int)
 }
@@ -117,6 +124,15 @@ func (c *Capture) Update(ctx *engine.Ctx) {
 // Draw writes both artefacts for the chosen frame, then exits the process. A
 // capture run is a tool invocation, not a game session.
 func (c *Capture) Draw(ctx *engine.Ctx, dst *ebiten.Image) {
+	// The picture a baseline holds is the finished frame, so a source that can
+	// flatten its own layers wins over the world canvas this module was handed.
+	// Otherwise every capture of a game with a HUD would silently photograph the
+	// room and leave the numbers out.
+	if f, ok := c.src.(frameSource); ok {
+		if img := f.Buffer(); img != nil {
+			dst = img
+		}
+	}
 	if dst == nil || c.frame < c.at || ctx.Clock.Elapsed < c.settle {
 		return
 	}

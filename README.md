@@ -1,42 +1,36 @@
 # Fox Engine
 
-A small, modular 2D game engine for Go, built on [Ebitengine](https://ebitengine.org).
+A small, modular 2D/3D game engine for Go, built on [Ebitengine](https://ebitengine.org).
 
-> Status: **phase 19 — portable** (`v0.19.0-portable`). The engine now ships the
-> things that make it someone else's problem to use: **MIT licence**, **CI that
-> gates a pull request** (format, vet, tests, doc numbers, demo registry, build,
-> plus a scaffold round trip) with the GPU jobs on a macOS nightly, and one
-> command — `go run ./cmd/fox-new -name hello` — that writes **two files** and
-> registers a playable demo. Internally, the UI layer's six per-kind switches
-> collapsed into one **behaviour table** (`pkg/ui/kind.go`), and the architecture
-> test's two long-standing blind spots are now explicit, reasoned allow-edges.
-> Five demos prove "general": a top-down shooter, a side-view platformer, a
-> settings/chat lab, an enchantment table and a 3D fox showcase, built on the same
-> packages with no shared gameplay code. Every one of them is also drivable
-> headlessly, by name and by coordinate. Per-item evidence:
-> [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
+> Status: **one game, not seven demos**. Everything in this repository now exists
+> to ship one thing — **《余烬擂台》Ember Ring**, a top-down arena fighter in a lit
+> stone hall — and the other six capability demos (top-down shooter, platformer,
+> settings lab, enchantment table, crate playground, 3D showcase) are gone: tag
+> `demos-freeze` still has them. What that buy-in produced: a **two-layer
+> presenter** (the world slides by a sub-pixel remainder, the interface never
+> does — that is the difference between a gliding camera and a shivering HUD),
+> **solids with one anchor** (`Box` and `Taper` are both centred, so "stand it on
+> the floor" is `y = -h/2` everywhere and nowhere is a `Scale(1,-1,1)`), and a
+> headless acceptance suite that drives the actual game instead of a sampler of
+> demos. Per-item evidence: [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
 
-![The platformer demo: a fox on a sloped ramp with grass caps, parallax hills behind](docs/img/baselines/platformer.png)
+![Ember Ring: the fox in a lit stone hall, braziers throwing pools of light, hounds closing in](docs/img/baselines/ember.png)
 
-![The 3D showcase: a fox statue on a lit plinth in a hall, with a light panel, an exhibit list and a turntable preview](docs/img/baselines/diorama.png)
-
-![The chat page: a log whose messages wrap and clip, an input row with a send button, a 200-row contact list and a 216-cell bag grid](docs/img/baselines/uilab-chat.png)
+![The same engine on the third map: the tomb, three hounds, a fire wall](docs/img/baselines/ember-tomb.png)
 
 ## What this is
 
-A reusable engine library, not a game. The engine stays thin; capabilities come
-as modules that you opt into.
+An engine library plus the one game that keeps it honest. The engine stays thin;
+capabilities come as modules you opt into.
 
 ```go
 cam := camera.New(480, 270)
-rd := render.New(cam)      // sprites pushed during Draw, sorted and blitted at 500
-cam.Bounds = core.R(0, 0, 900, 400)
-cam.Follow = true
+rd := render.New(cam)      // sprites pushed during Draw, sorted and blitted
 
 eng := engine.New(engine.Config{Title: "Fox Shooter", Width: 480, Height: 270})
 eng.Add(newWorld(cam, rd), rd, debug.New())
 if err := eng.Run(); err != nil {
-	log.Fatal(err)
+    log.Fatal(err)
 }
 ```
 
@@ -46,62 +40,34 @@ registers modules, it does not own them.
 ## Quick start
 
 ```bash
-go run ./cmd/fox                       # the picker: one window, every demo, Enter to play
-go run ./cmd/fox list                  # every demo, its directory, what it is
-go run ./cmd/fox run diorama -menu     # start one, flags passed through
-go run ./cmd/fox launcher              # ~/Desktop/fox-launcher: double-clickable .command files + index.html
+make run      # the game: Ember Ring, a real window, arrow keys and space
+make build    # the one binary this repository ships: dist/ember
+make app dmg  # dist/Ember Ring.app and dist/Ember Ring.dmg, ad-hoc signed
 ```
 
-Every one of those opens a real window. A hidden window is opt-in only
-(`FOX_HIDDEN=1`, or a capture via `FOX_CAPTURE`) and the run says so on stderr
-when it happens — "no window appeared" and "there is no window" must not look
-the same from the outside.
+`WASD` / arrows move, `J` attacks, `K` dashes, `L` throws fire, `I` swaps form,
+`Enter` starts, `Esc` pauses (the pause screen lives on the interface layer, like
+every other piece of text), `F10` settings, `F11` fullscreen, `F1` frame panel,
+`F2` wireframe, `F3` state sections.
 
-`fox launcher` is the "one entry point" answer for a person at this machine: a
-browser cannot start a process, so each card in the generated `index.html`
-corresponds to a `.command` file that Finder opens on double-click — including
-`fox-menu.command`, the picker, which is the one to double-click first. Regenerate
-anything time the demo table changes; the files carry the absolute repository
-path and fail loudly if the repository moved.
-
-The Makefile is the same thing one flag at a time:
+The Makefile is the same thing one target at a time:
 
 ```bash
-make run     # launches examples/topdown
-make run-platformer # launches examples/platformer (the side-view demo)
-make run-crates     # launches the Box2D sandbox (solver wireframe on F2)
-make run-uilab      # launches the UI demo (tabs, sliders, toggles, dialog)
-make shot-ui        # renders the UI demo's three pages and its dialog
-make run-enchant    # launches the enchantment-table demo (floating windows, slots, drag)
-make shot-enchant   # renders it four ways: table, bag, settings, light skin
-make run-diorama    # launches the 3D showcase: orbit camera, lit statue, OBJ crate, turntable UI
-make shot-diorama   # renders it three ways: hall, title, crate exhibit
-make arch    # the layering check, uncached (it shells out to `go list`)
-make test    # the unit tests
-make race    # same, with the race detector (needs a working cgo link; see Makefile)
-make shot    # renders one frame to dist/capture/ and exits
-make atlas   # re-packs examples/topdown/assets/images/actors into one sheet
-make pak     # packs the asset directory into dist/game.pak
-make shot-pak # renders a frame from the packed build (dist/capture-pak/)
-make shot-fx  # renders the first frame with a live hitstop, sparks and a number
-make run-prod # runs the demo straight out of dist/game.pak
-make mcp     # serves the MCP bridge on stdio, for an AI assistant
-make headless      # drives the demos with no window: JSON commands on stdin
-make headless-check # 155 acceptance checks: determinism, input, widgets, byte-identical frames
-make check   # format, vet, layering, test, doc numbers, demo registry
-make visreg  # compare fresh captures against the fourteen committed baselines
-make baseline # refresh those baselines
-make playtest # let the demo play itself, then judge the report
-make bench   # rigid body benchmarks at the engine's performance target
-make font    # re-cut the CJK font (needs fonttools; see docs/ACCEPTANCE.md)
-make lint    # needs golangci-lint installed
+make test      # the unit tests
+make arch      # the layering check, uncached (it shells out to `go list`)
+make race      # same tests under the race detector (needs Xcode's linker)
+make check     # fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability
+make visreg    # compare fresh captures against the three committed baselines
+make baseline  # refresh those baselines
+make shot      # renders one frame to dist/capture/ and exits
+make headless  # drives the game with no window: JSON commands on stdin
+make headless-check # the acceptance checks: determinism, input, frames, window parity
+make soak      # 3000 frames, fails if memory climbs
+make mcp       # serves the MCP bridge on stdio, for an AI assistant
+make trailer   # records the 30-second promo (needs swift; ~5 minutes)
+make bench     # rigid body benchmarks at the engine's performance target
+make lint      # needs golangci-lint installed
 ```
-
-`WASD` / arrows move the fox, `Space` fires, `M` mutes, `F5` force-reloads every
-asset, `F1` toggles the frame panel, `F2` toggles the wireframe layer, `Esc` quits.
-Walk into a wall to feel the shake. Edit any png under
-`examples/topdown/assets/` while it runs and the sprite changes within a quarter
-second — that is [docs/ASSETS.md](docs/ASSETS.md).
 
 ## What works today
 
@@ -117,8 +83,8 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | Camera: zoom, level bounds, smooth follow, screen shake, pick/unproject | done |
 | Chinese/Japanese/Korean text with cached glyphs (Fusion Pixel 12px) | done |
 | Debug wireframe layer (boxes, lines, crosses) | done, `F2` |
-| AI development bridge: MCP server, 48 tools in 10 providers | done, [docs/MCP.md](docs/MCP.md) |
-| Headless mode: invisible window, 27 commands, 28 MCP tools, frames byte-identical to the window | done, [docs/HEADLESS.md](docs/HEADLESS.md) |
+| AI development bridge: MCP server, 50 tools in 11 providers | done, [docs/MCP.md](docs/MCP.md) |
+| Headless mode: invisible window, JSON commands, frames byte-identical to the window | done, [docs/HEADLESS.md](docs/HEADLESS.md) |
 | Frame capture and inspection: PNG, zoom, colour sampling, scene dump | done, `fox_frame` / `fox_zoom` / `fox_pixels` / `fox_scene` |
 | Extending the bridge: `Provider` in Go, `mcp/tasks.json` for commands | done |
 | ECS over donburi: deferred destroy, `Position`/`Velocity`/`Name`, `Flush` at frame end | done, [docs/SUBSYSTEMS.md](docs/SUBSYSTEMS.md) |
@@ -137,8 +103,6 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | UI skins as tokens: one `Theme` struct (16 colours + 6 metrics), three presets (dark, light, ember), swap at runtime | done, `ui.Themes()` |
 | Floating windows: draggable by the title bar, raised on press, clipped bodies, close boxes, children follow | done |
 | Item slots: hover, click, drag out, drop in, exchanged on drop — the Minecraft shape | done |
-| Welcome demo (`examples/uilab`): a settings screen with four pages (audio, image, keys, chat), a confirmation dialog and live readouts | done, `make run-uilab` |
-| Fourth demo (`examples/enchant`): an enchantment table — two slots, three priced options, a scrolled bag, a settings window with live skin swap | done, `make run-enchant` |
 | Widgets over the protocol: `ui` / `click` / `hover` / `drag` / `scroll` / `type`, listed by name and tree depth, hit by coordinate | done, `fox_headless_ui` / `_click` / `_hover` / `_drag` / `_scroll` / `_type` |
 | Tilemaps: Tiled `.tmx` → plain data, culled renderer, flip flags, object layers | done, package + tests (first game use lands with the platformer) |
 | Dependency audit with a written ledger of what is in and what is out | done, [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) |
@@ -152,15 +116,13 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | Pixel snapping so a smoothly following camera cannot make the art shimmer | done, `render.Snap` |
 | Simple 3D: `Box`/`Plane`/`Taper`/OBJ meshes, perspective + orbit camera, directional light, backface cull, near clip, adaptive subdivision, painter sort, texture batching, billboards | done, `pkg/gfx3d` (27 tests) |
 | 3D anywhere a rectangle is: the same `World.Draw(dst, rect, cam)` fills the screen or an 110×94 UI turntable (`ui.Custom` + `OnDraw`) | done |
-| Fifth demo (`examples/diorama`): a fox showcase — hall, lit statue, OBJ crate, ember billboards, light panel, exhibit list with live preview | done, `make run-diorama` |
 | Text that wraps: UAX #14 breaks from go-text, Chinese kinsoku (`。` never opens a line, `（` never closes one), a face chain for fallback, and `Has`/`Missing` so a missing glyph is reported rather than hidden | done, `pkg/text` (`Wrap`, `DrawSpans`, `WithFallback`) |
 | Virtualised data: variable-height `Rows` (prefix sums, binary-search hit test, pixel scrolling) and `Grid` (cells are arithmetic, not nodes) — 1000 rows touch at most a dozen | done, `pkg/ui` (`Rows`, `Grid`, `Field`) |
 | Layout helpers instead of hand-written rects: nine anchors + `Place`, `VBox`/`HBox` flows, `Theme.Inset` | done, `pkg/ui/layout.go` |
-| Visual regression: nine baselines compared pixel by pixel, three of them the enchant demo in two skins | done, `make visreg` |
-| Automated playtest: a bot plays 300 frames, thresholds judge the report | done, `make playtest` |
+| Visual regression: three baselines compared pixel by pixel, all three the game | done, `make visreg` |
+| The game plays itself headlessly and the report is judged: waves, kills, damage taken, boss phases | done, `make headless-check`, `-duel` |
 | `-race` on the whole tree (Xcode SDK + a checkptr exception for the Box2D port) | done, `make race` |
 | Font subsetting: 7.3 MB → 741 KB, `game.pak` 324 KB | done, `make font` |
-| Second demo (`examples/platformer`), zero asset files, same engine packages | done |
 
 ## Design in one screen
 
@@ -187,7 +149,7 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | File | Content |
 | --- | --- |
 | [docs/STATUS.md](docs/STATUS.md) | Where the engine is now, what is missing, and the four candidate next steps |
-| [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | The twelve gaps and the shimmer/clipping fixes: what was done, the evidence, the command to re-run |
+| [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | Every round, what was done, the evidence, the command to re-run |
 | [PLAN.md](PLAN.md) | Roadmap, architecture, milestones, dependency list |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Every locked-in decision and why |
 | [docs/adr/](docs/adr/) | Architecture decision records: [three-phase loop](docs/adr/0001-three-phase-loop.md), [draw queue](docs/adr/0002-immediate-mode-draw-queue.md), [ECS and physics](docs/adr/0003-ecs-and-physics.md), [assets](docs/adr/0004-asset-pipeline.md), [gameplay and impact](docs/adr/0005-gameplay-feedback.md), [ecosystem and dependencies](docs/adr/0006-ecosystem.md) |
@@ -198,7 +160,7 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 | [docs/GAMEPLAY.md](docs/GAMEPLAY.md) | Prefabs, attributes, particles, feedback, audio: APIs and measured numbers |
 | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) | Every direct dependency, where it is used, and the eight candidates that were rejected |
 | [docs/MCP.md](docs/MCP.md) | The MCP bridge: tools, security model, capture contract |
-| [docs/HEADLESS.md](docs/HEADLESS.md) | The headless mode: why an invisible window, the 21 commands, the 75 checks, the traps |
+| [docs/HEADLESS.md](docs/HEADLESS.md) | The headless mode: why an invisible window, the commands, the checks, the traps |
 
 ## Requirements
 
@@ -207,4 +169,4 @@ second — that is [docs/ASSETS.md](docs/ASSETS.md).
 
 ## License
 
-TBD.
+MIT.

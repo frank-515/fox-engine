@@ -43,19 +43,12 @@ import (
 
 func main() {
 	var (
-		gameName = flag.String("game", "platformer", "which world to host: platformer | topdown | uilab | enchant | diorama | sokoban")
-		assetsD  = flag.String("assets", "", "asset directory (topdown; empty means the demo default)")
-		hud      = flag.Bool("hud", true, "draw the shooter's readout panel (topdown only)")
-		overlay  = flag.Bool("overlay", false, "turn the F1/F3 debug overlay on (its text lands in scene.json as debug[])")
-		auto     = flag.Bool("auto", false, "let the demo play itself (same as the window's FOX_AUTO=run)")
-		bag      = flag.Bool("bag", false, "open the enchant demo's bag window at frame 0")
-		set      = flag.Bool("set", false, "open the enchant demo's settings window at frame 0")
-		theme    = flag.String("theme", "", "enchant demo's opening skin: dark | light | ember")
-		menu     = flag.Bool("menu", false, "open the diorama on its title screen")
-		exhibit  = flag.String("exhibit", "", "diorama: select an exhibit at frame 0 (fox | crate | ember)")
-		uTab     = flag.Int("tab", 0, "uilab: which page to open at frame 0 (0 音频, 1 图像, 2 按键, 3 聊天)")
-		uModal   = flag.Bool("modal", false, "uilab: open the confirm dialog at frame 0")
-		level    = flag.Int("level", 0, "sokoban: which room to open at frame 0 (1..8, 0 = first)")
+		gameName = flag.String("game", "ember", "which world to host: ember")
+		overlay  = flag.Bool("overlay", false, "turn the debug overlay on (its text lands in scene.json as debug[])")
+		auto     = flag.Bool("auto", false, "let the game play itself (same as the window's FOX_AUTO_BOOL=1)")
+		mapIdx   = flag.Int("map", 0, "which room to build: 0 Ember Ring, 1 Pillar Hall, 2 Lantern Tomb")
+		formIdx  = flag.Int("form", 0, "which fire shape to start in: 0 pool, 1 wall")
+		seed     = flag.Uint64("seed", 1, "run seed: the same seed and inputs give the same run")
 		tps      = flag.Int("tps", 60, "Ebiten updates per second; 0 = uncapped (commands are batched either way)")
 		visible  = flag.Bool("visible", false, "show the window, for debugging a headless-only failure")
 		quiet    = flag.Bool("quiet", false, "no per-command log lines on stderr")
@@ -63,15 +56,11 @@ func main() {
 	flag.Parse()
 
 	world, err := demos.Build(*gameName, demos.Options{
-		Auto:      *auto,
-		AssetsDir: *assetsD,
-		HUD:       *hud,
-		Debug:     *overlay,
-		Start: demos.Start{
-			Tab: *uTab, Modal: *uModal,
-			Bag: *bag, Settings: *set, Theme: *theme,
-			Menu: *menu, Exhibit: *exhibit, Level: *level,
-		},
+		Auto:  *auto,
+		Debug: *overlay,
+		Arena: *mapIdx,
+		Form:  *formIdx,
+		Seed:  *seed,
 	})
 	if err != nil {
 		log.Fatalf("headless: %v", err)

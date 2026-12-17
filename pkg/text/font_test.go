@@ -10,7 +10,7 @@ import (
 
 // fontPath is the font the demo ships. Tests that need real glyphs skip when it
 // is missing instead of failing, so a stripped checkout still passes.
-const fontPath = "../../examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf"
+const fontPath = "../../assets/fonts/fusion-pixel-12px-sc.ttf"
 
 func TestLoadRejectsBadInput(t *testing.T) {
 	if _, err := LoadBytes([]byte("not a font"), 12); err == nil {

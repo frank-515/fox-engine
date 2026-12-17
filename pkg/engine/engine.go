@@ -484,15 +484,40 @@ func (e *Engine) Render() *ebiten.Image {
 
 	start := time.Now()
 	for _, m := range e.draws {
-		m.Draw(e.ctx, e.screen.Buf)
+		dst := e.screen.Buf
+		// A drawer that says it is interface draws onto the layer that never
+		// slides. Text is the reason the layer exists: a menu caught in the
+		// camera's sub-pixel motion shivers, and no font fixes that.
+		if l, ok := m.Drawer.(InterfaceLayer); ok && l.OnInterface() {
+			dst = e.screen.UI
+		}
+		m.Draw(e.ctx, dst)
 	}
 	e.stats.DrawMS = millis(time.Since(start))
 
-	return e.screen.Buf
+	// The frame a photograph contains is both layers flattened. Modules drew
+	// into the world layer; whatever they put on the interface layer has to be
+	// in the picture too, or a baseline would silently lose the HUD.
+	return e.screen.Compose()
 }
 
-// Buffer returns the logical canvas without drawing anything into it.
-func (e *Engine) Buffer() *ebiten.Image { return e.screen.Buf }
+// InterfaceLayer is the optional interface a Drawer implements to be handed the
+// interface canvas instead of the world canvas.
+//
+// It exists because "draw over the game" and "draw on the game" are different
+// requests. A HUD, a menu, a counter are read, so they must land on whole
+// pixels; a spark, a shadow, a projected arc are part of the picture, so they
+// move with it. The engine cannot guess which one a Drawer is, so the Drawer
+// says so — one method, no changes to Draw's signature, and a module that does
+// not implement it keeps drawing exactly where it always did.
+type InterfaceLayer interface {
+	OnInterface() bool
+}
+
+// Buffer returns the logical canvas without drawing anything into it: both
+// layers, composited. It is the frame a capture or a movie frame wants, not the
+// pair the presenter keeps apart.
+func (e *Engine) Buffer() *ebiten.Image { return e.screen.Compose() }
 
 // Screen is the logical canvas and its presenter. A world with a camera that
 // moves continuously writes Screen().OffX/OffY from a gfx3d.SubPixel, which is

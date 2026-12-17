@@ -53,18 +53,14 @@ func (p *headlessProvider) Tools() []*Tool {
 				"The game runs with a hidden window: no frame is ever presented, but the picture is real, so frame works. " +
 				"Call fox_headless_stop when done; only one game runs at a time.",
 			Schema: objSchema(map[string]any{
-				"game":    strProp("which demo to host (default platformer): " + strings.Join(demos.Names(), ", ")),
-				"auto":    boolProp("let the demo play itself (topdown: walk and shoot)", false),
-				"hud":     boolProp("draw the shooter's readout panel (topdown only)", true),
-				"overlay": boolProp("start with the F1/F3 debug overlay on (topdown only)", false),
-				"assets":  strProp("asset directory for topdown; default examples/topdown/assets"),
+				"game":    strProp("which demo to host (default ember): " + strings.Join(demos.Names(), ", ")),
+				"auto":    boolProp("let the game play itself", false),
+				"overlay": boolProp("start with the debug overlay on", false),
+				"map":     intProp("which room to build: 0 Ember Ring, 1 Pillar Hall, 2 Lantern Tomb", 0),
+				"form":    intProp("which fire shape to start in: 0 pool, 1 wall", 0),
+				"seed":    intProp("run seed: the same seed and inputs give the same run", 1),
 				"rebuild": boolProp("force a rebuild of dist/fox-headless", false),
 				"tps":     intProp("Ebiten updates per second; commands are batched, so this barely matters", 60),
-				"bag":     boolProp("enchant only: open the bag window at frame 0", false),
-				"set":     boolProp("enchant only: open the settings window at frame 0", false),
-				"theme":   strProp("enchant only: opening skin, dark | light | ember"),
-				"menu":    boolProp("diorama only: open on the title screen", false),
-				"exhibit": strProp("diorama only: exhibit at frame 0, fox | crate | ember"),
 			}),
 			Handler: s.toolHeadlessStart,
 		},
@@ -489,29 +485,17 @@ func (s *Server) toolHeadlessStart(ctx context.Context, args map[string]any) (*c
 	if argBool(args, "auto", false) {
 		flags = append(flags, "-auto")
 	}
-	if v := argString(args, "assets", ""); v != "" {
-		flags = append(flags, "-assets", v)
-	}
-	if !argBool(args, "hud", true) {
-		flags = append(flags, "-hud=false")
-	}
 	if argBool(args, "overlay", false) {
 		flags = append(flags, "-overlay")
 	}
-	if argBool(args, "bag", false) {
-		flags = append(flags, "-bag")
+	if v := argInt(args, "map", 0); v != 0 {
+		flags = append(flags, "-map", fmt.Sprint(v))
 	}
-	if argBool(args, "set", false) {
-		flags = append(flags, "-set")
+	if v := argInt(args, "form", 0); v != 0 {
+		flags = append(flags, "-form", fmt.Sprint(v))
 	}
-	if v := argString(args, "theme", ""); v != "" {
-		flags = append(flags, "-theme", v)
-	}
-	if argBool(args, "menu", false) {
-		flags = append(flags, "-menu")
-	}
-	if v := argString(args, "exhibit", ""); v != "" {
-		flags = append(flags, "-exhibit", v)
+	if v := argInt(args, "seed", 1); v != 1 {
+		flags = append(flags, "-seed", fmt.Sprint(v))
 	}
 	if tps := argInt(args, "tps", 60); tps >= 0 {
 		flags = append(flags, "-tps", fmt.Sprint(tps))

@@ -4,6 +4,37 @@ All notable changes to Fox Engine. Phases follow `PLAN.md`.
 
 ## [Unreleased]
 
+第三十三期：**只剩一个游戏**。七个能力 demo 删除（tag `demos-freeze` 保留最后一个含它们的
+提交），仓库只留《余烬擂台》Ember Ring；顺带把上一轮判定为「值得改但该单独一轮」的两件事做掉：
+两层 presenter 与统一的基本体锚点。详见 `docs/ACCEPTANCE.md` ㊽。
+
+### Added
+- `engine.Screen` 分两层：`Buf`（世界层，吃相机亚像素余量）、`UI`（界面层，只吃整数偏移）、
+  `Compose()`（两层合影，抓帧/录像读它）、`LayerOffset(fractional bool)`（呈现策略，纯函数）。
+- `engine.InterfaceLayer`（`OnInterface() bool`）：模块声明自己画在界面层，`Draw` 签名不变。
+- `gfx3d.Taper` 改为与 `Box` 一样三轴居中；新增 `TestSolidsShareOneAnchor` 钉住语义。
+- `make visreg-update` 之外，`internal/visreg -table -update` 只领真的动了的基线。
+- `examples/ember/game/introspect.go`：`Hierarchy()`，让 ember 满足 `headless.Hierarchical`。
+- `assets/fonts/fusion-pixel-12px-sc.ttf`：字体上移到仓库级（示例可以死，资产不能）。
+
+### Changed
+- 删除 `examples/{crates,diorama,enchant,platformer,sokoban,topdown,uilab}`、`cmd/fox`、
+  `internal/gltfmk`、`internal/playtest`、`internal/headlesscheck/{diorama,lights,lua}.go`、
+  Makefile 里 30 多个 demo 专属 target、`docs/img/baselines/` 里 23 张 demo 基线。
+- 基线从 26 张降到 3 张，全部来自这款游戏：`ember`、`ember-hounds`、`ember-tomb`。
+- `internal/headlesscheck` 改为驱动 ember（15 条 + 1 条 parity），`cmd/fox-headless` 的 flag
+  改为 `-game ember`。
+- `demohost.Capture` 优先读 `frameSource.Buffer()`（两层合影），否则抓帧会只拍到世界层。
+- `demohost.Pause` 实现在界面层：暂停菜单是读的，不该跟着相机抖。
+- 火盆碗口不再用 `Scale(1,-1,1)` 翻碗口（镜像会把绕序一起翻过来，那只碗一直画的是内壁），
+  改成底部宽、口部窄的 taper，位置改为 `y = -h/2`。
+- `docs/STATUS.md` 数字：68 包 / 870 测试 / 约 69.1k 行 / 3 基线；README 按「只有一个游戏」重写。
+
+### Fixed
+- **上下键是反的**：`move.up` 让 z 增加，而相机在 -Z 看向 +Z，等于「上」朝镜头走。键盘与 bot
+  的同一套映射一起改。抓到它的是 headless 的「按住 up 读回 z」。
+- **`Reset` 漏了相机前瞻 `lead`**：同一个种子重放到第 120 帧的摘要和全新一局不同。已清。
+
 第三十二期：**运行时保障（R9）**。前两期把脚本层换成 Lua、把发行链路打通；这期回答"跑四个小时
 还是不是好的"：F3 有一栏内存、`make soak` 会为"每帧漏一点"变红、每个包有稳定级别、
 Windows 至少能编译。详见 `docs/DECISIONS.md` 四十五、`docs/ACCEPTANCE.md` ㊷、

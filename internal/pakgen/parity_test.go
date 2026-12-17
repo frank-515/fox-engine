@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,9 +18,6 @@ import (
 	"github.com/frank-515/fox-engine/pkg/pak"
 )
 
-// exampleAssets is the demo's asset directory, relative to this package.
-const exampleAssets = "../../examples/topdown/assets"
-
 // TestPackedAssetsMatchTheSource is the claim the .pak format is built on: what
 // the game decodes out of a container is byte-for-byte, and then pixel-for-pixel,
 // what it decodes out of the source directory.
@@ -30,12 +29,14 @@ const exampleAssets = "../../examples/topdown/assets"
 // directly: bytes first (that is what the SHA-256 list promises), then the
 // decoded pixel buffer (that is what the renderer actually consumes).
 func TestPackedAssetsMatchTheSource(t *testing.T) {
-	if _, err := os.Stat(filepath.Join(exampleAssets, "manifest.json")); err != nil {
-		t.Skipf("demo assets not present: %v", err)
-	}
+	// The asset directory is built here rather than borrowed from a demo: this
+	// test is about the container and the manifest, and a demo that changes its
+	// art must not be able to change what it proves.
+	src := t.TempDir()
+	writeFixture(t, src)
 
 	dst := filepath.Join(t.TempDir(), "game.pak")
-	st, err := pak.Write(dst, exampleAssets)
+	st, err := pak.Write(dst, src)
 	if err != nil {
 		t.Fatalf("pack: %v", err)
 	}
@@ -52,7 +53,7 @@ func TestPackedAssetsMatchTheSource(t *testing.T) {
 	// Every listed file must decode to the same bytes and the same pixels as the
 	// file on disk. The manifest is what the loader will ask for, so the list is
 	// the right set of paths to walk.
-	raw, err := os.ReadFile(filepath.Join(exampleAssets, "manifest.json"))
+	raw, err := os.ReadFile(filepath.Join(src, "manifest.json"))
 	if err != nil {
 		t.Fatalf("read manifest: %v", err)
 	}
@@ -76,7 +77,7 @@ func TestPackedAssetsMatchTheSource(t *testing.T) {
 	}
 
 	for p := range paths {
-		disk, err := os.ReadFile(filepath.Join(exampleAssets, filepath.FromSlash(p)))
+		disk, err := os.ReadFile(filepath.Join(src, filepath.FromSlash(p)))
 		if err != nil {
 			t.Fatalf("%s: read from disk: %v", p, err)
 		}
@@ -102,6 +103,54 @@ func TestPackedAssetsMatchTheSource(t *testing.T) {
 		}
 		if !samePixels(srcImg, pakImg) {
 			t.Fatalf("%s: decoded pixels differ between source and pak", p)
+		}
+	}
+}
+
+// fixtureManifest lists exactly what writeFixture puts on disk. Images plus the
+// manifest is the smallest scene the loader accepts, which is the point: the pak
+// format is not allowed to depend on a demo shipping a font or an audio bed.
+const fixtureManifest = `{
+  "version": 1,
+  "scenes": {
+    "level": {
+      "images": ["images/dot.png", "images/strip.png"]
+    }
+  }
+}`
+
+// writeFixture lays out two images of different sizes into dir: a 3x2 with an
+// alpha ramp and a 1x5 strip. Two sizes because a container that lost a row or
+// a column would still "decode" a single square.
+func writeFixture(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "images"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(fixtureManifest), 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dot := image.NewNRGBA(image.Rect(0, 0, 3, 2))
+	for y := 0; y < 2; y++ {
+		for x := 0; x < 3; x++ {
+			dot.SetNRGBA(x, y, color.NRGBA{R: uint8(30 * x), G: uint8(80 * y), B: 200, A: uint8(255 - 40*x - 40*y)})
+		}
+	}
+	strip := image.NewNRGBA(image.Rect(0, 0, 1, 5))
+	for y := 0; y < 5; y++ {
+		strip.SetNRGBA(0, y, color.NRGBA{R: 250, G: uint8(20 * y), B: 10, A: 255})
+	}
+	for name, img := range map[string]*image.NRGBA{"images/dot.png": dot, "images/strip.png": strip} {
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("%s: create: %v", name, err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			f.Close()
+			t.Fatalf("%s: encode: %v", name, err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatalf("%s: close: %v", name, err)
 		}
 	}
 }

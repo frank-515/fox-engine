@@ -106,7 +106,7 @@ func TestThemeInsetShrinksByPadding(t *testing.T) {
 
 func loadFont(t *testing.T) *foxtext.Font {
 	t.Helper()
-	const path = "../../examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf"
+	const path = "../../assets/fonts/fusion-pixel-12px-sc.ttf"
 	if _, err := os.Stat(path); err != nil {
 		t.Skip("font asset not present: ", err)
 	}

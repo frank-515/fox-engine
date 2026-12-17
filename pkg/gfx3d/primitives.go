@@ -127,27 +127,34 @@ func Quad(w, h float64) *Mesh {
 	return m
 }
 
-// Taper returns a frustum: a rectangle at y=0 narrowing or widening into another
-// rectangle at y=-h. It grows upwards, because +Y points down in this renderer,
-// and it is centred on the origin in X and Z.
+// Taper returns a frustum: a rectangle of bw x bd at the bottom narrowing or
+// widening into a tw x td rectangle at the top, h tall.
 //
 // A box can only make a crate. Everything that has to look carved — a statue's
 // limb, a tree trunk, a roof, a bone — is a box whose ends differ, and stacking
 // boxes to fake that gives the stepped silhouette that reads as "programmer art"
 // from across the room. Taper(bw, bd, tw, td, h): bottom width and depth, top
 // width and depth, height.
+//
+// It is centred on the origin exactly like Box, in all three axes. That shared
+// anchor is the point: a solid of height h placed at y has its bottom at y+h/2
+// and its top at y-h/2 whether it is a box or a taper. Taper used to grow
+// upwards from y=0 instead, so a pillar authored the same way as a crate stood
+// on the floor while the crate sank, and the fix at the call site was a
+// Scale(1,-1,1) that quietly made every later height edit wrong. One anchor,
+// one rule. To stand a solid on the floor, put it at y = -h/2.
 func Taper(bw, bd, tw, td, h float64) *Mesh {
 	m := &Mesh{}
 	bx, bz := bw/2, bd/2
 	tx, tz := tw/2, td/2
-	top := -h
+	bottom, top := h/2, -h/2
 
 	// Corner order: bottom 0..3 counter-clockwise from (-x,-z), then the same at
 	// the top. Each face is wound so its normal points out of the solid.
-	b0 := V3(-bx, 0, -bz)
-	b1 := V3(bx, 0, -bz)
-	b2 := V3(bx, 0, bz)
-	b3 := V3(-bx, 0, bz)
+	b0 := V3(-bx, bottom, -bz)
+	b1 := V3(bx, bottom, -bz)
+	b2 := V3(bx, bottom, bz)
+	b3 := V3(-bx, bottom, bz)
 	t0 := V3(-tx, top, -tz)
 	t1 := V3(tx, top, -tz)
 	t2 := V3(tx, top, tz)
@@ -161,7 +168,7 @@ func Taper(bw, bd, tw, td, h float64) *Mesh {
 	// +X and -X.
 	addQuad(m, [4]Vec3{b1, b2, t2, t1}, uv, false)
 	addQuad(m, [4]Vec3{b3, b0, t0, t3}, uv, false)
-	// The cap at y=-h points up, the base at y=0 points down.
+	// The top cap points up, the bottom cap points down.
 	addQuad(m, [4]Vec3{t0, t1, t2, t3}, uv, false)
 	addQuad(m, [4]Vec3{b3, b2, b1, b0}, uv, false)
 	return m

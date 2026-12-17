@@ -34,8 +34,8 @@
 | 打包 | `atlasgen` 图集工具、`pakgen` → `.pak`（zip + 清单 + 逐文件 SHA-256）、字体子集化（7.3 MB → 741 KB） |
 | 画面 | **着色器**：精灵可挂 Kage（`Sprite.Shader`/`Uniforms`）；**后处理链**：世界 → 离屏目标 → N 个全屏 pass（两池 ping-pong、半分辨率、加法混合）→ 屏幕；内置 11 段（dissolve/outline/wave/scanline/grayscale/radial + bright/blur/vignette/chromatic/crt），`Bloom` 配方现成；坐标系跟 device scale 与图集偏移无关（D-370） |
 | 调试 | F1 浮层（FPS/帧时间/alpha/缩放）、F3 分区（`Section{Title,Lines}`：场景树、每总线电平表、素材计数）、F2 线框；**浮层文本可无头 dump**（`overlay` 命令 + `scene.json.debug[]`） |
-| 工程 | 视觉回归（26 张基线逐像素比对，表驱动）、自动 playtest（机器人跑 300 帧 + 阈值判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表；`doccheck`/`democheck` 挡文档漂移与注册表漂移；**PR 门禁在 CI 上跑（Linux：fmt/vet/test/doc/registry/build + 脚手架往返），GPU 作业走 macOS nightly**；MIT 许可证；**`fox new` 一条命令开新 demo** |
-| 本地化 | `pkg/i18n`：zh/en 两张平铺文本表（65 键）、`T/SetLang/Lang/Langs/N/NativeName`；未知语言回退 zh 不 panic；数字按 locale 走 `message.Printer`（en 下 12345 → `12,345`）；设置页语言行即时生效、写盘、重建整页；`i18ncheck` 挡三种漂移（代码键 ⊆ zh 表、zh 与 en 键集相等、表里无孤儿键）；`FOX_LOCALE=en` 让截图和工具强制一种语言 |
+| 工程 | 视觉回归（3 张基线逐像素比对，表驱动，全部来自《余烬擂台》）、无头自走对局（`-duel` 报告判定）、`-race` 可用、确定性时钟；示例注册表一处声明，宿主/MCP/Makefile 查表（现在只有一条：《余烬擂台》）；`doccheck`/`democheck` 挡文档漂移与注册表漂移；**PR 门禁在 CI 上跑（Linux：fmt/vet/test/doc/registry/build + 脚手架往返），GPU 作业走 macOS nightly**；MIT 许可证；**`fox new` 一条命令开新 demo** |
+| 本地化 | `pkg/i18n`：zh/en 两张平铺文本表（112 键）、`T/SetLang/Lang/Langs/N/NativeName`；未知语言回退 zh 不 panic；数字按 locale 走 `message.Printer`（en 下 12345 → `12,345`）；设置页语言行即时生效、写盘、重建整页；`i18ncheck` 挡三种漂移（代码键 ⊆ zh 表、zh 与 en 键集相等、表里无孤儿键）；`FOX_LOCALE=en` 让截图和工具强制一种语言 |
 | 玩法零件 | `prefab`（代码构造 + JSON 覆盖）、`attr`（属性 + 变化事件）、`particles`（确定性池）、`feedback`（顿帧/闪白/飘字） |
 | 剧情 | **关卡脚本** `pkg/script`（条件 flag/var/AND/NOT；动作用引擎自执行 set/unset/add/setvar + 交游戏处理的 say/spawn/goto/sfx/shake；`Timeline` 按延迟）；**触发器** `pkg/trigger`（矩形 zone、once、条件、按 id 排序求值、`Forget` 跨关卡）；**对话** `pkg/dialogue`（图 + 打字机 + 条件选项 + `{变量}` 替换 + 看过哪段进存档）；**对话框** `pkg/ui.DialogueBox`（`dlg.*` 控件名，可点可选，向上生长） |
 | 音频 | WAV/OGG/MP3 按魔数嗅探解码、按名播放、BGM 交叉淡变、静音、`nil` 后端可无头跑；**优先级 + 48 voice 上限**（UI<Effect<Weapon<Voice，严格更低才抢占，同级只丢，丢弃不解码，`Stolen`/`Dropped` 可观测）；**六条总线**（master/music/sfx/ui/voice/ambient，音量 = 推子 × 主音量 × duck，`PlayOn` 指定总线、`SetBusGain` 实时生效）；**ducking**（voice 在播 → music 淡到 0.4，停后 0.5s 回升；调用方自己 `Duck` 过的总线自动规则不抢）；**流式音乐**（`OpenMusic` 分块解码 0.5s 环形缓冲，内存与曲长无关，EOF 自回绕循环）；**电平表** `Levels()`（每总线峰值 dB + 活跃 voice 数，地板 −60 dB） |
@@ -61,8 +61,8 @@
 
 ## 二、代码地图
 
-**84 个包**（44 个 `pkg` + 20 个 `internal` + 5 个 `cmd` + 15 个示例包），约 84.8k 行 Go（含测试），
-**918 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
+**68 个包**（44 个 `pkg` + 18 个 `internal` + 4 个 `cmd` + 2 个示例包），约 69.1k 行 Go（含测试），
+**870 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck）全绿。
 
 | 包 | 干什么 | 依赖 |
 | --- | --- | --- |
@@ -95,9 +95,9 @@
 | `tilemap` | Tiled 加载 + 剔除渲染 | go-tiled / core |
 | `internal/atlasgen` `pakgen` | 图集打包、`.pak` 生成 | 标准库 |
 | `internal/mcpserver` `cmd/fox-mcp` | MCP 协议、50 个工具（11 个 provider） | 标准库 |
-| `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空；五个 demo 都只调 `demohost.New` | `pkg/headless`、`internal/demohost` |
+| `cmd/fox-headless` | 隐形窗口宿主：JSON lines over stdio，命令排空；`-game ember` 只调 `demohost.New` | `pkg/headless`、`internal/demohost` |
 | `internal/headlesscheck` | 无头验收（168 条：确定性、输入、帧文件、层级/拾取/回放截图/差分、控件点选与模态、**对话与选择**、**文档编辑 11 条与活状态 7 条**、与窗口逐字节对比） | 标准库 + `pkg/headless` |
-| `internal/demohost` | **示例胶水**：一套 `Host`/`UIHost` 顶替 5 份 `capture.go` + 3 份 UI 适配器；设置读写与 F11 落盘；`settings_page.go` 是唯一的设置界面 | `pkg/headless`、`pkg/ui`、`pkg/settings`、`pkg/engine` |
+| `internal/demohost` | **示例胶水**：一套 `Host`/`UIHost` 顶替过去 5 份 `capture.go` + 3 份 UI 适配器；设置读写与 F11 落盘；`settings_page.go` 是唯一的设置界面 | `pkg/headless`、`pkg/ui`、`pkg/settings`、`pkg/engine` |
 | `cmd/fox-new` | **脚手架**：`-name` 生成两个文件（`main.go` + `game/game.go`）并往注册表插一行（`go/format` 后写入），`-remove` 原路拆掉，`-dry` 只看 | 标准库 |
 | `internal/archtest` | 分层规则（`go list` 真实 import 图）：core 是叶子、engine 只依赖 core、子系统互不依赖（**明列两条允许边**：`ui→text`、`internal/demos→examples`） | 标准库 |
 | `internal/visreg` / `playtest` | 逐像素回归比对、机器人报告判定 | 标准库 |
@@ -219,7 +219,7 @@
 
 ### 候选 C｜示例用上脚本 VM 与触发器（3–4 天）
 
-`pkg/vm`、`pkg/script`、`pkg/trigger`、`pkg/dialogue` 都有测试，但五个 demo 一行都没用过。
+`pkg/vm`、`pkg/script`、`pkg/trigger`、`pkg/dialogue` 都有测试，但《余烬擂台》一行都没用过（旧 demo 删除后更清楚：这些是给别人用的零件，不是这一款游戏要的）。
 价值：证明"内容走数据"这条路真的能跑；风险：容易变成写关卡，而不是打磨引擎。
 
 推荐顺序：**B（一小时级，直接补闭环）→ A（输入手感）→ C（内容管线）**。

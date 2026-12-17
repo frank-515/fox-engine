@@ -14,7 +14,7 @@ import (
 // that allocates every frame. If the two were equal, the command would be
 // returning a cached number and `make soak` would be measuring nothing.
 func checkMem() {
-	h := start("mem", "-game", "topdown", "-hud=false")
+	h := start("mem")
 	defer h.stop()
 
 	before := h.cmd(headless.Request{Cmd: "mem"})
@@ -24,7 +24,7 @@ func checkMem() {
 	}
 	ok("mem: counts goroutines", before.Mem.Goroutine >= 1, fmt.Sprint(before.Mem.Goroutine))
 
-	// Allocate: 600 frames of the top-down demo make crates, particles and
+	// Allocate: 600 frames of the arena make sparks, rings and damage numbers that
 	// numbers, all of which become garbage.
 	h.cmd(headless.Request{Cmd: "step", N: 600})
 	dirty := h.cmd(headless.Request{Cmd: "mem"})

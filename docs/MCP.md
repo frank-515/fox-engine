@@ -156,7 +156,7 @@ Design details worth knowing:
   speaks the line protocol of a separate `cmd/fox-headless` process, so the
   windowed demo and the scripted demo run the same code and the AI drives the
   same build a human would. See [HEADLESS.md](HEADLESS.md) for the protocol, the
-  paths, and the 25 acceptance checks.
+  paths, and the acceptance checks.
 
 ## Extending the bridge
 

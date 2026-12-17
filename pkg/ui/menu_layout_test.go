@@ -12,7 +12,7 @@ import (
 // would pass on nothing.
 func fontScene(t *testing.T) *Scene {
 	t.Helper()
-	f, err := foxtext.LoadFile("../../examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf", 12)
+	f, err := foxtext.LoadFile("../../assets/fonts/fusion-pixel-12px-sc.ttf", 12)
 	if err != nil {
 		t.Skipf("no font in the tree: %v", err)
 	}

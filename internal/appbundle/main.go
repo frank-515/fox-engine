@@ -35,7 +35,7 @@ func main() {
 		out      = flag.String("out", "dist/Fox.app", "bundle to write")
 		pak      = flag.String("pak", "dist/game.pak", "asset pak to copy; missing is not an error")
 		icon     = flag.String("icon", "dist/icon.icns", "icon to copy; missing is not an error")
-		modules  = flag.String("modules", "examples/topdown/modules", "Lua modules to copy; missing is not an error")
+		modules  = flag.String("modules", "examples/ember/modules", "Lua modules to copy; missing is not an error")
 		version  = flag.String("version", buildinfo.Version, "CFBundleShortVersionString")
 		build    = flag.String("build", "", "CFBundleVersion; default is the commit, else 1")
 		minMacOS = flag.String("min", "11.0", "LSMinimumSystemVersion")

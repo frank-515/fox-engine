@@ -20,9 +20,9 @@ SDK ?= $(shell xcrun --sdk macosx --show-sdk-path 2>/dev/null)
 # The Box2D port does pointer arithmetic that the race detector's checkptr
 # rejects; see the race target.
 BOX2D ?= github.com/oliverbestmann/box2d-go
-# The default example is the one this repo ships: Ember Ring. The other demos are
-# still runnable by name (`fox list`), but `make build`, `make app` and the DMG
-# all point at the game.
+# The one game this repo ships. It used to be one of seven capability demos; the
+# other six are gone (tag `demos-freeze` has them), so every target here points at
+# the game and nothing has to be told which demo it means.
 EXAMPLE ?= ./examples/ember
 
 # Release identity. `git describe` gives v0.30.0 on a tag and v0.30.0-3-gabc1234
@@ -74,7 +74,7 @@ app: build icon ## Build the .app (binary + plist + icon), ad-hoc signed
 	mkdir -p "$(APP)/Contents/Resources"
 	cp -R examples/ember/assets/dcss "$(APP)/Contents/Resources/dcss"
 	mkdir -p "$(APP)/Contents/Resources/fonts"
-	cp examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf "$(APP)/Contents/Resources/fonts/"
+	cp assets/fonts/fusion-pixel-12px-sc.ttf "$(APP)/Contents/Resources/fonts/"
 	$(MAKE) sign
 
 .PHONY: sign
@@ -145,107 +145,11 @@ race: ## Run the full test suite with the race detector (needs Xcode's linker)
 		CGO_LDFLAGS="-isysroot $(SDK)" \
 		$(GO) test -race -gcflags="$(BOX2D)=-d=checkptr=0" ./...
 
-.PHONY: assets
-assets: ## Rebuild the atlas and the pak from the asset directory
-	$(GO) run ./internal/atlasgen -src examples/topdown/assets/images/actors \
-		-out examples/topdown/assets/atlas/actors.png \
-		-json examples/topdown/assets/atlas/actors.json
-	$(GO) run ./internal/pakgen -src examples/topdown/assets -out dist/game.pak
-
-.PHONY: atlas
-.PHONY: gltf
-gltf: ## Rebuild the diorama's lantern .glb from internal/gltfmk (asset = code)
-	$(GO) run ./internal/gltfmk -out examples/diorama/assets/lantern.glb
-
-.PHONY: atlas
-atlas: ## Rebuild only the atlas sheet from assets/images/actors
-	$(GO) run ./internal/atlasgen -src examples/topdown/assets/images/actors \
-		-out examples/topdown/assets/atlas/actors.png \
-		-json examples/topdown/assets/atlas/actors.json
-
-.PHONY: pak
-pak: ## Rebuild only the .pak from the asset directory
-	$(GO) run ./internal/pakgen -src examples/topdown/assets -out dist/game.pak
-
-.PHONY: run-prod
-run-prod: pak ## Run the demo from dist/game.pak, the way a build ships
-	$(GO) run $(EXAMPLE) -pak dist/game.pak
-
-.PHONY: shot
-shot: ## Render one frame + scene dump to dist/capture/ (walks and shoots, no input)
-	rm -rf dist/capture
-	FOX_CAPTURE=dist/capture FOX_CAPTURE_FRAME=70 FOX_AUTO=run $(GO) run $(EXAMPLE)
-
-.PHONY: shot-pak
-shot-pak: pak ## Render a frame from the packed build into dist/capture-pak/
-	rm -rf dist/capture-pak
-	FOX_PAK=dist/game.pak FOX_CAPTURE=dist/capture-pak FOX_CAPTURE_FRAME=70 FOX_AUTO=run $(GO) run $(EXAMPLE)
-
-.PHONY: shot-fx
-shot-fx: ## Render a frame mid-impact (sparks + damage number + hitstop), HUD panel off
-	rm -rf dist/capture-fx
-	FOX_HUD=0 FOX_CAPTURE_ON=impact FOX_CAPTURE=dist/capture-fx FOX_CAPTURE_FRAME=60 FOX_AUTO=run $(GO) run $(EXAMPLE)
-
-.PHONY: font
-font: ## Re-cut the CJK font down to the characters the demo can draw (needs fonttools)
-	$(PYTHON) tools/subset-font.py \
-		tools/font-src/fusion-pixel-12px.ttf \
-		examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf \
-		--scan .
-
-PLATFORMER ?= ./examples/platformer
-CRATES ?= ./examples/crates
-UILAB ?= ./examples/uilab
-ENCHANT ?= ./examples/enchant
-DIORAMA ?= ./examples/diorama
-
 # Deterministic capture: the engine feeds the clock a constant delta, so frame N
 # is always the same picture. The overlay and the HUD are off because they print
 # wall-clock numbers that change on every run.
 DET = FOX_DET=1 FOX_DEBUG=0 FOX_HUD=0
 BASELINE_DIR ?= docs/img/baselines
-
-.PHONY: arena
-arena: ## Two-process netplay proof: `make arena` hosts; `make arena ARENA_ARGS="-join ADDR -code CODE"` joins
-	$(GO) run ./cmd/fox-arena $(ARENA_ARGS)
-
-.PHONY: run-platformer
-run-platformer: ## Run the platformer demo
-	$(GO) run $(PLATFORMER)
-
-.PHONY: shot-platformer
-shot-platformer: ## Capture one deterministic platformer frame into dist/capture-platformer/
-	rm -rf dist/capture-platformer
-	FOX_AUTO=run FOX_CAPTURE=dist/capture-platformer FOX_CAPTURE_FRAME=200 $(GO) run $(PLATFORMER)
-
-.PHONY: run-crates
-run-crates: ## Run the Box2D sandbox (F2 toggles the wireframe, R resets)
-	$(GO) run $(CRATES)
-
-.PHONY: run-uilab
-run-uilab: ## Run the UI demo (tabs, sliders, toggles, confirmation dialog)
-	$(GO) run $(UILAB)
-
-.PHONY: run-enchant
-run-enchant: ## Run the enchant-table demo (floating windows, slots, drag and drop)
-	$(GO) run $(ENCHANT)
-
-.PHONY: run-diorama
-run-diorama: ## Run the 3D hall (orbit with a drag, zoom with the wheel)
-	$(GO) run $(DIORAMA)
-
-.PHONY: shot-diorama
-shot-diorama: ## Capture the 3D hall, the title screen and a boxed exhibit
-	rm -rf dist/capture-diorama
-	FOX_DET=1 FOX_CAPTURE=dist/capture-diorama/hall FOX_CAPTURE_FRAME=20 $(GO) run $(DIORAMA)
-	FOX_DET=1 FOX_CAPTURE=dist/capture-diorama/menu FOX_CAPTURE_FRAME=20 $(GO) run $(DIORAMA) -menu
-	FOX_DET=1 FOX_CAPTURE=dist/capture-diorama/crate FOX_CAPTURE_FRAME=20 $(GO) run $(DIORAMA) -exhibit crate
-	@echo "captures: dist/capture-diorama/{hall,menu,crate}/frame.png"
-
-.PHONY: shot-crates
-shot-crates: ## Capture the sandbox with the solver wireframe on
-	rm -rf dist/capture-crates
-	FOX_WIRE=1 FOX_CAPTURE=dist/capture-crates FOX_CAPTURE_FRAME=240 $(GO) run $(CRATES)
 
 .PHONY: bench
 bench: ## Time the rigid body backend at the engine's performance target
@@ -255,9 +159,7 @@ bench: ## Time the rigid body backend at the engine's performance target
 check-windows: ## Cross-compile and vet for Windows (build target, not a supported platform)
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build ./...
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) vet ./...
-	for d in platformer topdown uilab diorama enchant; do \
-		GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -o /tmp/fox-$$d.exe ./examples/$$d || exit 1; \
-	done
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -o /tmp/fox-ember.exe ./examples/ember
 	@echo "windows: builds, not run"
 
 .PHONY: stability
@@ -267,14 +169,8 @@ stability: ## Every pkg/* is classified in docs/STABILITY.md
 .PHONY: soak
 SOAK_FRAMES ?= 3000
 
-.PHONY: playtest
-soak: headless-build ## Run every demo for a long time and fail if memory climbs
+soak: headless-build ## Run the game for a long time and fail if memory climbs
 	$(GO) run ./internal/soak -frames $(SOAK_FRAMES)
-
-playtest: ## Let the top-down demo play itself, then judge the report
-	rm -rf dist/playtest
-	FOX_PLAYTEST=dist/playtest FOX_PLAYTEST_FRAMES=300 FOX_NO_AUDIO=1 $(GO) run $(EXAMPLE)
-	$(GO) run ./internal/playtest -in dist/playtest/playtest.json
 
 .PHONY: baseline
 baseline: ## Refresh every visual baseline from fresh captures (table in internal/demos)
@@ -299,35 +195,6 @@ visreg-update: ## Adopt only the baselines that actually moved (prints the list)
 	$(GO) run ./internal/captureall -out dist/capture-visreg
 	$(GO) run ./internal/visreg -table -dir dist/capture-visreg -update
 
-.PHONY: shot-menu
-shot-menu: ## Render a frame with the pause menu open (UI layer evidence)
-	rm -rf dist/capture-menu
-	FOX_MENU=1 FOX_CAPTURE=dist/capture-menu FOX_CAPTURE_FRAME=25 $(GO) run $(EXAMPLE)
-
-.PHONY: shot-ui
-shot-ui: ## Render the UI demo's four pages and its dialog (UI layer evidence)
-	rm -rf dist/capture-ui
-	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/audio FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB)
-	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/video FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 1
-	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/keys FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 2
-	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/chat FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 3
-	FOX_DET=1 FOX_CAPTURE=dist/capture-ui/dialog FOX_CAPTURE_FRAME=20 $(GO) run $(UILAB) -tab 1 -modal
-	@echo "shots: dist/capture-ui/{audio,video,keys,chat,dialog}/frame.png"
-
-.PHONY: shot-enchant
-shot-enchant: ## Render the enchant-table demo: table, bag, settings, light skin
-	rm -rf dist/capture-enchant
-	FOX_DET=1 FOX_CAPTURE=dist/capture-enchant/table FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT)
-	FOX_DET=1 FOX_CAPTURE=dist/capture-enchant/bag FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag
-	FOX_DET=1 FOX_CAPTURE=dist/capture-enchant/settings FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -set
-	FOX_DET=1 FOX_CAPTURE=dist/capture-enchant/light FOX_CAPTURE_FRAME=20 $(GO) run $(ENCHANT) -bag -theme light
-	@echo "shots: dist/capture-enchant/{table,bag,settings,light}/frame.png"
-
-.PHONY: shot-wall
-shot-wall: ## Render a frame where the fox is stopped by a crate (walk only)
-	rm -rf dist/capture-wall
-	FOX_CAPTURE=dist/capture-wall FOX_CAPTURE_FRAME=70 FOX_AUTO=walk $(GO) run $(EXAMPLE)
-
 HEADLESS ?= dist/fox-headless
 
 .PHONY: headless-build
@@ -337,8 +204,8 @@ headless-build: ## Build the headless host into dist/fox-headless
 
 .PHONY: headless
 headless: headless-build ## Drive the headless host by hand: JSON lines on stdin (see docs/HEADLESS.md)
-	@echo 'examples: {"cmd":"step","n":60}  {"cmd":"press","action":"jump"}  {"cmd":"frame","path":"dist/headless-shot"}'
-	./$(HEADLESS) -game platformer -auto
+	@echo 'examples: {"cmd":"step","n":60}  {"cmd":"press","action":"attack"}  {"cmd":"frame","path":"dist/headless-shot"}'
+	./$(HEADLESS) -game ember -auto
 
 .PHONY: headless-check
 headless-check: headless-build ## Headless acceptance: determinism, input, frames, parity with the window

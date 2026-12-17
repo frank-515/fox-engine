@@ -99,7 +99,7 @@ func (s *Server) capture(ctx context.Context, frames int) (dir string, sc *scene
 
 	res := s.runEnv(ctx, "",
 		[]string{"FOX_CAPTURE=" + dir, "FOX_CAPTURE_FRAME=" + strconv.Itoa(frames)},
-		"go", "run", "./examples/topdown")
+		"go", "run", "./examples/ember")
 	if !res.ok() {
 		return dir, nil, res.summary() + "\n" + truncate(res.Output, 3000, 5000),
 			fmt.Errorf("the demo did not produce a frame")

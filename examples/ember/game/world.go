@@ -476,7 +476,7 @@ func (w *World) buildRoom() {
 			Name: fmt.Sprintf("rubble.%d", i),
 			Mesh: gfx3d.Taper(bw, bd, bw*0.62, bd*0.62, bh*2),
 			Mat:  mat,
-			Pos:  gfx3d.V3(px, 0.02, pz),
+			Pos:  gfx3d.V3(px, 0.02-bh, pz),
 			Rot:  gfx3d.V3(tilt, yaw, tilt*0.6),
 		})
 		// Its shadow, and the reason it sits on the floor instead of hovering over
@@ -499,7 +499,7 @@ func (w *World) buildRoom() {
 			Name: fmt.Sprintf("pillar.%d", i),
 			Mesh: gfx3d.Taper(def.pillarBase, def.pillarBase, def.pillarTop, def.pillarTop, def.pillarH),
 			Mat:  pillarMat,
-			Pos:  gfx3d.V3(p.X, 0, p.Y),
+			Pos:  gfx3d.V3(p.X, -def.pillarH/2, p.Y),
 		})
 	}
 
@@ -519,11 +519,15 @@ func (w *World) buildRoom() {
 			Pos: gfx3d.V3(p.X, -0.30, p.Y),
 		})
 		hall.Add(&gfx3d.Object{
-			Name:  fmt.Sprintf("brazier.bowl.%d", i),
-			Mesh:  gfx3d.Taper(0.62, 0.62, 1.06, 1.06, 0.42),
-			Mat:   gfx3d.Material{Texture: w.texStone, Color: color.RGBA{214, 176, 148, 255}, UVScale: gfx3d.V2(1, 1)},
-			Pos:   gfx3d.V3(p.X, -0.58, p.Y),
-			Scale: gfx3d.V3(1, -1, 1),
+			Name: fmt.Sprintf("brazier.bowl.%d", i),
+			Mesh: gfx3d.Taper(1.06, 1.06, 0.62, 0.62, 0.42),
+			Mat:  gfx3d.Material{Texture: w.texStone, Color: color.RGBA{214, 176, 148, 255}, UVScale: gfx3d.V2(1, 1)},
+			// A brazier bowl flares towards the floor. It used to get that shape
+			// by being scaled -1 on Y, which mirrors the winding too: the bowl was
+			// drawing its own inside faces. Same silhouette now, from a taper
+			// that is wide at the bottom, centred like every other solid, at half
+			// its height below the floor line.
+			Pos: gfx3d.V3(p.X, -0.37, p.Y),
 		})
 	}
 
@@ -875,8 +879,9 @@ func (w *World) autoPlay(dt float64) {
 	}
 	w.held["move.left"] = dir.X < -0.35
 	w.held["move.right"] = dir.X > 0.35
-	w.held["move.up"] = dir.Y > 0.35
-	w.held["move.down"] = dir.Y < -0.35
+	// Same convention as the keyboard: -Y is up the room.
+	w.held["move.up"] = dir.Y < -0.35
+	w.held["move.down"] = dir.Y > 0.35
 	if target != nil && best > 2.2 && w.lightAt(w.p.pos) < 0.2 && w.clock > 0.4 {
 		// Throw toward the target, not where we are facing, roughly every second.
 		if math.Mod(w.clock, 1.0) < dt*1.2 {
@@ -1422,7 +1427,24 @@ func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 			}
 		}()
 	}
-	dst.Fill(color.RGBA{10, 9, 12, 255})
+	// Two canvases, and which one a thing goes on is not a style choice:
+	//
+	//   world — the room, its lights, the sparks, the dagger's arc. It slides by
+	//           a fraction of a pixel with the camera, because a picture that
+	//           only moves in whole pixels steps.
+	//   ui    — the HUD, the title, the hit flash. It must not slide: text that
+	//           shifts by a device pixel every time the camera crosses a
+	//           boundary reads as a shiver, and no amount of nicer glyphs fixes
+	//           a letter that moved.
+	//
+	// The bloom pass sits between them for the same reason a vignette does: it
+	// is a property of the picture, not of the numbers printed over it.
+	world, ui := dst, w.interfaceLayer()
+	if ui == nil {
+		ui = world
+	}
+
+	world.Fill(color.RGBA{10, 9, 12, 255})
 
 	w.syncActors()
 	w.stats = w.hall.Draw(w.room.Image(), image.Rect(0, 0, viewW, viewH), w.camera())
@@ -1442,18 +1464,20 @@ func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 	if err := light.Composite(w.lit.Image(), src, w.lmap.Image(), ambient); err == nil {
 		src = w.lit.Image()
 	}
-	dst.DrawImage(src, nil)
-	w.post.Apply(dst, src, viewW, viewH)
+	world.DrawImage(src, nil)
+	w.post.Apply(world, src, viewW, viewH)
 	w.blooms++
 
-	w.drawSparks(dst)
-	w.drawSlash(dst)
-	w.drawHUD(dst)
+	w.drawSparks(world)
+	w.drawSlash(world)
+	w.drawHUD(ui)
 	if w.movie != nil {
-		w.movie.writeFrame(dst)
+		// A movie frame is the finished picture, so it is the two layers
+		// flattened — the same image a capture writes and a player sees.
+		w.movie.writeFrame(w.eng.Buffer())
 	}
 	if w.state == stateTitle {
-		w.drawTitle(dst)
+		w.drawTitle(ui)
 	}
 
 	if w.flash > 0 {
@@ -1464,10 +1488,26 @@ func (m *screenModule) Draw(_ *engine.Ctx, dst *ebiten.Image) {
 		// coverage" and paints a *fully saturated* red — a hit used to turn the
 		// whole screen pink. Multiply the channels by the alpha and it is a flash.
 		a := math.Min(1, w.flash) * 0.20
-		vector.DrawFilledRect(dst, 0, 0, viewW, viewH, color.RGBA{
+		vector.DrawFilledRect(ui, 0, 0, viewW, viewH, color.RGBA{
 			uint8(200 * a), uint8(40 * a), uint8(30 * a), uint8(255 * a),
 		}, false)
 	}
+}
+
+// interfaceLayer is the canvas the HUD belongs on. The engine owns it and clears
+// it to transparent every frame; the fallback exists because a World built
+// without an engine (a unit test poking at the HUD) should not panic, it should
+// just draw onto the one canvas it has.
+func (w *World) interfaceLayer() *ebiten.Image {
+	if w.eng == nil {
+		return nil
+	}
+	if sc := w.eng.Screen(); sc != nil {
+		if img := sc.Interface(); img != nil {
+			return img
+		}
+	}
+	return w.eng.Buffer()
 }
 
 // drawSlash is the dagger's arc, drawn in screen space rather than in the room.

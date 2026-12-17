@@ -44,8 +44,6 @@
   "ember.wave.5": "五 · 熄灯者",
   "ember.won.line": "%d 秒 · %d 击杀",
   "ember.won.title": "灯灭了，你还站着。",
-  "fox.menu.keys": "上下键 选择 · Enter 进入 · 1-5 直选 · F10 设置 · F11 全屏 · Esc 退出",
-  "fox.menu.title": "选一个 demo",
   "pause.confirm.body": "未保存的进度会丢掉。",
   "pause.confirm.cancel": "取消",
   "pause.confirm.title": "退出游戏？",

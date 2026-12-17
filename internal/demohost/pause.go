@@ -164,6 +164,11 @@ func (p *Pause) Priority() int { return 1 }
 // separate draw order at all. Without it the player's own collision box was
 // painted on top of "设置".
 func (p *Pause) DrawPriority() int { return 950 }
+
+// OnInterface puts the pause screen on the interface layer: it is read, not
+// looked at, and a menu that moves by a device pixel whenever the camera does is
+// the bug the layer exists to prevent.
+func (p *Pause) OnInterface() bool { return true }
 func (p *Pause) Paused() bool      { return p.open }
 func (p *Pause) Visible() bool     { return p.open }
 func (p *Pause) Layer() Layer      { return p.top() }

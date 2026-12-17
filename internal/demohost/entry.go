@@ -23,7 +23,7 @@ import (
 // Font is the pixel face every UI demo lays out against. It is a path because
 // the demos load it through the asset system; it is here because four mains
 // declared it four times and a fifth nearly declared it again.
-const Font = "examples/topdown/assets/fonts/fusion-pixel-12px-sc.ttf"
+const Font = "assets/fonts/fusion-pixel-12px-sc.ttf"
 
 // World is the slice of a demo world that an entry point needs. Every demo world
 // satisfies it; none of them are required to be the same type.

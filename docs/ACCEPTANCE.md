@@ -2145,3 +2145,66 @@ make visreg                                                  # 26 baselines matc
 # 肉眼对照：diorama-lit 的雕像应当还有暗面，ember 的墙应当读得出光
 go run ./internal/captureall -only diorama-lit,ember -out /tmp/light
 ```
+
+---
+
+## ㊽ 只剩一款游戏：删掉七个 demo，把两处「知道该改但不敢动」改掉
+
+上一轮（㊼）末尾写下了两条判定为「值得改、留到单独一轮」的事：世界和 UI 共用一张 480×270
+缓冲，以及 `Taper` 与 `Box` 锚点不一致。用户这一轮的要求是把它们连同「七个 demo 换成一个」
+一起做完。三条都动了引擎本身，不是只动游戏。
+
+### 它保证什么
+
+- **只有一个示例，而且它是一款游戏**：`examples/{crates,diorama,enchant,platformer,sokoban,topdown,uilab}`
+  全部删除（`git tag demos-freeze` 保留最后一个含它们的提交），`examples/ember` 留下。连带清掉
+  只为它们存在的东西：`cmd/fox`（选单：只有一个游戏就没有「选」）、`internal/gltfmk`（它的产物
+  是 diorama 的 `lantern.glb`）、`internal/playtest`（判定逻辑是 topdown 专属的）、
+  `internal/headlesscheck/{diorama,lights,lua}.go`、Makefile 里 30 多个 demo 专属 target、
+  `docs/img/baselines/` 里 23 张 demo 基线。字体从 `examples/topdown/assets/fonts/` 上移到
+  `assets/fonts/`——示例可以死，字体是仓库级资产。
+- **两层 presenter（`engine.Screen`）**：`Buf` 是世界层，`UI` 是界面层，`Compose()` 是两者的
+  合影，`LayerOffset(fractional bool)` 是唯一的呈现策略。
+  - 世界层拿**亚像素余量**（`OffX * Scale`）：相机连续移动时整帧按设备像素滑动，这是「不跳格」。
+  - 界面层只拿**整数居中偏移**：不管相机在哪，文字落在同一批设备像素上，这是「不抖」。
+  - 顺带解决第二件事：`Post.Bloom` 作用在 `Buf` 上，HUD 根本不在那张图上，所以 Bloom 再也
+    不可能把数字一起点亮。
+  - 模块用 `engine.InterfaceLayer`（一个方法 `OnInterface() bool`）声明自己属于哪层，`Draw`
+    的签名没变；没实现的模块行为与从前一模一样。`demohost.Pause` 实现了它——暂停菜单是读的，
+    不是看的。
+- **基本体只有一个锚点**：`Taper` 改成和 `Box` 一样**三轴居中**。于是「把一个高 h 的东西立在
+  地上」在全部基本体里都是 `y = -h/2`，ember 里那个为了把碗口朝上而存在的 `Scale(1,-1,1)`
+  消失了。新测试 `TestSolidsShareOneAnchor` 把这条语义钉住：等高的 box 与 taper 放在同一个 y
+  上必须占同一段世界坐标，且立在 `-h/2` 时正好触地。
+  - 火盆碗口顺带修好了一个真问题：镜像的 `Scale(1,-1,1)` 会把绕序一起翻过来，那只碗其实一直在
+    画自己的**内壁**（D-421 对法线做过补救，但几何本身是反的）。现在是「底部宽、口部窄」的
+    taper，轮廓不变，正反面正确。
+- **删 demo 顺手抓出两个真 bug**（都是「只有一条验收线时才看得出来」的那种）：
+  - **上下键是反的**：`move.up` 让 z 增加，而相机在 -Z 看向 +Z，z 增加是朝镜头走。代码里读不
+    出来，`headlesscheck` 的「按住 up，读回 z」一读就露。已改（含 bot 的同一套映射）。
+  - **`Reset` 漏了相机前瞻**：`lead` 是相机状态不是局面状态，重置时没清，于是「同一个种子重放
+    到第 120 帧」的摘要和全新一局不同。已改。
+
+### 它不保证什么
+
+- **删 demo 是有代价的，代价是覆盖面**：`headlesscheck` 从 155 条检查缩到 15 条（+1 条 parity），
+  丢掉了 ui / chat / story / edit / inspect 这些**只有旧 demo 才驱动得到**的检查。`pkg/ui`、
+  `pkg/dialogue`、`pkg/script` 仍然有单测，但「它们在真实画面里能被点」这件事，现在没有验收线
+  为它作证。要补，就得让《余烬擂台》真的用上这些包，或者写新的验收宿主——不是顺手的事。
+- **不是分层渲染，是分层呈现**：两层都是 480×270 的逻辑分辨率，界面层不做「按设备分辨率绘制」。
+  所以 4x 窗口下 HUD 仍然是 3 像素一块的像素字，只是**不抖**。真要清晰就得让 UI 层按 scale 绘制，
+  那会牵动 `pkg/text` 与全部 UI 度量。
+- **`present` 的边界**：世界层带小数偏移，边缘会露出 1 设备像素宽的背景条（`Present` 先
+  `dst.Fill(Background)`，所以是黑边不是残影）。不修，因为它只在窗口宽高比不是 16:9 时出现。
+
+### 怎么验（不要声音）
+
+```bash
+export CGO_ENABLED=0 FOX_NO_AUDIO=1
+
+go test ./pkg/gfx3d -run 'Anchor|Taper'        # 锚点语义与锥体两端的位置
+go test ./pkg/engine -run 'Layer|Interface'    # 两层各自的呈现偏移（纯函数，无需窗口）
+make headless-build && go run ./internal/headlesscheck   # 15 条 + parity:ember 逐字节一致
+make check                                     # 完整门禁
+make visreg                                    # 3 baselines match
+```

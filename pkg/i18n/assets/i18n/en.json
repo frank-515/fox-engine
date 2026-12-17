@@ -44,8 +44,6 @@
   "ember.wave.5": "V · The Snuffer",
   "ember.won.line": "%d s · %d kills",
   "ember.won.title": "The lamp is out. You are still standing.",
-  "fox.menu.keys": "Up/Down pick · Enter open · 1-5 quick pick · F10 settings · F11 fullscreen · Esc quit",
-  "fox.menu.title": "Pick a demo",
   "pause.confirm.body": "Unsaved progress will be lost.",
   "pause.confirm.cancel": "Cancel",
   "pause.confirm.title": "Quit the game?",

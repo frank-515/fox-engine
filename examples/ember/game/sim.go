@@ -389,6 +389,10 @@ func (w *World) resetRun() {
 	// runs of the same seed differ by one random number and everything downstream
 	// of it (this bit the duel report for an hour).
 	w.emberT = 0
+	// The look-ahead is camera state, not run state, and it was the one field
+	// that survived a reset: replaying the same seed landed the camera a fraction
+	// of a unit off, which is a different picture and a different digest.
+	w.lead = core.Vec2{}
 	w.rings = w.rings[:0]
 	w.dark = false
 	for k := range w.held {
@@ -499,11 +503,15 @@ func (w *World) stepPlayer(dt float64) {
 	if w.down("move.right") {
 		move.X++
 	}
+	// +Z points at the camera, so "up the room" is -Z: the far wall is `wall.n`
+	// at z = -half and it is the top of the picture. Getting this backwards is
+	// invisible in code and obvious in the hand, which is why the headless input
+	// check holds a direction and reads the position back.
 	if w.down("move.up") {
-		move.Y++
+		move.Y--
 	}
 	if w.down("move.down") {
-		move.Y--
+		move.Y++
 	}
 	if move.X != 0 || move.Y != 0 {
 		move = norm(move)

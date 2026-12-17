@@ -33,7 +33,7 @@ fox overlay visible=true details=true     # 面板开、细节开，回文本
 fox overlay                              # 只读：shown / detail / lines
 ```
 
-- **不给 `-f3` 就隐藏**，所以给平台关加浮层没有动任何一张老基线（14 张逐字节一致）。
+- **不给 `-f3` 就隐藏**，所以给平台关加浮层没有动任何一张老基线（3 张逐字节一致）。
 - 浮层**不进视觉基线**：面板第一行是 FPS 与各阶段毫秒，那是墙钟数字，每跑一次都不同。把它钉成基线等于
   钉住"这一跑有多快"。要证明它画出来了，用 `docs/img/f3-panel.png`（`-f3` 抓的一张）和 `overlay` 的
   文本断言，这两样各自可复跑，且都不会因为机器快慢而红。
@@ -156,7 +156,7 @@ edit revert platformer/actors
 ```bash
 make headless-check      # 155 条：确定性、输入、帧、层级/拾取、控件、对话、edit 11 条 + inspect 7 条
 go run ./internal/doccheck   # 工具表与命令表逐条对账（缺一行就红）
-make visreg              # 14 张基线（F3 不进基线，理由见上）
+make visreg              # 3 张基线（F3 不进基线，理由见上）
 ```
 
 `fox_edit` / `fox_crash` 的 MCP 端已用真实会话核对过（`tools/list` 47 个、`edit` 三个文档、类型拒绝、
