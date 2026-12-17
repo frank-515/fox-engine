@@ -1,27 +1,58 @@
-# Fox Engine
+# 🦊 Fox Engine · 《余烬擂台》Ember Ring
 
-A small, modular 2D/3D game engine for Go, built on [Ebitengine](https://ebitengine.org).
+**A small, modular 2D/3D engine for Go — and the one arena game it ships with.**
 
-> Status: **one game, not seven demos**. Everything in this repository now exists
-> to ship one thing — **《余烬擂台》Ember Ring**, a top-down arena fighter in a lit
-> stone hall — and the other six capability demos (top-down shooter, platformer,
-> settings lab, enchantment table, crate playground, 3D showcase) are gone: tag
-> `demos-freeze` still has them. What that buy-in produced: a **two-layer
-> presenter** (the world slides by a sub-pixel remainder, the interface never
-> does — that is the difference between a gliding camera and a shivering HUD),
-> **solids with one anchor** (`Box` and `Taper` are both centred, so "stand it on
-> the floor" is `y = -h/2` everywhere and nowhere is a `Scale(1,-1,1)`), and a
-> headless acceptance suite that drives the actual game instead of a sampler of
-> demos. Per-item evidence: [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
+[![Go 1.25+](https://img.shields.io/badge/go-1.25%2B-00ADD8?logo=go)](https://go.dev)
+[![No CGO](https://img.shields.io/badge/cgo-none-success)]()
+[![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Tests](https://img.shields.io/badge/tests-870-brightgreen)]()
+[![Baselines](https://img.shields.io/badge/visual%20baselines-3-blue)]()
 
 ![Ember Ring: the fox in a lit stone hall, braziers throwing pools of light, hounds closing in](docs/img/baselines/ember.png)
 
-![The same engine on the third map: the tomb, three hounds, a fire wall](docs/img/baselines/ember-tomb.png)
+You are a fox with a dagger and a handful of fire, in a stone hall lit only by braziers.
+Hounds close in from the dark. Fight, die, restart in three seconds.
+
+```bash
+make run     # a real window; arrow keys, space, Esc
+```
+
+---
+
+## The game, in three frames
+
+| | | |
+| --- | --- | --- |
+| ![The first hall: braziers, rubble, a hound already closing](docs/img/baselines/ember.png) | ![Three hounds at once, the wave counter at three](docs/img/baselines/ember-hounds.png) | ![The tomb: a fire wall, three hounds, an axe](docs/img/baselines/ember-tomb.png) |
+| **The hall** — light is the level design | **Hounds** — three at once, and they flank | **The tomb** — the third room, a different palette |
+
+These three frames are also the visual-regression baselines: `make visreg` re-shoots them
+and compares every pixel. A change that touches the renderer has to survive them.
+
+## Play
+
+| | |
+| --- | --- |
+| `WASD` / arrows | move |
+| `J` | dagger |
+| `K` | dash (i-frames) |
+| `L` | throw fire — costs a charge, lights the floor |
+| `I` | swap fire form |
+| `Enter` | start |
+| `Esc` | pause (on the interface layer, where text belongs) |
+| `F1` `F2` `F3` | frame panel / wireframe / state sections |
+| `F10` `F11` | settings / fullscreen |
+
+```bash
+make build    # the one binary this repository ships: dist/ember
+make app dmg  # dist/Ember Ring.app  +  dist/Ember Ring.dmg (ad-hoc signed)
+```
 
 ## What this is
 
-An engine library plus the one game that keeps it honest. The engine stays thin;
-capabilities come as modules you opt into.
+An engine library that stays thin, plus the one game that keeps it honest. Capabilities
+come as modules you opt into; dependencies are wired by hand and passed as constructor
+arguments, because the engine registers modules, it does not own them.
 
 ```go
 cam := camera.New(480, 270)
@@ -34,40 +65,27 @@ if err := eng.Run(); err != nil {
 }
 ```
 
-Dependencies are wired by hand and passed as constructor arguments; the engine
-registers modules, it does not own them.
-
-## Quick start
+## The Makefile
 
 ```bash
-make run      # the game: Ember Ring, a real window, arrow keys and space
-make build    # the one binary this repository ships: dist/ember
-make app dmg  # dist/Ember Ring.app and dist/Ember Ring.dmg, ad-hoc signed
-```
-
-`WASD` / arrows move, `J` attacks, `K` dashes, `L` throws fire, `I` swaps form,
-`Enter` starts, `Esc` pauses (the pause screen lives on the interface layer, like
-every other piece of text), `F10` settings, `F11` fullscreen, `F1` frame panel,
-`F2` wireframe, `F3` state sections.
-
-The Makefile is the same thing one target at a time:
-
-```bash
+make run       # the game, in a window
 make test      # the unit tests
 make arch      # the layering check, uncached (it shells out to `go list`)
 make race      # same tests under the race detector (needs Xcode's linker)
 make check     # fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability
 make visreg    # compare fresh captures against the three committed baselines
 make baseline  # refresh those baselines
-make shot      # renders one frame to dist/capture/ and exits
-make headless  # drives the game with no window: JSON commands on stdin
-make headless-check # the acceptance checks: determinism, input, frames, window parity
+make shot      # one frame to dist/capture/, then exit
+make headless  # drive the game with no window: JSON commands on stdin
+make headless-check # determinism, input, frames, and byte-identical window parity
 make soak      # 3000 frames, fails if memory climbs
-make mcp       # serves the MCP bridge on stdio, for an AI assistant
-make trailer   # records the 30-second promo (needs swift; ~5 minutes)
+make mcp       # the MCP bridge on stdio, for an AI assistant
+make trailer   # the 30-second promo (needs swift; ~5 minutes)
 make bench     # rigid body benchmarks at the engine's performance target
 make lint      # needs golangci-lint installed
 ```
+
+Everything that draws can run silent: `FOX_NO_AUDIO=1` is set by every capture target.
 
 ## What works today
 
@@ -77,6 +95,7 @@ make lint      # needs golangci-lint installed
 | Fixed 60Hz accumulator + time scale (pause, hitstop, slow motion) | done |
 | Module registry with per-phase priorities | done |
 | 480x270 logical canvas, integer scaling, letterboxing | done |
+| **Two-layer presenter**: the world takes the camera's sub-pixel remainder, the interface snaps to whole pixels, and a post-process on the world cannot reach the HUD | done, `engine.Screen` (`Buf` / `UI` / `Compose` / `LayerOffset`) |
 | Typed event bus, delivered once per frame | done |
 | Per-frame timing stats + debug overlay | done |
 | Sprite renderer: layer + depth (`y`) sorting, culling, pivots, rotation, tint | done ([ADR-0002](docs/adr/0002-immediate-mode-draw-queue.md)) |
@@ -96,7 +115,9 @@ make lint      # needs golangci-lint installed
 | Attributes: named numbers with change subscriptions (death is an event, not an `if`) | done |
 | Particles: deterministic pool, framerate-independent drag, drops oldest when full | done |
 | Impact: hitstop, white flash, camera shake, floating damage numbers | done ([ADR-0005](docs/adr/0005-gameplay-feedback.md)) |
-| Audio: WAV/OGG/MP3 decoded by content sniffing, named clips, BGM cross-fade, mute, `nil` backend for headless runs | done |
+| Audio: WAV/OGG/MP3 by content sniffing, named clips, BGM cross-fade, **buses with ducking**, streaming music, level meters, `nil` backend for headless runs | done, `pkg/audio` |
+| Animation: **state machine** with parameters and conditions, **2D blend trees**, JSON hot reload | done, `pkg/anim` |
+| Localisation: zh/en tables, locale-aware numbers, `i18ncheck` in the gate | done, `pkg/i18n` |
 | UI: one API — `ui.Scene` holds a tree of `ui.Node`, children carry parent-relative rects, layout runs per frame | done, `pkg/ui` (D-192) |
 | UI controls: panel, label, button, toggle, slider, option row, list, slot, progress bar, separator, sprite — plus modal subtrees, drag-and-drop, inertia scrolling, tooltips, toasts, keyboard navigation | done |
 | UI chrome kept apart from controls: window bars, close boxes, scrim, tooltip and drag ghost live behind one `Chrome` interface a game can replace | done, `pkg/ui/chrome.go` |
@@ -104,7 +125,7 @@ make lint      # needs golangci-lint installed
 | Floating windows: draggable by the title bar, raised on press, clipped bodies, close boxes, children follow | done |
 | Item slots: hover, click, drag out, drop in, exchanged on drop — the Minecraft shape | done |
 | Widgets over the protocol: `ui` / `click` / `hover` / `drag` / `scroll` / `type`, listed by name and tree depth, hit by coordinate | done, `fox_headless_ui` / `_click` / `_hover` / `_drag` / `_scroll` / `_type` |
-| Tilemaps: Tiled `.tmx` → plain data, culled renderer, flip flags, object layers | done, package + tests (first game use lands with the platformer) |
+| Tilemaps: Tiled `.tmx` → plain data, culled renderer, flip flags, object layers | done, `pkg/tilemap` |
 | Dependency audit with a written ledger of what is in and what is out | done, [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) |
 | Sprite animation: clip table + player (idempotent `Play`, speed, non-looping end) | done, `pkg/anim` |
 | One-way platforms, slopes and step assist; sub-stepped movement that cannot tunnel | done, `pkg/physics` |
@@ -114,7 +135,8 @@ make lint      # needs golangci-lint installed
 | Box2D rigid bodies: stacks, ramps, joints, hit events, solver wireframe | done, `pkg/physics/box2d` (pure Go, no cgo) |
 | Cameras: orthographic **and** isometric (2:1) with free rotation and zoom | done, `pkg/camera` |
 | Pixel snapping so a smoothly following camera cannot make the art shimmer | done, `render.Snap` |
-| Simple 3D: `Box`/`Plane`/`Taper`/OBJ meshes, perspective + orbit camera, directional light, backface cull, near clip, adaptive subdivision, painter sort, texture batching, billboards | done, `pkg/gfx3d` (27 tests) |
+| 3D: `Box` / `Taper` / `Plane` / `Quad` / OBJ meshes, perspective + orbit camera, directional light with wrap and hemisphere ambient, backface cull, near clip, adaptive subdivision, texture batching, billboards | done, `pkg/gfx3d` |
+| **One anchor for every solid**: `Box` and `Taper` are both centred, so "stand it on the floor" is `y = -h/2` everywhere | done, `pkg/gfx3d` |
 | 3D anywhere a rectangle is: the same `World.Draw(dst, rect, cam)` fills the screen or an 110×94 UI turntable (`ui.Custom` + `OnDraw`) | done |
 | Text that wraps: UAX #14 breaks from go-text, Chinese kinsoku (`。` never opens a line, `（` never closes one), a face chain for fallback, and `Has`/`Missing` so a missing glyph is reported rather than hidden | done, `pkg/text` (`Wrap`, `DrawSpans`, `WithFallback`) |
 | Virtualised data: variable-height `Rows` (prefix sums, binary-search hit test, pixel scrolling) and `Grid` (cells are arithmetic, not nodes) — 1000 rows touch at most a dozen | done, `pkg/ui` (`Rows`, `Grid`, `Field`) |
@@ -123,6 +145,25 @@ make lint      # needs golangci-lint installed
 | The game plays itself headlessly and the report is judged: waves, kills, damage taken, boss phases | done, `make headless-check`, `-duel` |
 | `-race` on the whole tree (Xcode SDK + a checkptr exception for the Box2D port) | done, `make race` |
 | Font subsetting: 7.3 MB → 741 KB, `game.pak` 324 KB | done, `make font` |
+
+## History: where the seven demos went
+
+Until this round the repository shipped seven capability demos, one per subsystem:
+a shooter, a platformer, a settings/chat lab, an enchantment table, a crate playground,
+a 3D showcase and this game. They proved "general" and they cost more than they paid —
+six of them were only ever opened by their own baselines. They were deleted
+(**tag `demos-freeze` still has the last commit with every one of them**), and their
+screenshots are kept here because they are the record of what the engine can do.
+
+| | | |
+| --- | --- | --- |
+| ![Top-down shooter: a fox in a lit dungeon, health bar, minimap](docs/img/archive/topdown-lights.png) | ![Side-view platformer: sloped ramp, grass caps, parallax hills](docs/img/archive/platformer.png) | ![3D showcase: a fox statue on a lit plinth in a hall](docs/img/archive/diorama-lit.png) |
+| **`topdown`** — lights, vision cone, minimap | **`platformer`** — slopes, one-way platforms, dialogue | **`diorama`** — the 3D hall that Ember Ring inherited |
+| ![Enchantment table: two slots, three priced options, a bag](docs/img/archive/enchant.png) | ![Settings lab: a chat log, an input row, a contact list](docs/img/archive/uilab-chat.png) | ![Box2D playground: a stack of crates leaning on a ramp](docs/img/archive/crates.png) |
+| **`enchant`** — slots, drag-and-drop, floating windows | **`uilab`** — chat, keyboard nav, two locales | **`crates`** — Box2D stacks, joints, solver wireframe |
+
+Older still: [`docs/img/archive/`](docs/img/archive) has all 24 of them, and
+[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) has the round-by-round evidence for each.
 
 ## Design in one screen
 
@@ -136,6 +177,9 @@ make lint      # needs golangci-lint installed
 - **Three-phase loop**: `Update` / `FixedUpdate` (fixed 60 Hz) / `Render` (with alpha interpolation), see [ADR-0001](docs/adr/0001-three-phase-loop.md)
 - **One loop, two entrances**: Ebiten's tick, or `engine.Step` called by a script; the headless host is the
   second entrance, not a second renderer (D-152, D-157)
+- **Two canvases, on purpose**: the world slides by a fraction of a pixel so a continuous
+  camera glides; the interface never slides, because text that moves by one device pixel
+  reads as a shiver and no font fixes that (D-423)
 - **Modular**: every subsystem implements `Init` / `Update` / `FixedUpdate` / `Draw` as needed and registers itself
 - **Layered dependencies**, enforced twice: `internal/archtest` (`go test`) and `.golangci.yml` (depguard);
   a toolkit is always wrapped, so its types stop at the package boundary (`pkg/ui`, `pkg/tilemap`, `pkg/audio`)
