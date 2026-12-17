@@ -24,8 +24,8 @@ import (
 	"os"
 
 	"github.com/frank-515/fox-engine/examples/smash/game"
-	"github.com/frank-515/fox-engine/internal/demohost"
 	"github.com/frank-515/fox-engine/pkg/buildinfo"
+	"github.com/frank-515/fox-engine/pkg/demohost"
 )
 
 // demoBuild is stamped by the demo packaging targets:

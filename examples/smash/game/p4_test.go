@@ -18,7 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/frank-515/fox-engine/internal/steam"
+	"github.com/frank-515/fox-engine/pkg/steam"
 )
 
 // TestNoAchievementsAtFreshStart: a brand-new profile that just sits on the

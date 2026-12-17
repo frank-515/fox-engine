@@ -9,8 +9,8 @@
 模板在 `main`，另一个游戏在 `ember` 分支（《余烬擂台》Ember Ring）；
 `smash` 分支是《碎光》开发期的历史存档，保留 v1.0.0-rc 标签。分支规则见 `docs/WORKFLOW.md`。
 本分支比模板多出来的东西：`examples/smash`（游戏本体、40 关、10 语言、存档与成就）、
-`internal/steam`（Steamworks 薄封装）、`internal/storeart`（商店素材生成器）、
-`tools/steam`（SteamPipe 配置）、`docs/STORE/` 与 `docs/PLAN-STEAM.md` 等发行文档。
+`internal/storeart`（商店素材生成器）、`tools/steam`（SteamPipe 配置）、
+`docs/STORE/` 与 `docs/PLAN-STEAM.md` 等发行文档。Steam 桥已提升为 `pkg/steam`（在 `main` 上）。
 
 ---
 
@@ -46,7 +46,7 @@
 | 3D | `pkg/gfx3d`：CPU 光栅 + z-buffer、mip 链、点光源、阴影、法线贴图、后处理、glTF 2.0 / OBJ / billboard |
 | 地图 | Tiled `.tmx` → 纯数据，剔除绘制、翻转位、图层偏移与不透明度 |
 | 网络 | `pkg/lockstep`（命令型 lockstep、预测/回滚/校验和）+ `pkg/netgame`（时钟、房间码大厅、N 人星形中继） |
-| AI 开发桥 | MCP over stdio，50+ 工具 / 11 个 provider，抓帧 + 场景快照 + 无头控制 + 控件拾取与点击 |
+| AI 开发桥 | MCP over stdio，50 个工具 / 11 个 provider，抓帧 + 场景快照 + 无头控制 + 控件拾取与点击 |
 | **AI 操作器** | `pkg/edit`（内容文档按路径读写）、活状态 `inspect/get/set/call/undo`、崩溃包；见 `docs/OPERATOR.md` |
 | 工程 | 视觉回归（2 张基线：`splinter` 实机画面 + `hello`，表驱动）、无头自走、`-race`、确定性时钟；示例注册表一处声明（`internal/demos`），宿主/MCP/Makefile 查表；`doccheck`/`democheck`/`i18ncheck`/`stabilitycheck` 挡漂移；CI 在 Linux 上跑 `make check` + 脚手架往返；MIT；**`fox new` 一条命令开新 demo** |
 
@@ -62,7 +62,7 @@
 
 ## 二、代码地图
 
-**72 个包**（44 个 `pkg` + 20 个 `internal` + 4 个 `cmd` + 4 个示例包），约 76.0k 行 Go（含测试），
+**72 个包**（47 个 `pkg` + 17 个 `internal` + 4 个 `cmd` + 4 个示例包），约 76.0k 行 Go（含测试），
 **930 个测试函数 + 12 个基准**，`make check`（fmt-check + vet + arch + test + doccheck + democheck + i18ncheck + stability）全绿。
 
 | 包 | 干什么 |
@@ -79,7 +79,8 @@
 | `script` / `trigger` / `dialogue` / `vm` | 关卡脚本、触发器、对话图、字节码 VM |
 | `replay` / `playtest` / `lockstep` / `netgame` | 回放、机器人报告、命令型 lockstep、联网大厅 |
 | `headless` / `edit` / `inspect` / `crash` / `debug` / `debugdraw` | 无头协议、内容编辑、活对象检查、崩溃包、调试浮层 |
-| `internal/demohost` | 示例胶水：`Host`/`UIHost`、抓帧、暂停与设置页 |
+| `demohost` | 游戏宿主胶水（外部游戏可 import）：`Host`/`UIHost`、抓帧、暂停/设置/存档页 |
+| `steam` | Steamworks 薄封装（外部游戏可 import）：成就目录、`-tags steam` purego 动态加载、noop 兜底 |
 | `internal/demos` | 示例注册表：`All/Names/Has/Build/Dir/Default`、基线 `Shot` 表 |
 | `internal/archtest` / `visreg` / `doccheck` / `democheck` / `i18ncheck` / `stabilitycheck` | 门禁与回归工具 |
 | `internal/captureall` / `soak` / `headlesscheck` | 批量抓帧、内存浸泡、无头协议验收（能力感知，demo 没有的项打印 skip） |
@@ -108,7 +109,7 @@
 - 玩法：第一人称走廊弹珠射击，打碎玻璃障碍、收集金色碎片与道具；40 关战役 + 无尽 + 每日 + 禅模式 + 关卡选择。
 - 内容：5 个主题区（每区 8 关）、玻璃/钢珠/道具/水晶机制、7 位存档槽与世界纪录、24 个 Steam 成就、10 种语言（`examples/smash/game/lang`）、4 个教程提示。
 - 手感：顿帧、FOV 冲击、侧倾、受击反馈、连发档位、准星命中标记；画面：壁灯光晕、天花板横梁、发光镶边、随速度变化的暗角/泛光/后处理。
-- 工程：`-tags steam` 时 purego 动态加载 Steamworks，无库时 noop 兜底；`-demo` 试玩构建；`-movie` 录预告片；`make splinter-accept`（机器人 40 关验收）、`make splinter-soak`（3 小时模拟）、`make splinter-rc`（三平台 RC + SHA256）。
+- 工程：`-tags steam` 时 `pkg/steam` 动态加载 Steamworks，无库时 noop 兜底；`-demo` 试玩构建；`-movie` 录预告片；`make splinter-accept`（机器人 40 关验收）、`make splinter-soak`（3 小时模拟）、`make splinter-rc`（三平台 RC + SHA256）。
 - 发行文档：`docs/RELEASING.md`、`docs/RELEASE-RUNBOOK.md`、`docs/COMPLIANCE.md`、`docs/STORE/`、`docs/RC-v1.0.0-rc1.md`。
 - 已知问题与清单：`docs/BUGS.md`、`docs/BACKLOG.md`。
 

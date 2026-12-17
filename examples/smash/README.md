@@ -148,7 +148,7 @@ Windows `%APPDATA%\splinter\`、Linux `~/.config/splinter/`），全部走 `pkg/
 
 - 文案在 `game/lang/*.json`（`go:embed` 进二进制）：10 语言 × 181 key 完全对齐（`TestLangTablesCompleteAndParity` 检查 key 数量、空值、占位符个数一致）。
 - 缺 key 时回退 en → zh → key 本身，不会崩。
-- 字体 `assets/fonts/fusion-pixel-12px-sc.ttf` 是 Fusion Pixel 子集，扫描 `examples/smash` 与 `internal/steam` 后重新生成（4,474 字），覆盖简繁日韩西里尔拉丁变音；
+- 字体 `assets/fonts/fusion-pixel-12px-sc.ttf` 是 Fusion Pixel 子集，扫描 `examples/smash` 与 `pkg/steam` 后重新生成（4,474 字），覆盖简繁日韩西里尔拉丁变音；
   `TestFontCoversInterfaceText` 现在对 10 种语言逐 key 调 `font.Missing`，确认无缺字。
 
 ### 输入与手柄
@@ -157,11 +157,11 @@ Windows `%APPDATA%\splinter\`、Linux `~/.config/splinter/`），全部走 `pkg/
   菜单同时支持十字键/摇杆、鼠标悬停与点击。
 - 设置里改绑定会立即校验与保存，同一动作的重复键自动去重，非法键名回退默认值。
 
-### 成就与 Steamworks（`internal/steam`）
+### 成就与 Steamworks（`pkg/steam`）
 
 - 24 个成就（首碎、首通、五章通关、战役全通、全金、10/25/50 连击、5 球齐射、累计碎玻璃 1000/5000、无伤通关、全清、护盾挡灾、无尽 500/1500 m、每日完成、禅模式 300 碎、解锁 5/10 件外观），
   失败原因（撞玻璃）计入 `runHits`，达成时写入 `progress.json`、弹出 toast 并同步到 Steam。
-- `internal/steam` 是薄封装：默认编译为 noop 后端（24 条目录 + 本地状态，离线不报错）；`-tags steam` 时用 purego 动态加载
+- `pkg/steam` 是薄封装：默认编译为 noop 后端（24 条目录 + 本地状态，离线不报错）；`-tags steam` 时用 purego 动态加载
   `steam_api64.dll` / `libsteam_api.so` / `libsteam_api.dylib`，绑定 `SteamAPI_Init/Shutdown/RunCallbacks`、成就与整数统计、`StoreStats`；
   找不到库或 Steam 未启动时自动回退 noop。
 - 排行榜上传为异步接口，当前 live 后端的 `UploadScore` 恒返回 false：成绩先在本地 `PendingScores` 队列里排队（最多 24 条），

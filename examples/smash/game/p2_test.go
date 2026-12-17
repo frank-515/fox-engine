@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/frank-515/fox-engine/internal/steam"
 	"github.com/frank-515/fox-engine/pkg/gfx3d"
+	"github.com/frank-515/fox-engine/pkg/steam"
 )
 
 func TestLangTablesCompleteAndParity(t *testing.T) {
@@ -462,7 +462,7 @@ func TestAchievementsAndPendingScores(t *testing.T) {
 	if !w.progress.Achievements[achCombo25] || w.progress.Achievements[achCombo50] {
 		t.Error("combo 25 should unlock EXACTLY combo_25")
 	}
-	// Catalogue constants match internal/steam's list.
+	// Catalogue constants match pkg/steam's list.
 	if len(steam.Achievements) != 24 {
 		t.Errorf("catalogue has %d achievements, want 24", len(steam.Achievements))
 	}

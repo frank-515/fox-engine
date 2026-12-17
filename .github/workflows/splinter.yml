@@ -39,7 +39,7 @@ jobs:
         run: |
           CGO_ENABLED=0 go build ./examples/smash/...
           CGO_ENABLED=0 go build -tags steam ./examples/smash/...
-          CGO_ENABLED=0 go test ./examples/smash/... ./internal/steam
+          CGO_ENABLED=0 go test ./examples/smash/... ./pkg/steam
 
   package:
     needs: gate

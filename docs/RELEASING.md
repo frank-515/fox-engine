@@ -150,7 +150,7 @@ test -s $RUNNER_TEMP/smoke/frame.png
 
 **包内布局**：`{splinter[.exe], assets/tex/*, assets/fonts/fusion-pixel-12px-sc.ttf}`。`resolveArtDir`/`resolveFile` 会先看可执行文件旁边的 `assets/`（macOS 也看 `Contents/Resources/assets/`），所以解压到任何目录双击都能跑，不依赖工作目录。
 
-**SteamPipe**：`tools/steam/app_build_{win64,linux,mac}.vdf` 与对应 `depot_build_*.vdf` 是带占位符的模板，按 `tools/steam/README.md` 填 `APPID` / `DEPOTID_*`、先传 `beta` 验证再用 `steamcmd +run_app_build` 推 `default`；成就 24 条在 `internal/steam/catalog.go`，云存档用 Steamworks Auto-Cloud 托管 `progress.json` / `record.json` / `settings.json`。
+**SteamPipe**：`tools/steam/app_build_{win64,linux,mac}.vdf` 与对应 `depot_build_*.vdf` 是带占位符的模板，按 `tools/steam/README.md` 填 `APPID` / `DEPOTID_*`、先传 `beta` 验证再用 `steamcmd +run_app_build` 推 `default`；成就 24 条在 `pkg/steam/catalog.go`，云存档用 Steamworks Auto-Cloud 托管 `progress.json` / `record.json` / `settings.json`。
 
 **尚未在真实环境验证的项**（诚实标注，不冒充已验收）：Steam 客户端内的成就弹窗/云同步/排行榜/Overlay、Windows 与 Steam Deck 新机双击、Apple 公证、1080p 60 FPS 基准机数据——本机没有 Steam 客户端与 SDK 动态库，也没有 Windows/Linux 真机。
 

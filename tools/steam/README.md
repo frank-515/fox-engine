@@ -22,7 +22,7 @@ Demo AppID 在 Steamworks 后台单独申请，商店页通过审核后才能上
 ## 步骤
 
 1. **构建带 Steam 的二进制**：`make splinter-win` / `splinter-linux` / `splinter-mac` 默认都带 `-tags steam`。
-   `internal/steam` 用 purego 动态加载 `steam_api64.dll` / `libsteam_api.so` / `libsteam_api.dylib`；
+   `pkg/steam` 用 purego 动态加载 `steam_api64.dll` / `libsteam_api.so` / `libsteam_api.dylib`；
    找不到库或 Steam 客户端没开时会自动退化成 noop，单机照常能玩。
    Windows 包请从 Steamworks SDK 的 `redistributable_bin/win64/steam_api64.dll` 拷进
    `dist/splinter-win64/`（不要提交到 git）。Linux 放 `libsteam_api.so`；macOS 放
@@ -35,10 +35,10 @@ Demo AppID 在 Steamworks 后台单独申请，商店页通过审核后才能上
    路径填 `progress.json`、`record.json`、`settings.json`（Windows 是 `%APPDATA%\splinter\`，
    macOS 是 `~/Library/Application Support/splinter/`，Linux 是 `~/.config/splinter/`）。
    游戏自身在每次写入前留 `.bak`，云冲突时以 Steam 下载到的文件为准，坏文件自动回退 `.bak`。
-5. **排行榜**：后台按 `internal/steam/catalog.go` 的说明建两个排行榜板
+5. **排行榜**：后台按 `pkg/steam/catalog.go` 的说明建两个排行榜板
    `STAT_BEST_ENDLESS`（整数成绩，保留最大值）与每日 `daily_YYYYMMDD`（运行时 `FindLeaderboard` 找不到时跳过，
    离线成绩留在 `progress.json` 的 `pending_scores` 队列里，最多 24 条）。
-6. **成就**：把 `internal/steam/catalog.go` 里 24 条 `API` / `Title` / `Desc` 填进 Steamworks 成就表，
+6. **成就**：把 `pkg/steam/catalog.go` 里 24 条 `API` / `Title` / `Desc` 填进 Steamworks 成就表，
    API 名必须一字不差。
 7. **Overlay**：Steam 初始化成功后会自动挂 Overlay；在 Win / Deck / Mac 上各试一次 Shift+Tab，
    如果某平台不生效，记录到 `docs/BUGS.md` 并在商店页不承诺。

@@ -1,7 +1,7 @@
 package game
 
 // Achievements and Steam bookkeeping. Every unlock is persisted in
-// progress.json first and mirrored to internal/steam (which is the noop
+// progress.json first and mirrored to pkg/steam (which is the noop
 // backend unless the binary is built with -tags steam and the Steam client is
 // running). Scores for Steam leaderboards go through an offline queue in
 // progress.json: the backend's UploadScore returns false while offline, so the
@@ -10,7 +10,7 @@ package game
 import (
 	"fmt"
 
-	"github.com/frank-515/fox-engine/internal/steam"
+	"github.com/frank-515/fox-engine/pkg/steam"
 )
 
 const (

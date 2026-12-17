@@ -55,7 +55,7 @@
 - [ ] 三平台正式包：`make splinter-win / splinter-linux / splinter-mac`；三平台 Demo 包：`make splinter-demo-all`
 - [ ] Steam 动态库随包：Windows `steam_api64.dll`（`STEAM_WIN_DLL=`）、Linux `libsteam_api.so`（`STEAM_LINUX_SO=`）、macOS `libsteam_api.dylib`
 - [ ] Auto-Cloud 路径：`progress.json`、`record.json`、`settings.json`
-- [ ] 成就 24 条（`internal/steam/catalog.go` 的 API 名一字不差）+ 图标（`achievements/256|64/<API>.png`）
+- [ ] 成就 24 条（`pkg/steam/catalog.go` 的 API 名一字不差）+ 图标（`achievements/256|64/<API>.png`）
 - [ ] 排行榜：`STAT_BEST_ENDLESS` 与每日 `daily_YYYYMMDD`
 - [ ] 先传 `beta` 分支，在干净机器（Windows 新机、Mac 新机、Steam Deck）验证后推 `default`
 - [ ] Apple 公证：`SIGN="Developer ID Application: …"` 构建后 `xcrun notarytool submit` + `stapler`

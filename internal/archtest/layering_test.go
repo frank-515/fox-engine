@@ -121,6 +121,22 @@ var declaredEdges = map[string]string{
 
 	modulePath + "/pkg/dialogue->" + modulePath + "/pkg/script": "a dialogue choice is gated by script.Cond; script is a leaf evaluator with no imports of its own.",
 	modulePath + "/pkg/trigger->" + modulePath + "/pkg/script":  "a zone fires on script.Cond for the same reason.",
+
+	// pkg/demohost is the host glue every game shares: the headless World, the
+	// capture pair, the pause and settings pages. It is the one package meant to
+	// sit on top of several subsystems at once, so its edges are listed whole
+	// rather than discovered one at a time. None of the targets import demohost.
+	modulePath + "/pkg/demohost->" + modulePath + "/pkg/headless":  "the host implements headless.World: that is the contract it exists to satisfy.",
+	modulePath + "/pkg/demohost->" + modulePath + "/pkg/ui":        "pause, settings and save pages are ui scenes, and the widget dump/gesture verbs walk them.",
+	modulePath + "/pkg/demohost->" + modulePath + "/pkg/input":     "the window host turns key events into the action names the headless verbs use.",
+	modulePath + "/pkg/demohost->" + modulePath + "/pkg/audio":     "the volume rows of the settings page read and write the mixer buses.",
+	modulePath + "/pkg/demohost->" + modulePath + "/pkg/settings":  "the settings page edits a settings.File and saves it back.",
+	modulePath + "/pkg/demohost->" + modulePath + "/pkg/save":      "the save page lists and deletes the slots the save package owns.",
+	modulePath + "/pkg/demohost->" + modulePath + "/pkg/appdir":    "logs, settings and crash bundles live under the per-app data folder.",
+	modulePath + "/pkg/demohost->" + modulePath + "/pkg/crash":     "the window host wraps the game loop in crash.Guard so a panic leaves a bundle behind.",
+	modulePath + "/pkg/demohost->" + modulePath + "/pkg/buildinfo": "the version row and log header print the build identity.",
+	modulePath + "/pkg/demohost->" + modulePath + "/pkg/i18n":      "every label on the host pages is translated through i18n.T.",
+	modulePath + "/pkg/demohost->" + modulePath + "/pkg/text":      "the host pages measure and lay text out through pkg/text.",
 }
 
 // floorPackages are shared by everyone and need no declaration.

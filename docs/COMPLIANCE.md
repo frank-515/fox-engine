@@ -54,7 +54,7 @@ Apache-2.0 的模块（Ebiten 系）要求随分发保留 LICENSE 与 NOTICE：�
 
 ## 3. 名称与文案审计
 
-- 玩家可见文本（`examples/smash/game/lang/*.json` 10 语言、`docs/STORE/store-page.md` 正文、`internal/steam/catalog.go` 成就名/描述）
+- 玩家可见文本（`examples/smash/game/lang/*.json` 10 语言、`docs/STORE/store-page.md` 正文、`pkg/steam/catalog.go` 成就名/描述）
   **均不含 “Smash Hit”**，只写「第一人称轨道射击 / 玻璃破坏街机」类型描述。
 - 仓库中仍出现 “Smash Hit” 的只有：内部代码注释（`level.go` / `physics.go` / `main.go`，说明玩法渊源，不随游戏呈现）、
   开发文档与本审计自身。`examples/smash/README.md` 的开发说明中有一处提到玩法对齐对象，属内部文档，非商店或游戏内文案。

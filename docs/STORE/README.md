@@ -37,7 +37,7 @@
 
 ### 1.3 成就图标：24 个 × 2 尺寸 = 48 张
 
-`achievements/256/<API>.png` 与 `achievements/64/<API>.png`，文件名就是 `internal/steam/catalog.go` 的 24 个 `API` 名（与 Steamworks 后台必须一字不差）。32×32 逻辑像素网格 ×8（256）或 ×4（64），同一套像素：
+`achievements/256/<API>.png` 与 `achievements/64/<API>.png`，文件名就是 `pkg/steam/catalog.go` 的 24 个 `API` 名（与 Steamworks 后台必须一字不差）。32×32 逻辑像素网格 ×8（256）或 ×4（64），同一套像素：
 
 - 三档配色：铜（棕橙环+暖底）、银（蓝灰环+冷底）、金（亮金环+深金底）；`ACH_*` 徽章带径向纹理与左上高光；
 - 13 种 12×12 像素图案（裂纹玻璃、旗帜、奖章、王冠、闪电、五球扇形、羽、星、盾、无尽之路、太阳、莲花、狐狸面具）对应成就语义。

@@ -8,6 +8,7 @@ package game
 // hud.go.
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -19,12 +20,12 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
-	"github.com/frank-515/fox-engine/internal/demohost"
-	"github.com/frank-515/fox-engine/internal/steam"
 	foxaudio "github.com/frank-515/fox-engine/pkg/audio"
+	"github.com/frank-515/fox-engine/pkg/demohost"
 	"github.com/frank-515/fox-engine/pkg/engine"
 	"github.com/frank-515/fox-engine/pkg/gfx3d"
 	"github.com/frank-515/fox-engine/pkg/settings"
+	"github.com/frank-515/fox-engine/pkg/steam"
 	"github.com/frank-515/fox-engine/pkg/text"
 )
 
@@ -268,6 +269,12 @@ type World struct {
 	recPath  string
 	progress progress
 	progPath string
+
+	// bootRec and bootProg are the on-disk state as it was when the world was
+	// built. Reset restores them, so a reset world starts from the same save
+	// data a fresh one would have loaded.
+	bootRec  record
+	bootProg progress
 }
 
 // NewWorld builds the world and the engine that will run it.
@@ -330,6 +337,8 @@ func NewWorld(opts Options) (*World, error) {
 		w.settings.Lang = l
 	}
 	w.lang = w.settings.Lang
+	w.bootRec = cloneJSON(w.rec)
+	w.bootProg = cloneJSON(w.progress)
 	w.st = steam.Open(0)
 
 	fontPath := opts.FontPath
@@ -438,18 +447,7 @@ func (w *World) init(c *engine.Ctx) error {
 		w.flushScores()
 		w.syncSteamStats()
 	}
-	if (w.opts.Auto || w.opts.Mode != "") && w.opts.Mode != "select" && w.opts.Mode != "settings" && w.opts.Mode != "credits" {
-		m := w.autoMode()
-		if m == modeCampaign {
-			lv := w.opts.Level - 1
-			if lv < 0 || lv >= campaignCount {
-				lv = 0
-			}
-			w.startMode(modeCampaign, lv)
-		} else {
-			w.startMode(m, 0)
-		}
-	}
+	w.autoBoot()
 	if w.opts.Pause && w.state == stateRun {
 		w.paused = true
 		w.pauseIdx = 0
@@ -527,10 +525,68 @@ func (w *World) Buffer() *ebiten.Image {
 func (w *World) Freeze() { w.eng.Freeze() }
 
 // Reset puts the world back to its title pose (the capture protocol's Reset).
+// It has to match a freshly built world frame for frame: the headless harness
+// compares "reset then N steps" against "new world then N steps". So the clock
+// and the RNG go back to their starting values too — the title camera sways
+// with w.t and the bot's fire cooldown is measured against w.t, and either one
+// left behind makes a reset world drift away from a fresh one.
 func (w *World) Reset() error {
+	for k := range w.held {
+		delete(w.held, k)
+	}
+	for k := range w.heldPrev {
+		delete(w.heldPrev, k)
+	}
+	for k := range w.pressed {
+		delete(w.pressed, k)
+	}
+	w.t = 0
+	w.rng = rand.New(rand.NewSource(int64(w.opts.Seed)))
+	w.rec = cloneJSON(w.bootRec)
+	w.progress = cloneJSON(w.bootProg)
+	w.botShotT = 0
+	w.tutStep = tutDone // a fresh world starts with no tutorial showing
+	w.tutT = 0
 	w.toTitle()
 	w.frames = 0
+	// A fresh world with Auto (headless -auto, bot runs, captures) boots
+	// straight into its mode inside init. Reset must land in that same state,
+	// otherwise a replayed -auto run would spend its first 15 frames on the
+	// title screen and diverge from a fresh one.
+	w.autoBoot()
 	return nil
+}
+
+// cloneJSON deep-copies save data through its own JSON form, so the copy owns
+// its maps and slices instead of sharing them with the original.
+func cloneJSON[T any](v T) T {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+	var out T
+	if err := json.Unmarshal(b, &out); err != nil {
+		return v
+	}
+	return out
+}
+
+// autoBoot starts the mode a headless or bot run asked for. init calls it
+// once when the world comes up; Reset calls it again so a reset run begins
+// exactly where a fresh one does.
+func (w *World) autoBoot() {
+	if (w.opts.Auto || w.opts.Mode != "") && w.opts.Mode != "select" && w.opts.Mode != "settings" && w.opts.Mode != "credits" {
+		m := w.autoMode()
+		if m == modeCampaign {
+			lv := w.opts.Level - 1
+			if lv < 0 || lv >= campaignCount {
+				lv = 0
+			}
+			w.startMode(modeCampaign, lv)
+		} else {
+			w.startMode(m, 0)
+		}
+	}
 }
 
 // SetAction presses or releases a named action, for the headless protocol.
@@ -578,6 +634,10 @@ func (w *World) clearRun() {
 	w.dryT = 0
 	w.ballGainT = 0
 	w.runHits = 0
+	w.bob = 0         // camera bob phase: a fresh world starts at zero
+	w.botTarget = nil // the bot's last target is an ent from the old run
+	w.levelRatio = 0
+	w.resultNext = -1
 	w.warpDust()
 }
 
@@ -594,6 +654,9 @@ func (w *World) clearScene() {
 }
 
 func (w *World) toTitle() {
+	// z first: clearRun lays the dust motes out relative to where the camera
+	// is, so it has to see the title's z, not wherever the last run ended.
+	w.z = titleZ
 	w.clearRun()
 	w.state = stateTitle
 	w.stateT = 0

@@ -203,7 +203,7 @@
 - 失焦自动暂停（`ebiten.IsFocused`）；Steam Deck 上默认按手柄布局启动。
 - 落点：`game/input.go`（新）、`game/world.go` 的 `readInput`/`moveAim` 改为走绑定表。
 
-**F. Steamworks 接入（`internal/steam`，约 300–500 行）**
+**F. Steamworks 接入（`pkg/steam`，约 300–500 行）**
 
 - 方式：官方 Steamworks SDK 做 Go 薄封装（cgo 或 purego 动态加载 `steam_api` 动态库），用构建标签 `steam` 开启；没有 SDK/库时自动降级为无操作（no-op），让开发机、CI 和盗版环境都能跑单机内容。
 - 只接最小四件，别一口吃成胖子：
